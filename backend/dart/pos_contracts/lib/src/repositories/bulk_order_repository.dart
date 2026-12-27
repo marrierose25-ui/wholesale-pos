@@ -51,11 +51,13 @@ abstract class BulkOrderRepository {
   /// quantity can never drop below taken + cancelled; a taken line cannot
   /// be deleted (cancel it instead). Throws "Refund needed: <amount>"
   /// when the edit over-collects and no refund accompanies it;
-  /// [refundMethod] ('CASH' or 'BANK', owner only) writes the refund rows.
+  /// [refundMethod] ('CASH', 'BANK' or 'BOTH' with [refundCashMinor] of it in
+  /// cash; owner only) writes the refund rows.
   Future<void> save({
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
   });
 
@@ -140,12 +142,14 @@ abstract class BulkOrderRepository {
   /// Owner: cancels [quantitiesMilliunits] (billed unit, per line id) of
   /// untaken quantity; null/empty cancels every line's untaken part.
   /// [refundMethod] is required when something was paid, and always for ቀሪ እቃ
-  /// goods: 'CASH' and 'BANK' give back the value of ቀሪ እቃ goods, and at most
-  /// what was paid for other goods; 'REST' gives no money back.
+  /// goods: 'CASH', 'BANK' and 'BOTH' ([refundCashMinor] of it in cash) give
+  /// back the value of ቀሪ እቃ goods, and at most what was paid for other goods;
+  /// 'REST' gives no money back. Cash leaves the open shift's drawer.
   Future<void> cancelLines({
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   });

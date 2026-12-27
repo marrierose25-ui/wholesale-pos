@@ -410,6 +410,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
   }) async {
     await requireFeature(_db, userId, feature: 'bulk_orders');
@@ -681,8 +682,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       await _applyRefundIfNeeded(
         txn,
         orderId: order.id,
-        refundMethod: refundMethod,
-        bankName: bankName,
+        way: refundMethod == null
+            ? null
+            : RefundWay(
+                refundMethod,
+                cashMinor: refundCashMinor,
+                bankName: bankName,
+              ),
         userId: userId,
       );
       final editedInfo = await _labelInfo(txn, order.id);
@@ -1181,8 +1187,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   Future<void> _applyRefundIfNeeded(
     DatabaseExecutor txn, {
     required String orderId,
-    required String? refundMethod,
-    required String? bankName,
+    required RefundWay? way,
     required String userId,
   }) async {
     final order = await _hydrate(txn, await _orderRow(txn, orderId));
@@ -1190,7 +1195,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     final amount = BulkOrderMath.refundNeeded(totals);
     if (amount <= 0) return;
     await _requireOwner(txn, userId);
-    if (refundMethod != 'CASH' && refundMethod != 'BANK') {
+    if (way == null || way.method == 'LOAN') {
       throw Exception(
         'Refund needed: ${MoneyUtils.formatBr(amount)}. '
         'Choose Cash or Bank.',
@@ -1199,46 +1204,70 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     await _writeRefund(
       txn,
       order: order,
-      method: refundMethod!,
-      bankName: bankName,
+      way: way,
       amount: amount,
       fromPaid: amount,
       userId: userId,
     );
   }
 
-  /// [fromPaid] is the part of [amount] that comes off the paid money.
+  /// One row for the cash and one for the bank part. The cash leaves the
+  /// drawer of the open shift. [fromPaid] is the part of [amount] that comes
+  /// off the paid money.
   Future<void> _writeRefund(
     DatabaseExecutor txn, {
     required BulkOrder order,
-    required String method,
-    required String? bankName,
+    required RefundWay way,
     required int amount,
     required int fromPaid,
     required String userId,
   }) async {
     if (amount <= 0) return;
+    way.check();
+    final parts = way.split(amount);
+    final shiftId = (await txn.query(
+      'shifts',
+      columns: ['id'],
+      where: "status = 'OPEN'",
+      limit: 1,
+    )).firstOrNull?['id'];
+    if (parts.cash > 0 && shiftId == null) {
+      throw Exception(
+        'Open a shift first: the refund comes from the drawer.',
+      );
+    }
     final now = DateTime.now();
-    final paymentId = _uuid.v4();
-    await txn.insert('bulk_order_payments', {
-      'id': paymentId,
-      'order_id': order.id,
-      'kind': 'REFUND',
-      'method': method,
-      'bank_name': method == 'BANK' ? bankName : null,
-      'amount_minor_units': amount,
-      'items_part_minor_units': fromPaid,
-      'workers_part_minor_units': 0,
-      'created_by': userId,
-      'created_at': now.toIso8601String(),
-    });
-    await _enqueuePayment(txn, paymentId);
+    var paidLeft = fromPaid;
+    for (final part in [
+      (method: 'CASH', amount: parts.cash),
+      (method: 'BANK', amount: parts.bank),
+    ]) {
+      if (part.amount <= 0) continue;
+      final paidPart = part.amount < paidLeft ? part.amount : paidLeft;
+      paidLeft -= paidPart;
+      final paymentId = _uuid.v4();
+      await txn.insert('bulk_order_payments', {
+        'id': paymentId,
+        'order_id': order.id,
+        'kind': 'REFUND',
+        'method': part.method,
+        'bank_name': part.method == 'BANK' ? way.bankName : null,
+        'amount_minor_units': part.amount,
+        'items_part_minor_units': paidPart,
+        'workers_part_minor_units': 0,
+        'shift_id': shiftId,
+        'created_by': userId,
+        'created_at': now.toIso8601String(),
+      });
+      await _enqueuePayment(txn, paymentId);
+    }
     final refundName = await _customerName(txn, order.customerId);
     await _posting.audit(
       txn,
       userId,
       'BULK_ORDER_REFUND',
-      'Refunded ${MoneyUtils.formatBr(amount)} by $method '
+      'Refunded ${MoneyUtils.formatBr(amount)} by '
+          '${parts.cash > 0 && parts.bank > 0 ? 'CASH and BANK' : way.method} '
           'on faktur ${order.numberLabel} for $refundName.',
     );
   }
@@ -1650,6 +1679,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) async {
@@ -1748,9 +1778,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           throw Exception('Only ${MoneyUtils.formatBr(order.balance)} is unpaid. Give the money back by cash or bank.');
         }
         if (refundMethod != 'REST') {
-          if (refundMethod != 'CASH' && refundMethod != 'BANK') throw Exception('Choose how to give the money back.');
+          if (refundMethod == 'LOAN') throw Exception('Choose how to give the money back.');
           final fromPaid = value < paid ? value : paid;
-          await _writeRefund(txn, order: after, method: refundMethod, bankName: bankName,
+          await _writeRefund(txn, order: after, way: RefundWay(refundMethod, cashMinor: refundCashMinor, bankName: bankName),
               amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId);
         }
       }

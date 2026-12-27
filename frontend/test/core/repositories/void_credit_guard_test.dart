@@ -143,7 +143,7 @@ void main() {
       'sale-1',
       'user-1',
       'Mistake',
-      refundConfirmed: true,
+      refund: RefundWay.cash,
     );
 
     final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
@@ -171,7 +171,7 @@ void main() {
     await db.update('shifts', {'status': 'CLOSED'});
 
     await expectLater(
-      repository.voidSale('sale-1', 'user-1', 'Mistake', refundConfirmed: true),
+      repository.voidSale('sale-1', 'user-1', 'Mistake', refund: RefundWay.cash),
       throwsA(predicate((e) => e.toString().contains('Open a shift'))),
     );
     final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
@@ -223,7 +223,7 @@ void main() {
     await repository.approveVoidRequest(
       'req-1',
       'user-1',
-      refundConfirmed: true,
+      refund: RefundWay.cash,
     );
     sale = (await db.query('sales', where: "id = 'sale-5'")).single;
     expect(sale['status'], 'VOIDED');

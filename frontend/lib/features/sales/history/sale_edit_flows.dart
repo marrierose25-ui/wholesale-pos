@@ -4,9 +4,9 @@ import 'package:pos_core/pos_core.dart';
 
 import '../../../core/feedback/feedback.dart';
 import '../../../core/payments/bank_picker.dart';
+import '../../../core/payments/money_back.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
-import '../void_refund_flow.dart';
 import 'sale_history_source.dart';
 
 /// The current tender split of [sale] (cash / bank / credit).
@@ -321,11 +321,15 @@ Future<bool> showReturnItemsDialog(
   final controllers = [
     for (final _ in resolved) TextEditingController(text: '0'),
   ];
-  var source = split.cash > 0
-      ? 'CASH'
-      : split.bank > 0
-      ? 'BANK'
-      : 'LOAN';
+  // Starts with the way it was paid.
+  final choice = MoneyBackChoice(
+    method: split.cash > 0
+        ? 'CASH'
+        : split.bank > 0
+        ? 'BANK'
+        : 'LOAN',
+    bankName: _bankOf(sale),
+  );
   final saved = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -356,26 +360,19 @@ Future<bool> showReturnItemsDialog(
                     oldTotal;
           refund += oldTotal - newTotal;
         }
-        final available = switch (source) {
-          'CASH' => split.cash,
-          'BANK' => split.bank,
-          _ => split.loan,
-        };
         String? problem;
         if (returnedLines == 0) {
           problem = null;
         } else if (allReturned) {
           problem = 'Everything is returned: void the sale instead.';
-        } else if (refund > available) {
+        } else if (choice.method == 'LOAN' && refund > split.loan) {
           problem =
-              'Only ${formatMoney(available)} was paid that way. '
-              'Pick another refund source.';
+              'Only ${formatMoney(split.loan)} is on loan. '
+              'Pick another way.';
         }
-        final newSplit = SalePaymentSplit(
-          cash: source == 'CASH' ? split.cash - refund : split.cash,
-          bank: source == 'BANK' ? split.bank - refund : split.bank,
-          loan: source == 'LOAN' ? split.loan - refund : split.loan,
-        );
+        final overPaid = choice.method == 'LOAN'
+            ? 0
+            : refund - split.cash - split.bank;
         return KitDialog(
           title: 'Return items',
           body: [
@@ -427,15 +424,17 @@ Future<bool> showReturnItemsDialog(
               tone: SummaryTone.amber,
             ),
             const SizedBox(height: 6),
-            const KitLabel('Refund from'),
-            KitSelect<String>(
-              value: source,
-              options: [
-                if (split.cash > 0) const KitOption('CASH', 'Cash drawer'),
-                if (split.bank > 0) const KitOption('BANK', 'Bank'),
-                if (split.loan > 0) const KitOption('LOAN', 'Off the loan'),
-              ],
-              onChanged: (v) => setLocal(() => source = v),
+            MoneyBackPicker(
+              choice: choice,
+              total: refund,
+              loanMinor: split.loan,
+              loanFits: refund <= split.loan,
+              note: overPaid > 0
+                  ? 'Only ${formatMoney(split.cash + split.bank)} was paid at '
+                        'the sale. The customer gets the money and still owes '
+                        '${formatMoney(overPaid)} for it.'
+                  : null,
+              onChanged: () => setLocal(() {}),
             ),
             if (problem != null) ...[
               const SizedBox(height: 6),
@@ -460,7 +459,10 @@ Future<bool> showReturnItemsDialog(
               label: returnedLines == 0
                   ? 'Return items'
                   : 'Return $returnedLines ${returnedLines == 1 ? 'item' : 'items'}',
-              onPressed: returnedLines == 0 || problem != null
+              onPressed:
+                  returnedLines == 0 ||
+                      problem != null ||
+                      !choice.ready(refund)
                   ? null
                   : () async {
                       final ok = await runAction<bool>(
@@ -471,8 +473,9 @@ Future<bool> showReturnItemsDialog(
                               saleId: sale.id,
                               expectedRevision: sale.editCount,
                               newLines: newLines,
-                              newPayments: newSplit,
+                              newPayments: split,
                               kind: 'RETURN',
+                              refund: choice.way,
                             ),
                             userId: deps.currentUser.id,
                           );
@@ -497,8 +500,46 @@ Future<bool> showReturnItemsDialog(
   return saved == true;
 }
 
+String? _bankOf(Sale sale) =>
+    sale.payments.where((p) => p.method == 'BANK').firstOrNull?.bankName;
+
+/// The refund window starts with the way the sale was paid.
+MoneyBackChoice _wayItWasPaid(Sale sale, int refund) {
+  final bank = salePaidByAfterRefunds(sale, 'BANK').clamp(0, refund);
+  return MoneyBackChoice(
+    method: bank == 0
+        ? 'CASH'
+        : bank == refund
+        ? 'BANK'
+        : 'BOTH',
+    cashMinor: bank == 0 ? 0 : refund - bank,
+    bankName: bank == 0 ? null : _bankOf(sale),
+  );
+}
+
+/// Money that was repaid on a loan is asked twice before it goes back
+/// (owner decision 2026-12-13).
+Future<bool> _confirmLoanRefund(
+  BuildContext context,
+  Sale sale,
+  int refund,
+  RefundWay way,
+) async {
+  if (refund <= 0 || sale.loanMinorUnits <= 0) return true;
+  final parts = way.split(refund);
+  return confirmAction(
+    context,
+    title: 'Confirm refund',
+    message:
+        'Give ${moneyBackText(parts.cash, parts.bank, way.bankName)} back to '
+        'the customer now and void the sale? This cannot be undone.',
+    confirmLabel: 'Refund and void',
+    danger: true,
+  );
+}
+
 /// Void dialog. Cashier → request to the owner; owner →
-/// immediate void (with the refund confirmation when credit was repaid).
+/// immediate void, saying how the money goes back.
 Future<bool> showVoidSaleDialog(
   BuildContext context, {
   required SaleScreensDeps deps,
@@ -506,6 +547,27 @@ Future<bool> showVoidSaleDialog(
 }) async {
   final reason = TextEditingController();
   final owner = deps.isOwner;
+  var refund = 0;
+  if (owner) {
+    try {
+      refund = await deps.sales.voidRefundAmount(
+        sale.id,
+        userId: deps.currentUser.id,
+      );
+    } catch (error) {
+      if (context.mounted) {
+        await showResult(
+          context,
+          ok: false,
+          title: 'Can not void this sale',
+          detail: friendlyError(error),
+        );
+      }
+      return false;
+    }
+    if (!context.mounted) return false;
+  }
+  final choice = _wayItWasPaid(sale, refund);
   final stores = sale.items
       .map((i) => i.stockStoreId)
       .whereType<String>()
@@ -522,10 +584,9 @@ Future<bool> showVoidSaleDialog(
         body: [
           Text(
             owner
-                ? 'Stock returns to its store and the money paid is taken '
-                      'out of today.'
-                : 'Stock returns to its store. Refund happens when the owner '
-                      'approves.',
+                ? 'Stock returns to its store.'
+                : 'Stock returns to its store. The owner approves it and '
+                      'chooses how the money goes back.',
             style: TextStyle(
               color: AppDesign.textSecondary,
               fontSize: 13.5,
@@ -543,16 +604,33 @@ Future<bool> showVoidSaleDialog(
             onChanged: (_) => setLocal(() {}),
           ),
           const SizedBox(height: 10),
-          const KitLabel('Refund as'),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppDesign.fieldFill,
-              borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-              border: Border.all(color: AppDesign.fieldBorder),
+          if (owner) ...[
+            SummaryRow(
+              'Money back to the customer',
+              formatMoney(refund),
+              bold: true,
             ),
-            child: Text(
+            if (refund > 0) ...[
+              const SizedBox(height: 6),
+              MoneyBackPicker(
+                choice: choice,
+                total: refund,
+                note: sale.loanMinorUnits > 0
+                    ? 'This is what the customer paid for this loan sale.'
+                    : null,
+                onChanged: () => setLocal(() {}),
+              ),
+            ] else if (sale.loanMinorUnits > 0)
+              Text(
+                'Nothing was paid. The loan of this sale is taken off.',
+                style: AppDesign.body(
+                  color: AppDesign.textMuted,
+                  fontSize: 12.5,
+                ),
+              ),
+          ] else ...[
+            const KitLabel('Paid'),
+            Text(
               _splitText(split),
               style: AppDesign.data(
                 fontSize: 13,
@@ -560,7 +638,7 @@ Future<bool> showVoidSaleDialog(
                 color: AppDesign.textStrong,
               ),
             ),
-          ),
+          ],
         ],
         actions: [
           BusyButton(
@@ -572,22 +650,29 @@ Future<bool> showVoidSaleDialog(
             key: const Key('void_send'),
             label: owner ? 'Void sale' : 'Send to owner',
             style: BusyButtonStyle.danger,
-            onPressed: reason.text.trim().isEmpty
+            onPressed:
+                reason.text.trim().isEmpty ||
+                    (refund > 0 && !choice.ready(refund))
                 ? null
                 : () async {
                     final text = reason.text.trim();
                     if (owner) {
                       try {
-                        final done = await runVoidWithRefundConfirmation(
+                        if (!await _confirmLoanRefund(
                           dialogContext,
-                          (refundConfirmed) => deps.sales.voidSale(
-                            sale.id,
-                            deps.currentUser.id,
-                            text,
-                            refundConfirmed: refundConfirmed,
-                          ),
+                          sale,
+                          refund,
+                          choice.way,
+                        )) {
+                          return;
+                        }
+                        await deps.sales.voidSale(
+                          sale.id,
+                          deps.currentUser.id,
+                          text,
+                          refund: refund > 0 ? choice.way : null,
                         );
-                        if (!done || !dialogContext.mounted) return;
+                        if (!dialogContext.mounted) return;
                         await showResult(
                           dialogContext,
                           ok: true,
@@ -636,23 +721,38 @@ Future<bool> showVoidSaleDialog(
   return saved == true;
 }
 
-/// Owner approves a pending void request (with the refund confirmation).
+/// Owner approves a pending void request and says how the money goes back.
 Future<bool> approveSaleVoid(
   BuildContext context, {
   required SaleScreensDeps deps,
   required String requestId,
   required String receiptNumber,
+  Sale? sale,
 }) async {
   try {
-    final done = await runVoidWithRefundConfirmation(
-      context,
-      (refundConfirmed) => deps.sales.approveVoidRequest(
-        requestId,
-        deps.currentUser.id,
-        refundConfirmed: refundConfirmed,
-      ),
+    final refund = await deps.sales.voidRefundAmount(
+      requestId,
+      userId: deps.currentUser.id,
     );
-    if (!done || !context.mounted) return false;
+    if (!context.mounted) return false;
+    RefundWay? way;
+    if (refund > 0) {
+      way = await askMoneyBack(
+        context,
+        title: 'Approve void',
+        message: '$receiptNumber is voided and its money goes back.',
+        total: refund,
+        confirmLabel: 'Void and refund',
+        start: sale == null ? null : _wayItWasPaid(sale, refund),
+      );
+      if (way == null || !context.mounted) return false;
+    }
+    await deps.sales.approveVoidRequest(
+      requestId,
+      deps.currentUser.id,
+      refund: way,
+    );
+    if (!context.mounted) return false;
     await showResult(
       context,
       ok: true,

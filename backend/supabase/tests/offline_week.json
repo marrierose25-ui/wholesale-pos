@@ -9,7 +9,7 @@
    "fg": 607000
   },
   "banks": {
-   "Awash": 576000,
+   "Awash": -3524000,
    "CBE": 10420000
   },
   "stock": {
@@ -44,8 +44,8 @@
      "phone": null,
      "customer_no": null,
      "notes": null,
-     "created_at": "2026-12-27T03:42:23.443613Z",
-     "updated_at": "2026-12-27T03:42:23.443613Z",
+     "created_at": "2026-12-27T09:06:23.255250Z",
+     "updated_at": "2026-12-27T09:06:23.255250Z",
      "deleted_at": null
     }
    }
@@ -62,8 +62,8 @@
      "phone": null,
      "customer_no": null,
      "notes": null,
-     "created_at": "2026-12-27T03:42:23.455753Z",
-     "updated_at": "2026-12-27T03:42:23.455753Z",
+     "created_at": "2026-12-27T09:06:23.264521Z",
+     "updated_at": "2026-12-27T09:06:23.264521Z",
      "deleted_at": null
     }
    }
@@ -83,82 +83,82 @@
      "footer_note": null,
      "logo_base64": null,
      "banks": "CBE\nAwash",
-     "updated_at": "2026-12-27T03:42:23.480157Z",
+     "updated_at": "2026-12-27T09:06:23.286825Z",
      "updated_by": "owner-1"
     }
    }
   },
   {
    "type": "user",
-   "id": "50e10e3f-205e-4be6-9426-3f129f5a8835",
+   "id": "76c21b3c-1e27-461a-bbf6-e5f124aff37c",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "user": {
-     "id": "50e10e3f-205e-4be6-9426-3f129f5a8835",
+     "id": "76c21b3c-1e27-461a-bbf6-e5f124aff37c",
      "username": "0912345679",
      "role": "CASHIER",
      "is_active": 1,
      "permissions": "[\"pos\"]",
      "is_demo": 0,
      "deleted_at": null,
-     "created_at": "2026-12-27T03:42:25.568668Z",
-     "updated_at": "2026-12-27T03:42:25.570839Z",
-     "pw_hash": "210000$Kq1eRHBDtE8sJrJ4WGgfvjAQ79uDYoG2HCWf2oPgoII=",
-     "pw_salt": "JhhmFd/HCT/9/4p9RlcA/A=="
+     "created_at": "2026-12-27T09:06:25.023240Z",
+     "updated_at": "2026-12-27T09:06:25.026790Z",
+     "pw_hash": "210000$aRyNOq90dffpV7TxI5qzTmpyGDYEBgPvKwd3/cle+x8=",
+     "pw_salt": "8AZlo/Z3RRi3K45C3IhGtg=="
     }
    }
   },
   {
    "type": "store",
-   "id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+   "id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "store": {
-     "id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "name": "Main",
      "code": null,
      "pos_direct_deduction": false,
      "auto_picklist": false,
-     "created_at": "2026-12-27T03:42:25.573704Z",
-     "updated_at": "2026-12-27T03:42:25.573704Z",
+     "created_at": "2026-12-27T09:06:25.031044Z",
+     "updated_at": "2026-12-27T09:06:25.031044Z",
      "deleted_at": null
     }
    }
   },
   {
    "type": "store",
-   "id": "d7862bf0-9efb-4716-b689-c34508ec5aff",
+   "id": "7df7498a-92d3-45ae-976b-107a2c18833d",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "store": {
-     "id": "d7862bf0-9efb-4716-b689-c34508ec5aff",
+     "id": "7df7498a-92d3-45ae-976b-107a2c18833d",
      "name": "Second",
      "code": null,
      "pos_direct_deduction": false,
      "auto_picklist": false,
-     "created_at": "2026-12-27T03:42:25.577968Z",
-     "updated_at": "2026-12-27T03:42:25.577968Z",
+     "created_at": "2026-12-27T09:06:25.042054Z",
+     "updated_at": "2026-12-27T09:06:25.042054Z",
      "deleted_at": null
     }
    }
   },
   {
    "type": "store",
-   "id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+   "id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "store": {
-     "id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "name": "Main",
      "code": null,
      "pos_direct_deduction": true,
      "auto_picklist": false,
-     "created_at": "2026-12-27T03:42:25.573704Z",
-     "updated_at": "2026-12-27T03:42:25.584167Z",
+     "created_at": "2026-12-27T09:06:25.031044Z",
+     "updated_at": "2026-12-27T09:06:25.052218Z",
      "deleted_at": null
     }
    }
@@ -173,8 +173,8 @@
      "id": "category:food",
      "name": "Food",
      "archived": 0,
-     "created_at": "2026-12-27T03:42:25.592257Z",
-     "updated_at": "2026-12-27T03:42:25.592257Z"
+     "created_at": "2026-12-27T09:06:25.058941Z",
+     "updated_at": "2026-12-27T09:06:25.058941Z"
     }
    }
   },
@@ -198,8 +198,8 @@
      "image_id": null,
      "pack_units_json": null,
      "is_active": 1,
-     "created_at": "2026-12-27T03:42:25.588748Z",
-     "updated_at": "2026-12-27T03:42:25.588748Z",
+     "created_at": "2026-12-27T09:06:25.056354Z",
+     "updated_at": "2026-12-27T09:06:25.056354Z",
      "avg_cost_mm": 50000000,
      "discount_price_minor_units": 90000
     }
@@ -207,19 +207,19 @@
   },
   {
    "type": "store_inventory",
-   "id": "si_b7e7e61c-5030-4b50-bab3-d7bf00963094_sugar",
+   "id": "si_2bfe599e-c4a0-4e4c-ba43-a86fd929eadd_sugar",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "store_inventory": {
-     "id": "si_b7e7e61c-5030-4b50-bab3-d7bf00963094_sugar",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "si_2bfe599e-c4a0-4e4c-ba43-a86fd929eadd_sugar",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "product_id": "sugar",
      "on_hand_milliunits": 500000,
      "reorder_milliunits": 0,
      "movement_sync_seq": 0,
-     "created_at": "2026-12-27T03:42:25.588748Z",
-     "updated_at": "2026-12-27T03:42:25.588748Z",
+     "created_at": "2026-12-27T09:06:25.056354Z",
+     "updated_at": "2026-12-27T09:06:25.056354Z",
      "deleted_at": null
     }
    }
@@ -244,8 +244,8 @@
      "image_id": null,
      "pack_units_json": null,
      "is_active": 1,
-     "created_at": "2026-12-27T03:42:25.604115Z",
-     "updated_at": "2026-12-27T03:42:25.604115Z",
+     "created_at": "2026-12-27T09:06:25.070262Z",
+     "updated_at": "2026-12-27T09:06:25.070262Z",
      "avg_cost_mm": 25000000,
      "discount_price_minor_units": null
     }
@@ -253,19 +253,19 @@
   },
   {
    "type": "store_inventory",
-   "id": "si_b7e7e61c-5030-4b50-bab3-d7bf00963094_rice",
+   "id": "si_2bfe599e-c4a0-4e4c-ba43-a86fd929eadd_rice",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "store_inventory": {
-     "id": "si_b7e7e61c-5030-4b50-bab3-d7bf00963094_rice",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "si_2bfe599e-c4a0-4e4c-ba43-a86fd929eadd_rice",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "product_id": "rice",
      "on_hand_milliunits": 100000,
      "reorder_milliunits": 0,
      "movement_sync_seq": 0,
-     "created_at": "2026-12-27T03:42:25.604115Z",
-     "updated_at": "2026-12-27T03:42:25.604115Z",
+     "created_at": "2026-12-27T09:06:25.070262Z",
+     "updated_at": "2026-12-27T09:06:25.070262Z",
      "deleted_at": null
     }
    }
@@ -290,8 +290,8 @@
      "image_id": null,
      "pack_units_json": null,
      "is_active": 1,
-     "created_at": "2026-12-27T03:42:25.588748Z",
-     "updated_at": "2026-12-27T03:42:25.612537Z",
+     "created_at": "2026-12-27T09:06:25.056354Z",
+     "updated_at": "2026-12-27T09:06:25.078532Z",
      "avg_cost_mm": 50000000,
      "discount_price_minor_units": 90000
     }
@@ -308,8 +308,8 @@
      "image_id": "img-1",
      "sort_order": 0,
      "image_data": "iVBORw0KGgo=",
-     "created_at": "2026-12-27T03:42:23.475026Z",
-     "updated_at": "2026-12-27T03:42:25.618580Z",
+     "created_at": "2026-12-27T09:06:23.282661Z",
+     "updated_at": "2026-12-27T09:06:25.085470Z",
      "deleted_at": null
     }
    }
@@ -334,8 +334,8 @@
      "image_id": "img-1",
      "pack_units_json": null,
      "is_active": 1,
-     "created_at": "2026-12-27T03:42:25.588748Z",
-     "updated_at": "2026-12-27T03:42:25.618580Z",
+     "created_at": "2026-12-27T09:06:25.056354Z",
+     "updated_at": "2026-12-27T09:06:25.085470Z",
      "avg_cost_mm": 50000000,
      "discount_price_minor_units": 90000
     }
@@ -343,52 +343,52 @@
   },
   {
    "type": "stock_operation",
-   "id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d",
+   "id": "92838f38-46b6-4636-81ff-903db3429dd8",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "stock_operation": {
-     "id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d",
+     "id": "92838f38-46b6-4636-81ff-903db3429dd8",
      "kind": "TRANSFER",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
-     "to_store_id": "d7862bf0-9efb-4716-b689-c34508ec5aff",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
+     "to_store_id": "7df7498a-92d3-45ae-976b-107a2c18833d",
      "notes": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.628712Z",
-     "posted_at": "2026-12-27T03:42:25.628712Z",
+     "created_at": "2026-12-27T09:06:25.097507Z",
+     "posted_at": "2026-12-27T09:06:25.097507Z",
      "source_kind": null,
      "source_id": null
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d:mv:0",
+      "id": "92838f38-46b6-4636-81ff-903db3429dd8:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d",
+      "operation_id": "92838f38-46b6-4636-81ff-903db3429dd8",
       "kind": "TRANSFER_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "rice",
       "quantity_milliunits": 10000,
-      "occurred_at": "2026-12-27T03:42:25.628712Z",
-      "created_at": "2026-12-27T03:42:25.629747Z",
+      "occurred_at": "2026-12-27T09:06:25.097507Z",
+      "created_at": "2026-12-27T09:06:25.098688Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
       "unit_cost_mm": 25000000
      },
      {
-      "id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d:mv:1",
+      "id": "92838f38-46b6-4636-81ff-903db3429dd8:mv:1",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "6bb3e7f7-5839-4feb-8d48-4476948ef10d",
+      "operation_id": "92838f38-46b6-4636-81ff-903db3429dd8",
       "kind": "TRANSFER_IN",
-      "store_id": "d7862bf0-9efb-4716-b689-c34508ec5aff",
+      "store_id": "7df7498a-92d3-45ae-976b-107a2c18833d",
       "product_id": "rice",
       "quantity_milliunits": 10000,
-      "occurred_at": "2026-12-27T03:42:25.628712Z",
-      "created_at": "2026-12-27T03:42:25.631936Z",
+      "occurred_at": "2026-12-27T09:06:25.097507Z",
+      "created_at": "2026-12-27T09:06:25.101451Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -399,12 +399,12 @@
   },
   {
    "type": "supplier",
-   "id": "69efeca7-3b19-4b53-acb5-f224a879d474",
+   "id": "d396c2af-46ae-4d9b-9113-db7a6d53890f",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "supplier": {
-     "id": "69efeca7-3b19-4b53-acb5-f224a879d474",
+     "id": "d396c2af-46ae-4d9b-9113-db7a6d53890f",
      "name": "Dangote",
      "contact_person": null,
      "phone": null,
@@ -413,34 +413,34 @@
      "notes": null,
      "archived_at": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.643744Z",
-     "updated_at": "2026-12-27T03:42:25.643744Z"
+     "created_at": "2026-12-27T09:06:25.117066Z",
+     "updated_at": "2026-12-27T09:06:25.117066Z"
     }
    }
   },
   {
    "type": "purchase_order",
-   "id": "9ef90096-4911-4e40-8817-971bcb98b7da",
+   "id": "dfff07a1-9101-4ac4-a531-00f497874a51",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "purchase_order": {
-     "id": "9ef90096-4911-4e40-8817-971bcb98b7da",
-     "supplier_id": "69efeca7-3b19-4b53-acb5-f224a879d474",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "dfff07a1-9101-4ac4-a531-00f497874a51",
+     "supplier_id": "d396c2af-46ae-4d9b-9113-db7a6d53890f",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "DRAFT",
      "notes": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.650533Z",
-     "updated_at": "2026-12-27T03:42:25.650533Z",
+     "created_at": "2026-12-27T09:06:25.133586Z",
+     "updated_at": "2026-12-27T09:06:25.133586Z",
      "submitted_at": null,
      "cancelled_at": null,
      "completed_at": null
     },
     "purchase_order_lines": [
      {
-      "id": "b0f9fcc0-4a7b-45d1-ad12-e88701315e16",
-      "order_id": "9ef90096-4911-4e40-8817-971bcb98b7da",
+      "id": "a41ceeda-884f-4bd2-a65e-a51d54f74af2",
+      "order_id": "dfff07a1-9101-4ac4-a531-00f497874a51",
       "product_id": "rice",
       "line_no": 1,
       "description": null,
@@ -453,27 +453,27 @@
   },
   {
    "type": "purchase_order",
-   "id": "9ef90096-4911-4e40-8817-971bcb98b7da",
+   "id": "dfff07a1-9101-4ac4-a531-00f497874a51",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "purchase_order": {
-     "id": "9ef90096-4911-4e40-8817-971bcb98b7da",
-     "supplier_id": "69efeca7-3b19-4b53-acb5-f224a879d474",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "dfff07a1-9101-4ac4-a531-00f497874a51",
+     "supplier_id": "d396c2af-46ae-4d9b-9113-db7a6d53890f",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "ORDERED",
      "notes": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.650533Z",
-     "updated_at": "2026-12-27T03:42:25.661013Z",
-     "submitted_at": "2026-12-27T03:42:25.661013Z",
+     "created_at": "2026-12-27T09:06:25.133586Z",
+     "updated_at": "2026-12-27T09:06:25.152187Z",
+     "submitted_at": "2026-12-27T09:06:25.152187Z",
      "cancelled_at": null,
      "completed_at": null
     },
     "purchase_order_lines": [
      {
-      "id": "b0f9fcc0-4a7b-45d1-ad12-e88701315e16",
-      "order_id": "9ef90096-4911-4e40-8817-971bcb98b7da",
+      "id": "a41ceeda-884f-4bd2-a65e-a51d54f74af2",
+      "order_id": "dfff07a1-9101-4ac4-a531-00f497874a51",
       "product_id": "rice",
       "line_no": 1,
       "description": null,
@@ -486,43 +486,43 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:purchase:b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+   "id": "wp:purchase:c40692aa-0771-479e-9cf6-94e98a264105",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:purchase:b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+     "id": "wp:purchase:c40692aa-0771-479e-9cf6-94e98a264105",
      "kind": "PURCHASE",
-     "source_id": "b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+     "source_id": "c40692aa-0771-479e-9cf6-94e98a264105",
      "amount_minor_units": 100000,
-     "note": "Purchase DP-B85F60B5",
+     "note": "Purchase DP-C40692AA",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.673601Z"
+     "created_at": "2026-12-27T09:06:25.170571Z"
     }
    }
   },
   {
    "type": "direct_purchase",
-   "id": "b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+   "id": "c40692aa-0771-479e-9cf6-94e98a264105",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "direct_purchase": {
-     "id": "b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "c40692aa-0771-479e-9cf6-94e98a264105",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "payment_method": "CASH",
      "notes": null,
      "status": "POSTED",
      "purchased_by": "owner-1",
-     "purchased_at": "2026-12-27T03:42:25.673601Z",
-     "created_at": "2026-12-27T03:42:25.673601Z",
+     "purchased_at": "2026-12-27T09:06:25.170571Z",
+     "created_at": "2026-12-27T09:06:25.170571Z",
      "edited_at": null,
      "edit_count": 0
     },
     "direct_purchase_lines": [
      {
-      "id": "533f865e-71ea-4aa4-b325-dc28971f28f4",
-      "purchase_id": "b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+      "id": "d75d90c6-aa29-4cf4-891e-861ce7efb033",
+      "purchase_id": "c40692aa-0771-479e-9cf6-94e98a264105",
       "line_no": 1,
       "product_id": "sugar",
       "product_name": "sugar",
@@ -534,30 +534,30 @@
      }
     ],
     "stock_operation": {
-     "id": "dp-b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+     "id": "dp-c40692aa-0771-479e-9cf6-94e98a264105",
      "kind": "PURCHASE_RECEIPT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
-     "notes": "direct purchase b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+     "notes": "direct purchase c40692aa-0771-479e-9cf6-94e98a264105",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.673601Z",
-     "posted_at": "2026-12-27T03:42:25.673601Z",
+     "created_at": "2026-12-27T09:06:25.170571Z",
+     "posted_at": "2026-12-27T09:06:25.170571Z",
      "source_kind": null,
      "source_id": null
     },
     "stock_movements": [
      {
-      "id": "dp-b85f60b5-be2a-4868-b8e7-70fd90dd4a12:mv:0",
+      "id": "dp-c40692aa-0771-479e-9cf6-94e98a264105:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "dp-b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+      "operation_id": "dp-c40692aa-0771-479e-9cf6-94e98a264105",
       "kind": "PURCHASE_RECEIPT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 100000,
-      "occurred_at": "2026-12-27T03:42:25.673601Z",
-      "created_at": "2026-12-27T03:42:25.676550Z",
+      "occurred_at": "2026-12-27T09:06:25.170571Z",
+      "created_at": "2026-12-27T09:06:25.174022Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -568,35 +568,35 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:pedit:0e7aaea8-d569-42ee-97e2-0b0109031c97",
+   "id": "wp:pedit:e8e170ad-4838-42c3-950e-aa1c0fb93111",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:pedit:0e7aaea8-d569-42ee-97e2-0b0109031c97",
+     "id": "wp:pedit:e8e170ad-4838-42c3-950e-aa1c0fb93111",
      "kind": "PURCHASE_EDIT",
-     "source_id": "0e7aaea8-d569-42ee-97e2-0b0109031c97",
+     "source_id": "e8e170ad-4838-42c3-950e-aa1c0fb93111",
      "amount_minor_units": -20000,
-     "note": "Purchase edit DP-B85F60B5",
+     "note": "Purchase edit DP-C40692AA",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.699522Z"
+     "created_at": "2026-12-27T09:06:25.208888Z"
     }
    }
   },
   {
    "type": "purchase_edit",
-   "id": "0e7aaea8-d569-42ee-97e2-0b0109031c97",
+   "id": "e8e170ad-4838-42c3-950e-aa1c0fb93111",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
-    "revision_id": "0e7aaea8-d569-42ee-97e2-0b0109031c97",
-    "purchase_id": "b85f60b5-be2a-4868-b8e7-70fd90dd4a12",
+    "revision_id": "e8e170ad-4838-42c3-950e-aa1c0fb93111",
+    "purchase_id": "c40692aa-0771-479e-9cf6-94e98a264105",
     "revision_no": 1,
-    "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+    "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
     "expected_edit_count": 0,
     "lines": [
      {
-      "id": "b3c407c6-316e-439e-9c42-64adc1ff4a30",
+      "id": "0ddc7b0a-8c1d-4897-aa58-3268e8c8484f",
       "product_id": "sugar",
       "unit": "kuntal",
       "unit_factor_milliunits": 1000,
@@ -609,43 +609,43 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:purchase:05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+   "id": "wp:purchase:57d3663b-5f5d-4ea5-9167-c2899c919119",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:purchase:05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+     "id": "wp:purchase:57d3663b-5f5d-4ea5-9167-c2899c919119",
      "kind": "PURCHASE",
-     "source_id": "05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+     "source_id": "57d3663b-5f5d-4ea5-9167-c2899c919119",
      "amount_minor_units": 5000,
-     "note": "Purchase DP-05EF8EC4",
+     "note": "Purchase DP-57D3663B",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.724124Z"
+     "created_at": "2026-12-27T09:06:25.234997Z"
     }
    }
   },
   {
    "type": "direct_purchase",
-   "id": "05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+   "id": "57d3663b-5f5d-4ea5-9167-c2899c919119",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "direct_purchase": {
-     "id": "05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "id": "57d3663b-5f5d-4ea5-9167-c2899c919119",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "payment_method": "CASH",
      "notes": null,
      "status": "POSTED",
      "purchased_by": "seller-1",
-     "purchased_at": "2026-12-27T03:42:25.724124Z",
-     "created_at": "2026-12-27T03:42:25.724124Z",
+     "purchased_at": "2026-12-27T09:06:25.234997Z",
+     "created_at": "2026-12-27T09:06:25.234997Z",
      "edited_at": null,
      "edit_count": 0
     },
     "direct_purchase_lines": [
      {
-      "id": "9c820222-c6fe-4a16-8ade-5db2dfe894cc",
-      "purchase_id": "05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+      "id": "d63b1654-93c5-4dfe-9e7c-9e01410cd619",
+      "purchase_id": "57d3663b-5f5d-4ea5-9167-c2899c919119",
       "line_no": 1,
       "product_id": "sugar",
       "product_name": "sugar",
@@ -657,30 +657,30 @@
      }
     ],
     "stock_operation": {
-     "id": "dp-05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+     "id": "dp-57d3663b-5f5d-4ea5-9167-c2899c919119",
      "kind": "PURCHASE_RECEIPT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
-     "notes": "direct purchase 05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+     "notes": "direct purchase 57d3663b-5f5d-4ea5-9167-c2899c919119",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.724124Z",
-     "posted_at": "2026-12-27T03:42:25.724124Z",
+     "created_at": "2026-12-27T09:06:25.234997Z",
+     "posted_at": "2026-12-27T09:06:25.234997Z",
      "source_kind": null,
      "source_id": null
     },
     "stock_movements": [
      {
-      "id": "dp-05ef8ec4-55c0-45f1-84ba-7dd7f208b798:mv:0",
+      "id": "dp-57d3663b-5f5d-4ea5-9167-c2899c919119:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "dp-05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+      "operation_id": "dp-57d3663b-5f5d-4ea5-9167-c2899c919119",
       "kind": "PURCHASE_RECEIPT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 5000,
-      "occurred_at": "2026-12-27T03:42:25.724124Z",
-      "created_at": "2026-12-27T03:42:25.726331Z",
+      "occurred_at": "2026-12-27T09:06:25.234997Z",
+      "created_at": "2026-12-27T09:06:25.237089Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -691,34 +691,58 @@
   },
   {
    "type": "purchase_void_request",
-   "id": "5da9c64b-aa8a-479a-abb1-80de3c4c762a",
+   "id": "56b254f9-31d7-4df0-9d91-68e0b3e32095",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "purchase_void_request": {
-     "id": "5da9c64b-aa8a-479a-abb1-80de3c4c762a",
-     "purchase_id": "05ef8ec4-55c0-45f1-84ba-7dd7f208b798",
+     "id": "56b254f9-31d7-4df0-9d91-68e0b3e32095",
+     "purchase_id": "57d3663b-5f5d-4ea5-9167-c2899c919119",
      "reason": "twice",
      "requested_by": "seller-1",
-     "requested_at": "2026-12-27T03:42:25.741055Z"
+     "requested_at": "2026-12-27T09:06:25.255928Z"
     }
    }
   },
   {
    "type": "shift",
-   "id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+   "id": "b1ff7053-a301-435a-ba43-afa979e7f229",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "shift": {
-     "id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "cashier_id": "owner-1",
      "opening_cash_minor_units": 0,
      "closing_cash_minor_units": null,
      "expected_cash_minor_units": null,
      "status": "OPEN",
-     "opened_at": "2026-12-27T03:42:25.744029Z",
+     "opened_at": "2026-12-27T09:06:25.262596Z",
      "closed_at": null
+    }
+   }
+  },
+  {
+   "type": "cash_movement",
+   "id": "6c0cb926-6b91-47f9-ad09-14f32b3f14ff",
+   "op": "UPSERT",
+   "actor": "owner-1",
+   "payload": {
+    "cash_movement": {
+     "id": "6c0cb926-6b91-47f9-ad09-14f32b3f14ff",
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
+     "type": "DEPOSIT",
+     "amount_minor_units": 6303000,
+     "reason": "For what the two fakturs give back in cash",
+     "created_at": "2026-12-27T09:06:25.269943Z",
+     "user_id": "owner-1",
+     "void_status": null,
+     "void_reason": null,
+     "void_requested_by": null,
+     "void_requested_at": null,
+     "voided_by": null,
+     "voided_at": null,
+     "purpose": null
     }
    }
   },
@@ -733,7 +757,7 @@
      "receipt_number": "REC-w1",
      "cashier_id": "owner-1",
      "device_id": "device-1",
-     "shift_id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "customer_name": null,
      "customer_id": "walk-in",
      "payment_method": "CASH",
@@ -747,7 +771,10 @@
      "voided_at": null,
      "voided_by": null,
      "voided_shift_id": null,
-     "created_at": "2026-12-27T03:42:25.749676Z",
+     "refund_cash_minor_units": 0,
+     "refund_bank_minor_units": 0,
+     "refund_bank_name": null,
+     "created_at": "2026-12-27T09:06:25.272868Z",
      "synced_at": null,
      "collect_later": 0,
      "edited_at": null,
@@ -758,7 +785,7 @@
       "id": "item-w1",
       "sale_id": "w1",
       "product_id": "rice",
-      "stock_store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "stock_store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_name_snapshot": "rice",
       "unit_price_snapshot_minor_units": 50000,
       "quantity_text": "4",
@@ -777,7 +804,7 @@
       "method": "CASH",
       "amount_minor_units": 200000,
       "bank_name": null,
-      "created_at": "2026-12-27T03:42:25.749820Z"
+      "created_at": "2026-12-27T09:06:25.273221Z"
      }
     ],
     "pickups": []
@@ -785,28 +812,29 @@
   },
   {
    "type": "sale_edit",
-   "id": "66c15291-1e21-43f1-b2ec-e25374bf30b9",
+   "id": "55e68e5b-67e8-4fea-96e1-771c2518c4a1",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
-    "revision_id": "66c15291-1e21-43f1-b2ec-e25374bf30b9",
+    "revision_id": "55e68e5b-67e8-4fea-96e1-771c2518c4a1",
     "sale_id": "w1",
     "revision_no": 1,
     "kind": "ITEMS",
-    "before_json": "{\"lines\":[{\"id\":\"item-w1\",\"sale_id\":\"w1\",\"product_id\":\"rice\",\"stock_store_id\":\"b7e7e61c-5030-4b50-bab3-d7bf00963094\",\"product_name_snapshot\":\"rice\",\"unit_price_snapshot_minor_units\":50000,\"quantity_text\":\"4\",\"billing_quantity_milliunits\":4000,\"unit_factor_milliunits\":null,\"line_discount_minor_units\":0,\"line_total_minor_units\":200000,\"notes\":null,\"unit_cost_mm\":25000000}],\"payments\":[{\"id\":\"pay-w1\",\"sale_id\":\"w1\",\"method\":\"CASH\",\"amount_minor_units\":200000,\"bank_name\":null,\"created_at\":\"2026-12-27T06:42:25.749820\"}],\"totals\":{\"subtotal\":200000,\"discount\":0,\"total\":200000}}",
-    "after_json": "{\"lines\":[{\"id\":\"item-w1\",\"sale_id\":\"w1\",\"product_id\":\"rice\",\"stock_store_id\":\"b7e7e61c-5030-4b50-bab3-d7bf00963094\",\"product_name_snapshot\":\"rice\",\"unit_price_snapshot_minor_units\":50000,\"quantity_text\":\"3 kuntal\",\"billing_quantity_milliunits\":3000,\"unit_factor_milliunits\":1000,\"line_discount_minor_units\":0,\"line_total_minor_units\":150000,\"notes\":null,\"unit_cost_mm\":25000000}],\"payments\":[{\"id\":\"c850650c-2839-4356-8792-1a007cb3ff6e\",\"sale_id\":\"w1\",\"method\":\"CASH\",\"amount_minor_units\":150000,\"bank_name\":null,\"created_at\":\"2026-12-27T06:42:25.767413\"}],\"totals\":{\"subtotal\":150000,\"discount\":0,\"total\":150000}}",
+    "edited_at": "2026-12-27T09:06:25.299859Z",
+    "before_json": "{\"lines\":[{\"id\":\"item-w1\",\"sale_id\":\"w1\",\"product_id\":\"rice\",\"stock_store_id\":\"2bfe599e-c4a0-4e4c-ba43-a86fd929eadd\",\"product_name_snapshot\":\"rice\",\"unit_price_snapshot_minor_units\":50000,\"quantity_text\":\"4\",\"billing_quantity_milliunits\":4000,\"unit_factor_milliunits\":null,\"line_discount_minor_units\":0,\"line_total_minor_units\":200000,\"notes\":null,\"unit_cost_mm\":25000000}],\"payments\":[{\"id\":\"pay-w1\",\"sale_id\":\"w1\",\"method\":\"CASH\",\"amount_minor_units\":200000,\"bank_name\":null,\"created_at\":\"2026-12-27T12:06:25.273221\"}],\"totals\":{\"subtotal\":200000,\"discount\":0,\"total\":200000}}",
+    "after_json": "{\"lines\":[{\"id\":\"item-w1\",\"sale_id\":\"w1\",\"product_id\":\"rice\",\"stock_store_id\":\"2bfe599e-c4a0-4e4c-ba43-a86fd929eadd\",\"product_name_snapshot\":\"rice\",\"unit_price_snapshot_minor_units\":50000,\"quantity_text\":\"3 kuntal\",\"billing_quantity_milliunits\":3000,\"unit_factor_milliunits\":1000,\"line_discount_minor_units\":0,\"line_total_minor_units\":150000,\"notes\":null,\"unit_cost_mm\":25000000}],\"payments\":[{\"id\":\"f9474eb1-3214-4403-93a0-19e12e937947\",\"sale_id\":\"w1\",\"method\":\"CASH\",\"amount_minor_units\":150000,\"bank_name\":null,\"created_at\":\"2026-12-27T12:06:25.299859\"}],\"totals\":{\"subtotal\":150000,\"discount\":0,\"total\":150000}}",
     "payment_changes": [
      {
       "method": "CASH",
       "delta_minor_units": -50000,
-      "created_at": "2026-12-27T03:42:25.767413Z"
+      "created_at": "2026-12-27T09:06:25.299859Z"
      }
     ],
     "stock_movement_ids": [
-     "66c15291-1e21-43f1-b2ec-e25374bf30b9:edit:b7e7e61c-5030-4b50-bab3-d7bf00963094:rice"
+     "55e68e5b-67e8-4fea-96e1-771c2518c4a1:edit:2bfe599e-c4a0-4e4c-ba43-a86fd929eadd:rice"
     ],
     "payment_change_ids": [
-     "9f5281a6-92e8-4ce5-8785-fed56ba73d79"
+     "110776ce-f91a-4a0d-81b0-834d0047a05a"
     ]
    }
   },
@@ -821,7 +849,7 @@
      "receipt_number": "REC-w2",
      "cashier_id": "owner-1",
      "device_id": "device-1",
-     "shift_id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "customer_name": null,
      "customer_id": "walk-in",
      "payment_method": "CASH",
@@ -835,7 +863,10 @@
      "voided_at": null,
      "voided_by": null,
      "voided_shift_id": null,
-     "created_at": "2026-12-27T03:42:25.782132Z",
+     "refund_cash_minor_units": 0,
+     "refund_bank_minor_units": 0,
+     "refund_bank_name": null,
+     "created_at": "2026-12-27T09:06:25.312209Z",
      "synced_at": null,
      "collect_later": 0,
      "edited_at": null,
@@ -846,7 +877,7 @@
       "id": "item-w2",
       "sale_id": "w2",
       "product_id": "rice",
-      "stock_store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "stock_store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_name_snapshot": "rice",
       "unit_price_snapshot_minor_units": 50000,
       "quantity_text": "2",
@@ -865,7 +896,7 @@
       "method": "CASH",
       "amount_minor_units": 100000,
       "bank_name": null,
-      "created_at": "2026-12-27T03:42:25.782142Z"
+      "created_at": "2026-12-27T09:06:25.312217Z"
      }
     ],
     "pickups": []
@@ -882,7 +913,7 @@
      "receipt_number": "REC-w3",
      "cashier_id": "owner-1",
      "device_id": "device-1",
-     "shift_id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "customer_name": null,
      "customer_id": "giveaway",
      "payment_method": "BANK",
@@ -896,7 +927,10 @@
      "voided_at": null,
      "voided_by": null,
      "voided_shift_id": null,
-     "created_at": "2026-12-27T03:42:25.789514Z",
+     "refund_cash_minor_units": 0,
+     "refund_bank_minor_units": 0,
+     "refund_bank_name": null,
+     "created_at": "2026-12-27T09:06:25.319586Z",
      "synced_at": null,
      "collect_later": 0,
      "edited_at": null,
@@ -907,7 +941,7 @@
       "id": "item-w3",
       "sale_id": "w3",
       "product_id": "rice",
-      "stock_store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "stock_store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_name_snapshot": "rice",
       "unit_price_snapshot_minor_units": 20000,
       "quantity_text": "1",
@@ -926,7 +960,7 @@
       "method": "BANK",
       "amount_minor_units": 20000,
       "bank_name": "CBE",
-      "created_at": "2026-12-27T03:42:25.789522Z"
+      "created_at": "2026-12-27T09:06:25.319612Z"
      }
     ],
     "pickups": []
@@ -944,7 +978,7 @@
      "requested_by": "owner-1",
      "reason": "wrong item",
      "status": "PENDING",
-     "created_at": "2026-12-27T03:42:25.799914Z",
+     "created_at": "2026-12-27T09:06:25.331350Z",
      "decided_by": null,
      "decided_at": null
     }
@@ -967,7 +1001,7 @@
      "line_total_minor_units": 0,
      "pickup_milliunits": null,
      "pickup_store_id": null,
-     "updated_at": "2026-12-27T03:42:25.802481Z",
+     "updated_at": "2026-12-27T09:06:25.334170Z",
      "deleted_at": null,
      "sale_item_id": null
     }
@@ -985,8 +1019,8 @@
      "status": "OPEN",
      "created_by": "owner-1",
      "sale_id": null,
-     "created_at": "2026-12-27T03:42:25.802390Z",
-     "updated_at": "2026-12-27T03:42:25.802390Z",
+     "created_at": "2026-12-27T09:06:25.334053Z",
+     "updated_at": "2026-12-27T09:06:25.334053Z",
      "deleted_at": null
     }
    }
@@ -1003,24 +1037,24 @@
      "phone": null,
      "customer_no": 3,
      "notes": null,
-     "created_at": "2026-12-27T03:42:25.807216Z",
-     "updated_at": "2026-12-27T03:42:25.807482Z",
+     "created_at": "2026-12-27T09:06:25.339646Z",
+     "updated_at": "2026-12-27T09:06:25.339947Z",
      "deleted_at": null
     }
    }
   },
   {
    "type": "faktur_city",
-   "id": "0c1093fa-b3fe-4dbb-b7d1-53edb886aee8",
+   "id": "10680b0a-d85a-4bee-ae9b-1e0ef6b2824b",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "faktur_city": {
-     "id": "0c1093fa-b3fe-4dbb-b7d1-53edb886aee8",
+     "id": "10680b0a-d85a-4bee-ae9b-1e0ef6b2824b",
      "name": "Jigjiga",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.812475Z",
-     "updated_at": "2026-12-27T03:42:25.812475Z",
+     "created_at": "2026-12-27T09:06:25.346143Z",
+     "updated_at": "2026-12-27T09:06:25.346143Z",
      "deleted_at": null
     }
    }
@@ -1035,10 +1069,10 @@
      "id": "bc:aymen",
      "customer_id": "aymen",
      "added_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.817561Z",
-     "updated_at": "2026-12-27T03:42:25.817561Z",
+     "created_at": "2026-12-27T09:06:25.353888Z",
+     "updated_at": "2026-12-27T09:06:25.353888Z",
      "deleted_at": null,
-     "city_id": "0c1093fa-b3fe-4dbb-b7d1-53edb886aee8"
+     "city_id": "10680b0a-d85a-4bee-ae9b-1e0ef6b2824b"
     }
    }
   },
@@ -1049,18 +1083,18 @@
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
-    "change_id": "5e414bd7-50ed-441d-a5f9-67e606b2370f",
+    "change_id": "5033c0c5-0bfb-44cc-8914-c2f3aa7b8cd0",
     "bulk_order": {
      "id": "fa",
      "order_no": 1,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.842519Z",
-     "updated_at": "2026-12-27T03:42:25.842519Z",
-     "checked_at": "2026-12-27T03:42:25.842519Z",
+     "created_at": "2026-12-27T09:06:25.381237Z",
+     "updated_at": "2026-12-27T09:06:25.381237Z",
+     "checked_at": "2026-12-27T09:06:25.381237Z",
      "checked_by": "owner-1",
      "released_at": null,
      "released_by": null,
@@ -1090,8 +1124,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.842519Z",
-      "updated_at": "2026-12-27T03:42:25.842519Z",
+      "created_at": "2026-12-27T09:06:25.381237Z",
+      "updated_at": "2026-12-27T09:06:25.381237Z",
       "deleted_at": null
      }
     ],
@@ -1101,36 +1135,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "0e46e48b-f175-4ab1-b2a4-5b6b496f9c0d",
+   "id": "8292349a-be25-4ad1-8589-964f131870d4",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "stock_operation": {
-     "id": "0e46e48b-f175-4ab1-b2a4-5b6b496f9c0d",
+     "id": "8292349a-be25-4ad1-8589-964f131870d4",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.860478Z",
-     "posted_at": "2026-12-27T03:42:25.860478Z",
+     "created_at": "2026-12-27T09:06:25.401998Z",
+     "posted_at": "2026-12-27T09:06:25.401998Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fa"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "0e46e48b-f175-4ab1-b2a4-5b6b496f9c0d:mv:0",
+      "id": "8292349a-be25-4ad1-8589-964f131870d4:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "0e46e48b-f175-4ab1-b2a4-5b6b496f9c0d",
+      "operation_id": "8292349a-be25-4ad1-8589-964f131870d4",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 100000,
-      "occurred_at": "2026-12-27T03:42:25.860478Z",
-      "created_at": "2026-12-27T03:42:25.862102Z",
+      "occurred_at": "2026-12-27T09:06:25.401998Z",
+      "created_at": "2026-12-27T09:06:25.404734Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -1143,13 +1177,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "f7c5552d-9edc-45fd-8686-f24dbbfe56d2",
+   "id": "4b315936-5b50-458d-890a-5bdee09144e4",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "f7c5552d-9edc-45fd-8686-f24dbbfe56d2",
+     "id": "4b315936-5b50-458d-890a-5bdee09144e4",
      "order_id": "fa",
      "kind": "PAYMENT",
      "method": "CASH",
@@ -1157,9 +1191,10 @@
      "bank_name": null,
      "items_part_minor_units": 10000000,
      "workers_part_minor_units": 100000,
-     "group_id": "f1aab6d3-9072-4767-83a7-26d5a78e3998",
+     "group_id": "f129d76b-e346-4554-a94e-44ad71350beb",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.872157Z"
+     "created_at": "2026-12-27T09:06:25.412737Z"
     }
    }
   },
@@ -1170,20 +1205,20 @@
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
-    "change_id": "89c23b99-2d3d-47e5-bf5d-d595ef53bc46",
+    "change_id": "0be87e5c-fe00-4a07-8afb-bc29249b6986",
     "bulk_order": {
      "id": "fa",
      "order_no": 1,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.842519Z",
-     "updated_at": "2026-12-27T03:42:25.881922Z",
-     "checked_at": "2026-12-27T03:42:25.842519Z",
+     "created_at": "2026-12-27T09:06:25.381237Z",
+     "updated_at": "2026-12-27T09:06:25.422345Z",
+     "checked_at": "2026-12-27T09:06:25.381237Z",
      "checked_by": "owner-1",
-     "released_at": "2026-12-27T03:42:25.881922Z",
+     "released_at": "2026-12-27T09:06:25.422345Z",
      "released_by": "owner-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -1211,8 +1246,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.842519Z",
-      "updated_at": "2026-12-27T03:42:25.842519Z",
+      "created_at": "2026-12-27T09:06:25.381237Z",
+      "updated_at": "2026-12-27T09:06:25.381237Z",
       "deleted_at": null
      }
     ],
@@ -1220,13 +1255,13 @@
      "id": "fa",
      "order_no": 1,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.842519Z",
-     "updated_at": "2026-12-27T03:42:25.842519Z",
-     "checked_at": "2026-12-27T03:42:25.842519Z",
+     "created_at": "2026-12-27T09:06:25.381237Z",
+     "updated_at": "2026-12-27T09:06:25.381237Z",
+     "checked_at": "2026-12-27T09:06:25.381237Z",
      "checked_by": "owner-1",
      "released_at": null,
      "released_by": null,
@@ -1256,8 +1291,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.842519Z",
-      "updated_at": "2026-12-27T03:42:25.842519Z",
+      "created_at": "2026-12-27T09:06:25.381237Z",
+      "updated_at": "2026-12-27T09:06:25.381237Z",
       "deleted_at": null
      }
     ]
@@ -1265,73 +1300,73 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:fe3b876a-dc6f-4ef0-9281-198f06fd776f",
+   "id": "wp:load:73046289-425b-4bc1-8c8f-289d68f7c392",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:fe3b876a-dc6f-4ef0-9281-198f06fd776f",
+     "id": "wp:load:73046289-425b-4bc1-8c8f-289d68f7c392",
      "kind": "BULK_LOAD",
-     "source_id": "fe3b876a-dc6f-4ef0-9281-198f06fd776f",
+     "source_id": "73046289-425b-4bc1-8c8f-289d68f7c392",
      "amount_minor_units": 100000,
      "note": "F-00001 · sugar 100 kuntal",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.891702Z"
+     "created_at": "2026-12-27T09:06:25.438395Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "fe3b876a-dc6f-4ef0-9281-198f06fd776f",
+   "id": "73046289-425b-4bc1-8c8f-289d68f7c392",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "fe3b876a-dc6f-4ef0-9281-198f06fd776f",
+     "id": "73046289-425b-4bc1-8c8f-289d68f7c392",
      "order_id": "fa",
      "line_id": "fa-l",
      "kind": "TAKE",
      "quantity_milliunits": 100000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.891702Z"
+     "created_at": "2026-12-27T09:06:25.438395Z"
     }
    }
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:return:4f7d50d1-99c8-413b-b8ec-958a44fe0e36",
+   "id": "wp:return:6d2cc231-30b0-440e-b275-798b8251df9d",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:return:4f7d50d1-99c8-413b-b8ec-958a44fe0e36",
+     "id": "wp:return:6d2cc231-30b0-440e-b275-798b8251df9d",
      "kind": "BULK_RETURN",
-     "source_id": "4f7d50d1-99c8-413b-b8ec-958a44fe0e36",
+     "source_id": "6d2cc231-30b0-440e-b275-798b8251df9d",
      "amount_minor_units": -100000,
      "note": "Return F-00001 · sugar 100 kuntal",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.905436Z"
+     "created_at": "2026-12-27T09:06:25.453015Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "4f7d50d1-99c8-413b-b8ec-958a44fe0e36",
+   "id": "6d2cc231-30b0-440e-b275-798b8251df9d",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_take": {
-     "id": "4f7d50d1-99c8-413b-b8ec-958a44fe0e36",
+     "id": "6d2cc231-30b0-440e-b275-798b8251df9d",
      "order_id": "fa",
      "line_id": "fa-l",
      "kind": "RETURN",
      "quantity_milliunits": 100000,
      "stock_operation_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.905436Z"
+     "created_at": "2026-12-27T09:06:25.453015Z"
     }
    }
   },
@@ -1342,22 +1377,22 @@
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
-    "change_id": "605c258d-91cc-4da6-81a8-d3de58222dc9",
+    "change_id": "01638704-fd27-4349-a4e0-3cd4870e5e09",
     "bulk_order": {
      "id": "fa",
      "order_no": 1,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "CANCELLED",
      "note": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.842519Z",
-     "updated_at": "2026-12-27T03:42:25.915730Z",
-     "checked_at": "2026-12-27T03:42:25.842519Z",
+     "created_at": "2026-12-27T09:06:25.381237Z",
+     "updated_at": "2026-12-27T09:06:25.462914Z",
+     "checked_at": "2026-12-27T09:06:25.381237Z",
      "checked_by": "owner-1",
-     "released_at": "2026-12-27T03:42:25.881922Z",
+     "released_at": "2026-12-27T09:06:25.422345Z",
      "released_by": "owner-1",
-     "cancelled_at": "2026-12-27T03:42:25.915730Z",
+     "cancelled_at": "2026-12-27T09:06:25.462914Z",
      "cancelled_by": "owner-1",
      "paid_step_at": null,
      "paid_step_by": null,
@@ -1383,8 +1418,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 100000,
-      "created_at": "2026-12-27T03:42:25.842519Z",
-      "updated_at": "2026-12-27T03:42:25.915730Z",
+      "created_at": "2026-12-27T09:06:25.381237Z",
+      "updated_at": "2026-12-27T09:06:25.462914Z",
       "deleted_at": null
      }
     ],
@@ -1392,15 +1427,15 @@
      "id": "fa",
      "order_no": 1,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.842519Z",
-     "updated_at": "2026-12-27T03:42:25.881922Z",
-     "checked_at": "2026-12-27T03:42:25.842519Z",
+     "created_at": "2026-12-27T09:06:25.381237Z",
+     "updated_at": "2026-12-27T09:06:25.422345Z",
+     "checked_at": "2026-12-27T09:06:25.381237Z",
      "checked_by": "owner-1",
-     "released_at": "2026-12-27T03:42:25.881922Z",
+     "released_at": "2026-12-27T09:06:25.422345Z",
      "released_by": "owner-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -1428,8 +1463,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.842519Z",
-      "updated_at": "2026-12-27T03:42:25.842519Z",
+      "created_at": "2026-12-27T09:06:25.381237Z",
+      "updated_at": "2026-12-27T09:06:25.381237Z",
       "deleted_at": null
      }
     ]
@@ -1437,58 +1472,82 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "7100a3e6-0664-4310-a262-b5a1c6170fa6",
+   "id": "5b0cf9a3-e894-43f9-8898-6f4ede58ff41",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "7100a3e6-0664-4310-a262-b5a1c6170fa6",
+     "id": "5b0cf9a3-e894-43f9-8898-6f4ede58ff41",
      "order_id": "fa",
      "kind": "REFUND",
      "method": "CASH",
-     "amount_minor_units": 10100000,
+     "amount_minor_units": 6000000,
      "bank_name": null,
-     "items_part_minor_units": 10100000,
+     "items_part_minor_units": 6000000,
      "workers_part_minor_units": 0,
      "group_id": null,
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.922270Z"
+     "created_at": "2026-12-27T09:06:25.473270Z"
+    }
+   }
+  },
+  {
+   "type": "bulk_order_payment",
+   "id": "4f0861f1-d211-4a3a-a190-5b4ee5fe6695",
+   "op": "UPSERT",
+   "actor": "owner-1",
+   "payload": {
+    "actor_id": "owner-1",
+    "bulk_order_payment": {
+     "id": "4f0861f1-d211-4a3a-a190-5b4ee5fe6695",
+     "order_id": "fa",
+     "kind": "REFUND",
+     "method": "BANK",
+     "amount_minor_units": 4100000,
+     "bank_name": "Awash",
+     "items_part_minor_units": 4100000,
+     "workers_part_minor_units": 0,
+     "group_id": null,
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
+     "created_by": "owner-1",
+     "created_at": "2026-12-27T09:06:25.473270Z"
     }
    }
   },
   {
    "type": "bulk_order_reserve",
-   "id": "76dc000b-c5ae-4451-a151-f8299ab524e3",
+   "id": "1aab862c-3ec1-4846-887a-94e291c2a356",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "stock_operation": {
-     "id": "76dc000b-c5ae-4451-a151-f8299ab524e3",
+     "id": "1aab862c-3ec1-4846-887a-94e291c2a356",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.927038Z",
-     "posted_at": "2026-12-27T03:42:25.927038Z",
+     "created_at": "2026-12-27T09:06:25.481391Z",
+     "posted_at": "2026-12-27T09:06:25.481391Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fa"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "76dc000b-c5ae-4451-a151-f8299ab524e3:mv:0",
+      "id": "1aab862c-3ec1-4846-887a-94e291c2a356:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "76dc000b-c5ae-4451-a151-f8299ab524e3",
+      "operation_id": "1aab862c-3ec1-4846-887a-94e291c2a356",
       "kind": "ADJUSTMENT_IN",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 100000,
-      "occurred_at": "2026-12-27T03:42:25.927038Z",
-      "created_at": "2026-12-27T03:42:25.928910Z",
+      "occurred_at": "2026-12-27T09:06:25.481391Z",
+      "created_at": "2026-12-27T09:06:25.482868Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -1506,18 +1565,18 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "e97221a4-024e-4fba-8a8e-ac35eaadd695",
+    "change_id": "09752a1d-840b-4860-833a-48ca67679275",
     "bulk_order": {
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:25.950819Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.506221Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -1547,8 +1606,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:25.950819Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.506221Z",
       "deleted_at": null
      }
     ],
@@ -1558,36 +1617,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "ddc06bf7-fbb6-4bd0-b714-d0bbffb32bde",
+   "id": "3d654666-72b0-4f9d-b47f-86de3375fec7",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "stock_operation": {
-     "id": "ddc06bf7-fbb6-4bd0-b714-d0bbffb32bde",
+     "id": "3d654666-72b0-4f9d-b47f-86de3375fec7",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.962230Z",
-     "posted_at": "2026-12-27T03:42:25.962230Z",
+     "created_at": "2026-12-27T09:06:25.517267Z",
+     "posted_at": "2026-12-27T09:06:25.517267Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fb"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "ddc06bf7-fbb6-4bd0-b714-d0bbffb32bde:mv:0",
+      "id": "3d654666-72b0-4f9d-b47f-86de3375fec7:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "ddc06bf7-fbb6-4bd0-b714-d0bbffb32bde",
+      "operation_id": "3d654666-72b0-4f9d-b47f-86de3375fec7",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 100000,
-      "occurred_at": "2026-12-27T03:42:25.962230Z",
-      "created_at": "2026-12-27T03:42:25.963612Z",
+      "occurred_at": "2026-12-27T09:06:25.517267Z",
+      "created_at": "2026-12-27T09:06:25.519137Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -1600,13 +1659,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "5d5ed510-f13e-41dc-a561-d766ef8f61a5",
+   "id": "6204557b-2427-4278-9a40-cf8c6608d892",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "5d5ed510-f13e-41dc-a561-d766ef8f61a5",
+     "id": "6204557b-2427-4278-9a40-cf8c6608d892",
      "order_id": "fb",
      "kind": "PAYMENT",
      "method": "CASH",
@@ -1614,21 +1673,22 @@
      "bank_name": null,
      "items_part_minor_units": 5000000,
      "workers_part_minor_units": 0,
-     "group_id": "0d727f96-830a-439f-aa79-e0cefb556152",
+     "group_id": "054abb72-39d6-4b1c-8e43-063071e7288f",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.970099Z"
+     "created_at": "2026-12-27T09:06:25.527806Z"
     }
    }
   },
   {
    "type": "bulk_order_payment",
-   "id": "9cac6314-2202-40e0-8aa8-b11fb2171130",
+   "id": "d84ce834-6149-4ce0-9cb0-1661065350cb",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "9cac6314-2202-40e0-8aa8-b11fb2171130",
+     "id": "d84ce834-6149-4ce0-9cb0-1661065350cb",
      "order_id": "fb",
      "kind": "PAYMENT",
      "method": "BANK",
@@ -1636,9 +1696,10 @@
      "bank_name": "CBE",
      "items_part_minor_units": 5050000,
      "workers_part_minor_units": 100000,
-     "group_id": "0d727f96-830a-439f-aa79-e0cefb556152",
+     "group_id": "054abb72-39d6-4b1c-8e43-063071e7288f",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.974199Z"
+     "created_at": "2026-12-27T09:06:25.532626Z"
     }
    }
   },
@@ -1649,20 +1710,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "eda327f2-99ff-4aeb-9588-a20656e71530",
+    "change_id": "dd0a357f-32c5-4a11-8c32-e35392553562",
     "bulk_order": {
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:25.981927Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.541566Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:25.981927Z",
+     "released_at": "2026-12-27T09:06:25.541566Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -1690,8 +1751,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:25.950819Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.506221Z",
       "deleted_at": null
      }
     ],
@@ -1699,13 +1760,13 @@
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:25.950819Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.506221Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -1735,8 +1796,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:25.950819Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.506221Z",
       "deleted_at": null
      }
     ]
@@ -1744,73 +1805,73 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:5266e952-2d9b-4962-b3f0-eac83a7b90f3",
+   "id": "wp:load:9a9c227a-6737-491c-8479-b36641155b82",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:5266e952-2d9b-4962-b3f0-eac83a7b90f3",
+     "id": "wp:load:9a9c227a-6737-491c-8479-b36641155b82",
      "kind": "BULK_LOAD",
-     "source_id": "5266e952-2d9b-4962-b3f0-eac83a7b90f3",
+     "source_id": "9a9c227a-6737-491c-8479-b36641155b82",
      "amount_minor_units": 100000,
      "note": "F-00002 · sugar 100 kuntal",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.989394Z"
+     "created_at": "2026-12-27T09:06:25.548701Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "5266e952-2d9b-4962-b3f0-eac83a7b90f3",
+   "id": "9a9c227a-6737-491c-8479-b36641155b82",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "5266e952-2d9b-4962-b3f0-eac83a7b90f3",
+     "id": "9a9c227a-6737-491c-8479-b36641155b82",
      "order_id": "fb",
      "line_id": "fb-l",
      "kind": "TAKE",
      "quantity_milliunits": 100000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.989394Z"
+     "created_at": "2026-12-27T09:06:25.548701Z"
     }
    }
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:return:6afc02b5-36e9-4a0c-b203-b9870de62c20",
+   "id": "wp:return:c6d9e244-57fd-4c06-ac88-638457432f81",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:return:6afc02b5-36e9-4a0c-b203-b9870de62c20",
+     "id": "wp:return:c6d9e244-57fd-4c06-ac88-638457432f81",
      "kind": "BULK_RETURN",
-     "source_id": "6afc02b5-36e9-4a0c-b203-b9870de62c20",
+     "source_id": "c6d9e244-57fd-4c06-ac88-638457432f81",
      "amount_minor_units": -20000,
      "note": "Return F-00002 · sugar 20 kuntal",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.996313Z"
+     "created_at": "2026-12-27T09:06:25.557210Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "6afc02b5-36e9-4a0c-b203-b9870de62c20",
+   "id": "c6d9e244-57fd-4c06-ac88-638457432f81",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_take": {
-     "id": "6afc02b5-36e9-4a0c-b203-b9870de62c20",
+     "id": "c6d9e244-57fd-4c06-ac88-638457432f81",
      "order_id": "fb",
      "line_id": "fb-l",
      "kind": "RETURN",
      "quantity_milliunits": 20000,
      "stock_operation_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:25.996313Z"
+     "created_at": "2026-12-27T09:06:25.557210Z"
     }
    }
   },
@@ -1821,20 +1882,20 @@
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
-    "change_id": "0a8a98e0-6291-40fa-94d8-e1512a3eb53b",
+    "change_id": "9e62dd33-cc50-4ee3-9514-458a4c806999",
     "bulk_order": {
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:26.006588Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.568532Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:25.981927Z",
+     "released_at": "2026-12-27T09:06:25.541566Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -1862,8 +1923,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 20000,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:26.006588Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.568532Z",
       "deleted_at": null
      }
     ],
@@ -1871,15 +1932,15 @@
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:25.981927Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.541566Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:25.981927Z",
+     "released_at": "2026-12-27T09:06:25.541566Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -1907,8 +1968,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:25.950819Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.506221Z",
       "deleted_at": null
      }
     ]
@@ -1916,13 +1977,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "7e2f5a59-8cdd-4b52-b18a-6aadd4f8c188",
+   "id": "174f5cee-f50d-4c0c-8895-b100d5c2d75b",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "7e2f5a59-8cdd-4b52-b18a-6aadd4f8c188",
+     "id": "174f5cee-f50d-4c0c-8895-b100d5c2d75b",
      "order_id": "fb",
      "kind": "REFUND",
      "method": "BANK",
@@ -1931,43 +1992,44 @@
      "items_part_minor_units": 2020000,
      "workers_part_minor_units": 0,
      "group_id": null,
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.013854Z"
+     "created_at": "2026-12-27T09:06:25.578621Z"
     }
    }
   },
   {
    "type": "bulk_order_reserve",
-   "id": "c9e56164-9be3-4424-b6d1-18291aff1e7f",
+   "id": "9abe7932-cd7e-4c12-8ed7-84275309eec0",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "stock_operation": {
-     "id": "c9e56164-9be3-4424-b6d1-18291aff1e7f",
+     "id": "9abe7932-cd7e-4c12-8ed7-84275309eec0",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.019240Z",
-     "posted_at": "2026-12-27T03:42:26.019240Z",
+     "created_at": "2026-12-27T09:06:25.583029Z",
+     "posted_at": "2026-12-27T09:06:25.583029Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fb"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "c9e56164-9be3-4424-b6d1-18291aff1e7f:mv:0",
+      "id": "9abe7932-cd7e-4c12-8ed7-84275309eec0:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "c9e56164-9be3-4424-b6d1-18291aff1e7f",
+      "operation_id": "9abe7932-cd7e-4c12-8ed7-84275309eec0",
       "kind": "ADJUSTMENT_IN",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 20000,
-      "occurred_at": "2026-12-27T03:42:26.019240Z",
-      "created_at": "2026-12-27T03:42:26.021175Z",
+      "occurred_at": "2026-12-27T09:06:25.583029Z",
+      "created_at": "2026-12-27T09:06:25.584441Z",
       "created_by": "owner-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -1985,20 +2047,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "20fbde07-5449-4696-b758-b92c26b809e3",
+    "change_id": "55a4cea5-9d4a-4043-babc-4bf91d473514",
     "bulk_order": {
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:26.029823Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.593518Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:25.981927Z",
+     "released_at": "2026-12-27T09:06:25.541566Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2006,7 +2068,7 @@
      "paid_step_by": null,
      "front_balance_minor_units": 50000,
      "discount_on": 0,
-     "archived_at": "2026-12-27T03:42:26.029823Z",
+     "archived_at": "2026-12-27T09:06:25.593518Z",
      "archived_by": "seller-1",
      "rest_moved_at": null,
      "rest_moved_by": null
@@ -2026,8 +2088,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 20000,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:26.006588Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.568532Z",
       "deleted_at": null
      }
     ],
@@ -2035,15 +2097,15 @@
      "id": "fb",
      "order_no": 2,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:25.950819Z",
-     "updated_at": "2026-12-27T03:42:26.006588Z",
-     "checked_at": "2026-12-27T03:42:25.950819Z",
+     "created_at": "2026-12-27T09:06:25.506221Z",
+     "updated_at": "2026-12-27T09:06:25.568532Z",
+     "checked_at": "2026-12-27T09:06:25.506221Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:25.981927Z",
+     "released_at": "2026-12-27T09:06:25.541566Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2071,8 +2133,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 20000,
-      "created_at": "2026-12-27T03:42:25.950819Z",
-      "updated_at": "2026-12-27T03:42:26.006588Z",
+      "created_at": "2026-12-27T09:06:25.506221Z",
+      "updated_at": "2026-12-27T09:06:25.568532Z",
       "deleted_at": null
      }
     ]
@@ -2085,18 +2147,18 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "4324a651-e23e-4b9e-bd15-7248b79b106b",
+    "change_id": "1632f030-6509-4010-b81d-7a5ceb896ec8",
     "bulk_order": {
      "id": "fc",
      "order_no": 3,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.050752Z",
-     "updated_at": "2026-12-27T03:42:26.050752Z",
-     "checked_at": "2026-12-27T03:42:26.050752Z",
+     "created_at": "2026-12-27T09:06:25.614291Z",
+     "updated_at": "2026-12-27T09:06:25.614291Z",
+     "checked_at": "2026-12-27T09:06:25.614291Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -2126,8 +2188,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.050752Z",
-      "updated_at": "2026-12-27T03:42:26.050752Z",
+      "created_at": "2026-12-27T09:06:25.614291Z",
+      "updated_at": "2026-12-27T09:06:25.614291Z",
       "deleted_at": null
      }
     ],
@@ -2137,36 +2199,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "fae85b65-0fdf-4549-815a-b74cec7428fd",
+   "id": "259712ee-a292-494d-9325-3d54fe478f26",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "stock_operation": {
-     "id": "fae85b65-0fdf-4549-815a-b74cec7428fd",
+     "id": "259712ee-a292-494d-9325-3d54fe478f26",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.060150Z",
-     "posted_at": "2026-12-27T03:42:26.060150Z",
+     "created_at": "2026-12-27T09:06:25.628882Z",
+     "posted_at": "2026-12-27T09:06:25.628882Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fc"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "fae85b65-0fdf-4549-815a-b74cec7428fd:mv:0",
+      "id": "259712ee-a292-494d-9325-3d54fe478f26:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "fae85b65-0fdf-4549-815a-b74cec7428fd",
+      "operation_id": "259712ee-a292-494d-9325-3d54fe478f26",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 50000,
-      "occurred_at": "2026-12-27T03:42:26.060150Z",
-      "created_at": "2026-12-27T03:42:26.061530Z",
+      "occurred_at": "2026-12-27T09:06:25.628882Z",
+      "created_at": "2026-12-27T09:06:25.630610Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -2179,13 +2241,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "b8be0e1b-ad2a-4e4e-aaeb-7326a39e985a",
+   "id": "d36d9233-9556-4646-9084-3cd0c3deb267",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "b8be0e1b-ad2a-4e4e-aaeb-7326a39e985a",
+     "id": "d36d9233-9556-4646-9084-3cd0c3deb267",
      "order_id": "fc",
      "kind": "PAYMENT",
      "method": "BANK",
@@ -2193,9 +2255,10 @@
      "bank_name": "CBE",
      "items_part_minor_units": 5000000,
      "workers_part_minor_units": 50000,
-     "group_id": "bcb0ef04-07b8-43e2-832f-788b78cb187a",
+     "group_id": "58f3d1b1-7535-4e0f-8e18-aad0527b35e5",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.068595Z"
+     "created_at": "2026-12-27T09:06:25.637248Z"
     }
    }
   },
@@ -2206,20 +2269,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "b233df56-3214-446e-88a0-861e6ef1f43b",
+    "change_id": "56df2a07-e44f-4a3d-9606-642746be4be4",
     "bulk_order": {
      "id": "fc",
      "order_no": 3,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.050752Z",
-     "updated_at": "2026-12-27T03:42:26.074798Z",
-     "checked_at": "2026-12-27T03:42:26.050752Z",
+     "created_at": "2026-12-27T09:06:25.614291Z",
+     "updated_at": "2026-12-27T09:06:25.644798Z",
+     "checked_at": "2026-12-27T09:06:25.614291Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.074798Z",
+     "released_at": "2026-12-27T09:06:25.644798Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2247,8 +2310,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.050752Z",
-      "updated_at": "2026-12-27T03:42:26.050752Z",
+      "created_at": "2026-12-27T09:06:25.614291Z",
+      "updated_at": "2026-12-27T09:06:25.614291Z",
       "deleted_at": null
      }
     ],
@@ -2256,13 +2319,13 @@
      "id": "fc",
      "order_no": 3,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.050752Z",
-     "updated_at": "2026-12-27T03:42:26.050752Z",
-     "checked_at": "2026-12-27T03:42:26.050752Z",
+     "created_at": "2026-12-27T09:06:25.614291Z",
+     "updated_at": "2026-12-27T09:06:25.614291Z",
+     "checked_at": "2026-12-27T09:06:25.614291Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -2292,8 +2355,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.050752Z",
-      "updated_at": "2026-12-27T03:42:26.050752Z",
+      "created_at": "2026-12-27T09:06:25.614291Z",
+      "updated_at": "2026-12-27T09:06:25.614291Z",
       "deleted_at": null
      }
     ]
@@ -2301,56 +2364,56 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:e817534f-99f8-4dce-9e98-3e5bab9aed5b",
+   "id": "wp:load:214333e3-29c8-4944-84ce-d6ea3268058c",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:e817534f-99f8-4dce-9e98-3e5bab9aed5b",
+     "id": "wp:load:214333e3-29c8-4944-84ce-d6ea3268058c",
      "kind": "BULK_LOAD",
-     "source_id": "e817534f-99f8-4dce-9e98-3e5bab9aed5b",
+     "source_id": "214333e3-29c8-4944-84ce-d6ea3268058c",
      "amount_minor_units": 20000,
      "note": "F-00003 · sugar 20 kuntal",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.080229Z"
+     "created_at": "2026-12-27T09:06:25.651006Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "e817534f-99f8-4dce-9e98-3e5bab9aed5b",
+   "id": "214333e3-29c8-4944-84ce-d6ea3268058c",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "e817534f-99f8-4dce-9e98-3e5bab9aed5b",
+     "id": "214333e3-29c8-4944-84ce-d6ea3268058c",
      "order_id": "fc",
      "line_id": "fc-l",
      "kind": "TAKE",
      "quantity_milliunits": 20000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.080229Z"
+     "created_at": "2026-12-27T09:06:25.651006Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "da4aebd4-b27f-47fb-9b19-670d20935d62",
+   "id": "922459f1-9caa-4662-b1b7-7f4fa7276eb8",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "da4aebd4-b27f-47fb-9b19-670d20935d62",
+     "id": "922459f1-9caa-4662-b1b7-7f4fa7276eb8",
      "order_id": "fc",
      "line_id": "fc-l",
      "kind": "LATER",
      "quantity_milliunits": 30000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.088671Z"
+     "created_at": "2026-12-27T09:06:25.661288Z"
     }
    }
   },
@@ -2361,20 +2424,20 @@
    "actor": "helper-1",
    "payload": {
     "actor_id": "helper-1",
-    "change_id": "f4260746-8525-4e56-81ad-ec9973f06036",
+    "change_id": "14e8a50f-14b3-4be0-99a5-aca407f5c091",
     "bulk_order": {
      "id": "fc",
      "order_no": 3,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.050752Z",
-     "updated_at": "2026-12-27T03:42:26.094181Z",
-     "checked_at": "2026-12-27T03:42:26.050752Z",
+     "created_at": "2026-12-27T09:06:25.614291Z",
+     "updated_at": "2026-12-27T09:06:25.668468Z",
+     "checked_at": "2026-12-27T09:06:25.614291Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.074798Z",
+     "released_at": "2026-12-27T09:06:25.644798Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2402,8 +2465,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 4000,
-      "created_at": "2026-12-27T03:42:26.050752Z",
-      "updated_at": "2026-12-27T03:42:26.094181Z",
+      "created_at": "2026-12-27T09:06:25.614291Z",
+      "updated_at": "2026-12-27T09:06:25.668468Z",
       "deleted_at": null
      }
     ],
@@ -2411,15 +2474,15 @@
      "id": "fc",
      "order_no": 3,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.050752Z",
-     "updated_at": "2026-12-27T03:42:26.074798Z",
-     "checked_at": "2026-12-27T03:42:26.050752Z",
+     "created_at": "2026-12-27T09:06:25.614291Z",
+     "updated_at": "2026-12-27T09:06:25.644798Z",
+     "checked_at": "2026-12-27T09:06:25.614291Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.074798Z",
+     "released_at": "2026-12-27T09:06:25.644798Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2447,8 +2510,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.050752Z",
-      "updated_at": "2026-12-27T03:42:26.050752Z",
+      "created_at": "2026-12-27T09:06:25.614291Z",
+      "updated_at": "2026-12-27T09:06:25.614291Z",
       "deleted_at": null
      }
     ]
@@ -2456,13 +2519,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "cfefa4b6-e3f9-49f5-9aee-dc3e8095b552",
+   "id": "8cd4eb09-e895-446a-8300-6b728df91782",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "actor_id": "helper-1",
     "bulk_order_payment": {
-     "id": "cfefa4b6-e3f9-49f5-9aee-dc3e8095b552",
+     "id": "8cd4eb09-e895-446a-8300-6b728df91782",
      "order_id": "fc",
      "kind": "REFUND",
      "method": "BANK",
@@ -2471,43 +2534,44 @@
      "items_part_minor_units": 404000,
      "workers_part_minor_units": 0,
      "group_id": null,
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.100577Z"
+     "created_at": "2026-12-27T09:06:25.675473Z"
     }
    }
   },
   {
    "type": "bulk_order_reserve",
-   "id": "bf64aca4-9170-43c4-94fc-bcdc6b846f46",
+   "id": "a6115214-a28a-4891-888b-7eca52698a25",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "stock_operation": {
-     "id": "bf64aca4-9170-43c4-94fc-bcdc6b846f46",
+     "id": "a6115214-a28a-4891-888b-7eca52698a25",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.104884Z",
-     "posted_at": "2026-12-27T03:42:26.104884Z",
+     "created_at": "2026-12-27T09:06:25.678907Z",
+     "posted_at": "2026-12-27T09:06:25.678907Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fc"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "bf64aca4-9170-43c4-94fc-bcdc6b846f46:mv:0",
+      "id": "a6115214-a28a-4891-888b-7eca52698a25:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "bf64aca4-9170-43c4-94fc-bcdc6b846f46",
+      "operation_id": "a6115214-a28a-4891-888b-7eca52698a25",
       "kind": "ADJUSTMENT_IN",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 4000,
-      "occurred_at": "2026-12-27T03:42:26.104884Z",
-      "created_at": "2026-12-27T03:42:26.106679Z",
+      "occurred_at": "2026-12-27T09:06:25.678907Z",
+      "created_at": "2026-12-27T09:06:25.680702Z",
       "created_by": "helper-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -2520,37 +2584,37 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:a95e95eb-9d2b-4b45-8918-6c2a9b500927",
+   "id": "wp:load:23ef7503-5d9b-44b6-ad47-6fb92f30a6a6",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:a95e95eb-9d2b-4b45-8918-6c2a9b500927",
+     "id": "wp:load:23ef7503-5d9b-44b6-ad47-6fb92f30a6a6",
      "kind": "BULK_LOAD",
-     "source_id": "a95e95eb-9d2b-4b45-8918-6c2a9b500927",
+     "source_id": "23ef7503-5d9b-44b6-ad47-6fb92f30a6a6",
      "amount_minor_units": 6000,
      "note": "F-00003 · sugar 6 kuntal",
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.112510Z"
+     "created_at": "2026-12-27T09:06:25.685618Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "a95e95eb-9d2b-4b45-8918-6c2a9b500927",
+   "id": "23ef7503-5d9b-44b6-ad47-6fb92f30a6a6",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "actor_id": "helper-1",
     "bulk_order_take": {
-     "id": "a95e95eb-9d2b-4b45-8918-6c2a9b500927",
+     "id": "23ef7503-5d9b-44b6-ad47-6fb92f30a6a6",
      "order_id": "fc",
      "line_id": "fc-l",
      "kind": "TAKE",
      "quantity_milliunits": 6000,
      "stock_operation_id": null,
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.112510Z"
+     "created_at": "2026-12-27T09:06:25.685618Z"
     }
    }
   },
@@ -2561,18 +2625,18 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "b6d34f2d-ee56-41e8-b1e0-d9030b46034a",
+    "change_id": "f7c8d0ad-e06b-442d-a66d-4b5095d976ba",
     "bulk_order": {
      "id": "fd",
      "order_no": 4,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.135642Z",
-     "updated_at": "2026-12-27T03:42:26.135642Z",
-     "checked_at": "2026-12-27T03:42:26.135642Z",
+     "created_at": "2026-12-27T09:06:25.708608Z",
+     "updated_at": "2026-12-27T09:06:25.708608Z",
+     "checked_at": "2026-12-27T09:06:25.708608Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -2602,8 +2666,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.135642Z",
-      "updated_at": "2026-12-27T03:42:26.135642Z",
+      "created_at": "2026-12-27T09:06:25.708608Z",
+      "updated_at": "2026-12-27T09:06:25.708608Z",
       "deleted_at": null
      }
     ],
@@ -2613,36 +2677,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "72f51440-1914-408c-8bdf-291bbb639ea1",
+   "id": "8d69c63e-26ea-4f35-99f9-97a4c1e1fa38",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "stock_operation": {
-     "id": "72f51440-1914-408c-8bdf-291bbb639ea1",
+     "id": "8d69c63e-26ea-4f35-99f9-97a4c1e1fa38",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.142774Z",
-     "posted_at": "2026-12-27T03:42:26.142774Z",
+     "created_at": "2026-12-27T09:06:25.719354Z",
+     "posted_at": "2026-12-27T09:06:25.719354Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fd"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "72f51440-1914-408c-8bdf-291bbb639ea1:mv:0",
+      "id": "8d69c63e-26ea-4f35-99f9-97a4c1e1fa38:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "72f51440-1914-408c-8bdf-291bbb639ea1",
+      "operation_id": "8d69c63e-26ea-4f35-99f9-97a4c1e1fa38",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 10000,
-      "occurred_at": "2026-12-27T03:42:26.142774Z",
-      "created_at": "2026-12-27T03:42:26.143583Z",
+      "occurred_at": "2026-12-27T09:06:25.719354Z",
+      "created_at": "2026-12-27T09:06:25.720753Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -2660,18 +2724,18 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "bdac081e-7aea-470d-a3da-4aa9a8949002",
+    "change_id": "9226e2a8-909c-40a5-ba5b-6d3476d61c5a",
     "bulk_order": {
      "id": "fe",
      "order_no": 5,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.163465Z",
-     "updated_at": "2026-12-27T03:42:26.163465Z",
-     "checked_at": "2026-12-27T03:42:26.163465Z",
+     "created_at": "2026-12-27T09:06:25.742244Z",
+     "updated_at": "2026-12-27T09:06:25.742244Z",
+     "checked_at": "2026-12-27T09:06:25.742244Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -2701,8 +2765,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.163465Z",
-      "updated_at": "2026-12-27T03:42:26.163465Z",
+      "created_at": "2026-12-27T09:06:25.742244Z",
+      "updated_at": "2026-12-27T09:06:25.742244Z",
       "deleted_at": null
      }
     ],
@@ -2712,36 +2776,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "02f274d9-3b53-4a83-b8d8-ad90c5431a97",
+   "id": "6632a434-8c51-4129-a735-04ed7a297f27",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "stock_operation": {
-     "id": "02f274d9-3b53-4a83-b8d8-ad90c5431a97",
+     "id": "6632a434-8c51-4129-a735-04ed7a297f27",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.176951Z",
-     "posted_at": "2026-12-27T03:42:26.176951Z",
+     "created_at": "2026-12-27T09:06:25.758618Z",
+     "posted_at": "2026-12-27T09:06:25.758618Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fe"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "02f274d9-3b53-4a83-b8d8-ad90c5431a97:mv:0",
+      "id": "6632a434-8c51-4129-a735-04ed7a297f27:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "02f274d9-3b53-4a83-b8d8-ad90c5431a97",
+      "operation_id": "6632a434-8c51-4129-a735-04ed7a297f27",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 4000,
-      "occurred_at": "2026-12-27T03:42:26.176951Z",
-      "created_at": "2026-12-27T03:42:26.178974Z",
+      "occurred_at": "2026-12-27T09:06:25.758618Z",
+      "created_at": "2026-12-27T09:06:25.760365Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -2754,13 +2818,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "bb877885-e7e7-474a-a06c-5e43ccf6cada",
+   "id": "0c20fe18-9be0-468f-8eb9-fa5df59240c4",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "bb877885-e7e7-474a-a06c-5e43ccf6cada",
+     "id": "0c20fe18-9be0-468f-8eb9-fa5df59240c4",
      "order_id": "fe",
      "kind": "PAYMENT",
      "method": "BANK",
@@ -2768,9 +2832,10 @@
      "bank_name": "CBE",
      "items_part_minor_units": 200000,
      "workers_part_minor_units": 0,
-     "group_id": "d37632c0-91e0-4105-94f9-9519bd8cb524",
+     "group_id": "fd46ca8d-37c0-467c-8a8e-8a2f551574e2",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.190252Z"
+     "created_at": "2026-12-27T09:06:25.766750Z"
     }
    }
   },
@@ -2781,20 +2846,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "1cd2dad8-f264-45a7-855e-80c8f9c14606",
+    "change_id": "4da8d8b9-3a42-4a3a-ae22-fc0810e664db",
     "bulk_order": {
      "id": "fe",
      "order_no": 5,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.163465Z",
-     "updated_at": "2026-12-27T03:42:26.201500Z",
-     "checked_at": "2026-12-27T03:42:26.163465Z",
+     "created_at": "2026-12-27T09:06:25.742244Z",
+     "updated_at": "2026-12-27T09:06:25.774226Z",
+     "checked_at": "2026-12-27T09:06:25.742244Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.201500Z",
+     "released_at": "2026-12-27T09:06:25.774226Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2822,8 +2887,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.163465Z",
-      "updated_at": "2026-12-27T03:42:26.163465Z",
+      "created_at": "2026-12-27T09:06:25.742244Z",
+      "updated_at": "2026-12-27T09:06:25.742244Z",
       "deleted_at": null
      }
     ],
@@ -2831,13 +2896,13 @@
      "id": "fe",
      "order_no": 5,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.163465Z",
-     "updated_at": "2026-12-27T03:42:26.163465Z",
-     "checked_at": "2026-12-27T03:42:26.163465Z",
+     "created_at": "2026-12-27T09:06:25.742244Z",
+     "updated_at": "2026-12-27T09:06:25.742244Z",
+     "checked_at": "2026-12-27T09:06:25.742244Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -2867,8 +2932,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.163465Z",
-      "updated_at": "2026-12-27T03:42:26.163465Z",
+      "created_at": "2026-12-27T09:06:25.742244Z",
+      "updated_at": "2026-12-27T09:06:25.742244Z",
       "deleted_at": null
      }
     ]
@@ -2876,37 +2941,37 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:7d6b0f21-0a47-46b1-aeb0-b41cd3231268",
+   "id": "wp:load:78937d21-1e62-4656-8d77-88442194aeff",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:7d6b0f21-0a47-46b1-aeb0-b41cd3231268",
+     "id": "wp:load:78937d21-1e62-4656-8d77-88442194aeff",
      "kind": "BULK_LOAD",
-     "source_id": "7d6b0f21-0a47-46b1-aeb0-b41cd3231268",
+     "source_id": "78937d21-1e62-4656-8d77-88442194aeff",
      "amount_minor_units": 4000,
      "note": "F-00005 · sugar 4 kuntal",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.212196Z"
+     "created_at": "2026-12-27T09:06:25.780858Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "7d6b0f21-0a47-46b1-aeb0-b41cd3231268",
+   "id": "78937d21-1e62-4656-8d77-88442194aeff",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "7d6b0f21-0a47-46b1-aeb0-b41cd3231268",
+     "id": "78937d21-1e62-4656-8d77-88442194aeff",
      "order_id": "fe",
      "line_id": "fe-l",
      "kind": "TAKE",
      "quantity_milliunits": 4000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.212196Z"
+     "created_at": "2026-12-27T09:06:25.780858Z"
     }
    }
   },
@@ -2917,20 +2982,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "046bc8e8-c65d-4694-a3db-e3daf5502e25",
+    "change_id": "1732f3f1-730e-4365-b2ab-c4148c45bce2",
     "bulk_order": {
      "id": "fe",
      "order_no": 5,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.163465Z",
-     "updated_at": "2026-12-27T03:42:26.224973Z",
-     "checked_at": "2026-12-27T03:42:26.163465Z",
+     "created_at": "2026-12-27T09:06:25.742244Z",
+     "updated_at": "2026-12-27T09:06:25.790574Z",
+     "checked_at": "2026-12-27T09:06:25.742244Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.201500Z",
+     "released_at": "2026-12-27T09:06:25.774226Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -2938,7 +3003,7 @@
      "paid_step_by": null,
      "front_balance_minor_units": 0,
      "discount_on": 0,
-     "archived_at": "2026-12-27T03:42:26.224973Z",
+     "archived_at": "2026-12-27T09:06:25.790574Z",
      "archived_by": "seller-1",
      "rest_moved_at": null,
      "rest_moved_by": null
@@ -2958,8 +3023,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.163465Z",
-      "updated_at": "2026-12-27T03:42:26.163465Z",
+      "created_at": "2026-12-27T09:06:25.742244Z",
+      "updated_at": "2026-12-27T09:06:25.742244Z",
       "deleted_at": null
      }
     ],
@@ -2967,15 +3032,15 @@
      "id": "fe",
      "order_no": 5,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.163465Z",
-     "updated_at": "2026-12-27T03:42:26.201500Z",
-     "checked_at": "2026-12-27T03:42:26.163465Z",
+     "created_at": "2026-12-27T09:06:25.742244Z",
+     "updated_at": "2026-12-27T09:06:25.774226Z",
+     "checked_at": "2026-12-27T09:06:25.742244Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.201500Z",
+     "released_at": "2026-12-27T09:06:25.774226Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -3003,8 +3068,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.163465Z",
-      "updated_at": "2026-12-27T03:42:26.163465Z",
+      "created_at": "2026-12-27T09:06:25.742244Z",
+      "updated_at": "2026-12-27T09:06:25.742244Z",
       "deleted_at": null
      }
     ]
@@ -3017,18 +3082,18 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "9e02eac5-4032-4c07-b1b3-1f9751ac0d28",
+    "change_id": "b3a42a58-0287-40dc-89f5-2c9c0f7cea66",
     "bulk_order": {
      "id": "fg",
      "order_no": 6,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.245466Z",
-     "updated_at": "2026-12-27T03:42:26.245466Z",
-     "checked_at": "2026-12-27T03:42:26.245466Z",
+     "created_at": "2026-12-27T09:06:25.812992Z",
+     "updated_at": "2026-12-27T09:06:25.812992Z",
+     "checked_at": "2026-12-27T09:06:25.812992Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -3058,8 +3123,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.245466Z",
-      "updated_at": "2026-12-27T03:42:26.245466Z",
+      "created_at": "2026-12-27T09:06:25.812992Z",
+      "updated_at": "2026-12-27T09:06:25.812992Z",
       "deleted_at": null
      }
     ],
@@ -3069,36 +3134,36 @@
   },
   {
    "type": "bulk_order_reserve",
-   "id": "5be813c1-0b16-4b1d-990f-0fa55d32237a",
+   "id": "fc275c36-4829-41a0-b404-0b65c22e7c0c",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "stock_operation": {
-     "id": "5be813c1-0b16-4b1d-990f-0fa55d32237a",
+     "id": "fc275c36-4829-41a0-b404-0b65c22e7c0c",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.253625Z",
-     "posted_at": "2026-12-27T03:42:26.253625Z",
+     "created_at": "2026-12-27T09:06:25.821810Z",
+     "posted_at": "2026-12-27T09:06:25.821810Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fg"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "5be813c1-0b16-4b1d-990f-0fa55d32237a:mv:0",
+      "id": "fc275c36-4829-41a0-b404-0b65c22e7c0c:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "5be813c1-0b16-4b1d-990f-0fa55d32237a",
+      "operation_id": "fc275c36-4829-41a0-b404-0b65c22e7c0c",
       "kind": "ADJUSTMENT_OUT",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 10000,
-      "occurred_at": "2026-12-27T03:42:26.253625Z",
-      "created_at": "2026-12-27T03:42:26.254627Z",
+      "occurred_at": "2026-12-27T09:06:25.821810Z",
+      "created_at": "2026-12-27T09:06:25.823079Z",
       "created_by": "seller-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -3116,20 +3181,20 @@
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
-    "change_id": "3c7e6dba-9e7e-402f-a65d-c2ba11bbfee0",
+    "change_id": "34b667d2-1c95-4bdb-88ee-0b2dfa025b21",
     "bulk_order": {
      "id": "fg",
      "order_no": 6,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.245466Z",
-     "updated_at": "2026-12-27T03:42:26.259518Z",
-     "checked_at": "2026-12-27T03:42:26.245466Z",
+     "created_at": "2026-12-27T09:06:25.812992Z",
+     "updated_at": "2026-12-27T09:06:25.829955Z",
+     "checked_at": "2026-12-27T09:06:25.812992Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.259518Z",
+     "released_at": "2026-12-27T09:06:25.829955Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -3157,8 +3222,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.245466Z",
-      "updated_at": "2026-12-27T03:42:26.245466Z",
+      "created_at": "2026-12-27T09:06:25.812992Z",
+      "updated_at": "2026-12-27T09:06:25.812992Z",
       "deleted_at": null
      }
     ],
@@ -3166,13 +3231,13 @@
      "id": "fg",
      "order_no": 6,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.245466Z",
-     "updated_at": "2026-12-27T03:42:26.245466Z",
-     "checked_at": "2026-12-27T03:42:26.245466Z",
+     "created_at": "2026-12-27T09:06:25.812992Z",
+     "updated_at": "2026-12-27T09:06:25.812992Z",
+     "checked_at": "2026-12-27T09:06:25.812992Z",
      "checked_by": "seller-1",
      "released_at": null,
      "released_by": null,
@@ -3202,8 +3267,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.245466Z",
-      "updated_at": "2026-12-27T03:42:26.245466Z",
+      "created_at": "2026-12-27T09:06:25.812992Z",
+      "updated_at": "2026-12-27T09:06:25.812992Z",
       "deleted_at": null
      }
     ]
@@ -3211,56 +3276,56 @@
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:load:cc240367-4d1f-4467-8414-dc646bad3eb1",
+   "id": "wp:load:6f169332-4b18-451d-98a6-8ca9af5695fb",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:load:cc240367-4d1f-4467-8414-dc646bad3eb1",
+     "id": "wp:load:6f169332-4b18-451d-98a6-8ca9af5695fb",
      "kind": "BULK_LOAD",
-     "source_id": "cc240367-4d1f-4467-8414-dc646bad3eb1",
+     "source_id": "6f169332-4b18-451d-98a6-8ca9af5695fb",
      "amount_minor_units": 7000,
      "note": "F-00006 · sugar 7 kuntal",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.264232Z"
+     "created_at": "2026-12-27T09:06:25.835694Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "cc240367-4d1f-4467-8414-dc646bad3eb1",
+   "id": "6f169332-4b18-451d-98a6-8ca9af5695fb",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "cc240367-4d1f-4467-8414-dc646bad3eb1",
+     "id": "6f169332-4b18-451d-98a6-8ca9af5695fb",
      "order_id": "fg",
      "line_id": "fg-l",
      "kind": "TAKE",
      "quantity_milliunits": 7000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.264232Z"
+     "created_at": "2026-12-27T09:06:25.835694Z"
     }
    }
   },
   {
    "type": "bulk_order_take",
-   "id": "5a867134-63ad-40af-bad9-5ac341aac8e0",
+   "id": "51f86f40-50a2-4cb0-a5b1-e2c0c4d99616",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "actor_id": "seller-1",
     "bulk_order_take": {
-     "id": "5a867134-63ad-40af-bad9-5ac341aac8e0",
+     "id": "51f86f40-50a2-4cb0-a5b1-e2c0c4d99616",
      "order_id": "fg",
      "line_id": "fg-l",
      "kind": "LATER",
      "quantity_milliunits": 3000,
      "stock_operation_id": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.271004Z"
+     "created_at": "2026-12-27T09:06:25.844461Z"
     }
    }
   },
@@ -3271,20 +3336,20 @@
    "actor": "helper-1",
    "payload": {
     "actor_id": "helper-1",
-    "change_id": "4874278f-2968-459b-aa78-8ca53081344c",
+    "change_id": "f8e4c595-bbd1-4412-875d-8f9622f308bd",
     "bulk_order": {
      "id": "fg",
      "order_no": 6,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.245466Z",
-     "updated_at": "2026-12-27T03:42:26.276511Z",
-     "checked_at": "2026-12-27T03:42:26.245466Z",
+     "created_at": "2026-12-27T09:06:25.812992Z",
+     "updated_at": "2026-12-27T09:06:25.850578Z",
+     "checked_at": "2026-12-27T09:06:25.812992Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.259518Z",
+     "released_at": "2026-12-27T09:06:25.829955Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -3312,8 +3377,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 3000,
-      "created_at": "2026-12-27T03:42:26.245466Z",
-      "updated_at": "2026-12-27T03:42:26.276511Z",
+      "created_at": "2026-12-27T09:06:25.812992Z",
+      "updated_at": "2026-12-27T09:06:25.850578Z",
       "deleted_at": null
      }
     ],
@@ -3321,15 +3386,15 @@
      "id": "fg",
      "order_no": 6,
      "customer_id": "aymen",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "status": "OPEN",
      "note": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.245466Z",
-     "updated_at": "2026-12-27T03:42:26.259518Z",
-     "checked_at": "2026-12-27T03:42:26.245466Z",
+     "created_at": "2026-12-27T09:06:25.812992Z",
+     "updated_at": "2026-12-27T09:06:25.829955Z",
+     "checked_at": "2026-12-27T09:06:25.812992Z",
      "checked_by": "seller-1",
-     "released_at": "2026-12-27T03:42:26.259518Z",
+     "released_at": "2026-12-27T09:06:25.829955Z",
      "released_by": "seller-1",
      "cancelled_at": null,
      "cancelled_by": null,
@@ -3357,8 +3422,8 @@
       "workers_price_minor_units": 1000,
       "unit_cost_mm": 51726496,
       "cancelled_milliunits": 0,
-      "created_at": "2026-12-27T03:42:26.245466Z",
-      "updated_at": "2026-12-27T03:42:26.245466Z",
+      "created_at": "2026-12-27T09:06:25.812992Z",
+      "updated_at": "2026-12-27T09:06:25.812992Z",
       "deleted_at": null
      }
     ]
@@ -3366,13 +3431,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "edbd177d-0cf9-4683-91f0-1eff5ba82b7f",
+   "id": "f6d339ed-b698-4fff-93c1-6e7239bbaf49",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "actor_id": "helper-1",
     "bulk_order_payment": {
-     "id": "edbd177d-0cf9-4683-91f0-1eff5ba82b7f",
+     "id": "f6d339ed-b698-4fff-93c1-6e7239bbaf49",
      "order_id": "fg",
      "kind": "REFUND",
      "method": "CASH",
@@ -3381,43 +3446,44 @@
      "items_part_minor_units": 0,
      "workers_part_minor_units": 0,
      "group_id": null,
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.280973Z"
+     "created_at": "2026-12-27T09:06:25.860533Z"
     }
    }
   },
   {
    "type": "bulk_order_reserve",
-   "id": "9adbb56a-92d9-4ec4-a99a-d0d6b9a3c0e6",
+   "id": "a4073637-8cda-4886-9188-5bc5e498c5d4",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "stock_operation": {
-     "id": "9adbb56a-92d9-4ec4-a99a-d0d6b9a3c0e6",
+     "id": "a4073637-8cda-4886-9188-5bc5e498c5d4",
      "kind": "ADJUSTMENT",
      "status": "POSTED",
-     "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+     "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
      "to_store_id": null,
      "notes": "FAKTUR_RESERVE",
      "created_by": "helper-1",
-     "created_at": "2026-12-27T03:42:26.284655Z",
-     "posted_at": "2026-12-27T03:42:26.284655Z",
+     "created_at": "2026-12-27T09:06:25.864357Z",
+     "posted_at": "2026-12-27T09:06:25.864357Z",
      "source_kind": "BULK_ORDER_RESERVE",
      "source_id": "fg"
     },
     "stocktake_lines": [],
     "stock_movements": [
      {
-      "id": "9adbb56a-92d9-4ec4-a99a-d0d6b9a3c0e6:mv:0",
+      "id": "a4073637-8cda-4886-9188-5bc5e498c5d4:mv:0",
       "sale_id": null,
       "sale_item_id": null,
-      "operation_id": "9adbb56a-92d9-4ec4-a99a-d0d6b9a3c0e6",
+      "operation_id": "a4073637-8cda-4886-9188-5bc5e498c5d4",
       "kind": "ADJUSTMENT_IN",
-      "store_id": "b7e7e61c-5030-4b50-bab3-d7bf00963094",
+      "store_id": "2bfe599e-c4a0-4e4c-ba43-a86fd929eadd",
       "product_id": "sugar",
       "quantity_milliunits": 3000,
-      "occurred_at": "2026-12-27T03:42:26.284655Z",
-      "created_at": "2026-12-27T03:42:26.285736Z",
+      "occurred_at": "2026-12-27T09:06:25.864357Z",
+      "created_at": "2026-12-27T09:06:25.867029Z",
       "created_by": "helper-1",
       "cloud_seq": null,
       "status": "PENDING",
@@ -3430,13 +3496,13 @@
   },
   {
    "type": "bulk_order_payment",
-   "id": "cbf671c9-7e79-401b-a589-0a65b9374fea",
+   "id": "fa9d8e71-bd8c-4909-af91-2cd0cfc1207a",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "actor_id": "owner-1",
     "bulk_order_payment": {
-     "id": "cbf671c9-7e79-401b-a589-0a65b9374fea",
+     "id": "fa9d8e71-bd8c-4909-af91-2cd0cfc1207a",
      "order_id": "fg",
      "kind": "PAYMENT",
      "method": "CASH",
@@ -3444,42 +3510,43 @@
      "bank_name": null,
      "items_part_minor_units": 100000,
      "workers_part_minor_units": 0,
-     "group_id": "aa9c3d09-f237-4b6e-a873-1e3ad4b99192",
+     "group_id": "1c92153b-eb7b-43a4-b94a-287a6c25343e",
+     "shift_id": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.290921Z"
+     "created_at": "2026-12-27T09:06:25.874702Z"
     }
    }
   },
   {
    "type": "workers_pay_entry",
-   "id": "wp:pay:5eedbd6c-1560-4c59-b8e9-301c773af66a",
+   "id": "wp:pay:8a92df6b-b3e0-4750-87c8-e76755015375",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "workers_pay_entry": {
-     "id": "wp:pay:5eedbd6c-1560-4c59-b8e9-301c773af66a",
+     "id": "wp:pay:8a92df6b-b3e0-4750-87c8-e76755015375",
      "kind": "PAYOUT",
-     "source_id": "5eedbd6c-1560-4c59-b8e9-301c773af66a",
+     "source_id": "8a92df6b-b3e0-4750-87c8-e76755015375",
      "amount_minor_units": -30000,
      "note": "Workers' pay",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.300100Z"
+     "created_at": "2026-12-27T09:06:25.883561Z"
     }
    }
   },
   {
    "type": "cash_movement",
-   "id": "5eedbd6c-1560-4c59-b8e9-301c773af66a",
+   "id": "8a92df6b-b3e0-4750-87c8-e76755015375",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "cash_movement": {
-     "id": "5eedbd6c-1560-4c59-b8e9-301c773af66a",
-     "shift_id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "id": "8a92df6b-b3e0-4750-87c8-e76755015375",
+     "shift_id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "type": "WITHDRAWAL",
      "amount_minor_units": 30000,
      "reason": "Workers' pay",
-     "created_at": "2026-12-27T03:42:26.300100Z",
+     "created_at": "2026-12-27T09:06:25.883561Z",
      "user_id": "owner-1",
      "photo": null,
      "void_status": null,
@@ -3494,86 +3561,86 @@
   },
   {
    "type": "salesman_item",
-   "id": "35d5a793-f71e-4d56-8758-b66690b00736",
+   "id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_item": {
-     "id": "35d5a793-f71e-4d56-8758-b66690b00736",
+     "id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
      "base_name": "Sosi",
      "batch_no": 1,
      "name": "Sosi",
      "unit": "carton",
      "selling_price_minor_units": 100000,
      "quantity_milliunits": 400000,
-     "came_at": "2026-12-27T03:42:26.303958Z",
+     "came_at": "2026-12-27T09:06:25.888831Z",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.303958Z",
-     "updated_at": "2026-12-27T03:42:26.303958Z"
+     "created_at": "2026-12-27T09:06:25.888831Z",
+     "updated_at": "2026-12-27T09:06:25.888831Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_item_cost",
-   "id": "35d5a793-f71e-4d56-8758-b66690b00736",
+   "id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_item_cost": {
-     "id": "35d5a793-f71e-4d56-8758-b66690b00736",
+     "id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
      "bought_price_minor_units": 90000,
      "updated_by": "owner-1",
-     "updated_at": "2026-12-27T03:42:26.303958Z"
+     "updated_at": "2026-12-27T09:06:25.888831Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_adjustment",
-   "id": "3754eeff-e98f-4b4d-b183-342855c10934",
+   "id": "969a9f66-bc7c-40ea-b0d5-1b96b729d23b",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_adjustment": {
-     "id": "3754eeff-e98f-4b4d-b183-342855c10934",
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
+     "id": "969a9f66-bc7c-40ea-b0d5-1b96b729d23b",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
      "delta_milliunits": -20000,
      "reason": "megazen",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.310820Z"
+     "created_at": "2026-12-27T09:06:25.895832Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_customer",
-   "id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+   "id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "salesman_customer": {
-     "id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "name": "Omer",
      "phone": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.317153Z",
-     "updated_at": "2026-12-27T03:42:26.317153Z"
+     "created_at": "2026-12-27T09:06:25.901257Z",
+     "updated_at": "2026-12-27T09:06:25.901257Z"
     },
     "actor_id": "seller-1"
    }
   },
   {
    "type": "salesman_sale",
-   "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+   "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "salesman_sale": {
-     "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+     "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
      "sale_no": 1,
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
-     "customer_id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
+     "customer_id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "quantity_milliunits": 50000,
      "unit_price_minor_units": 100000,
      "released_at": null,
@@ -3583,111 +3650,111 @@
      "cancelled_at": null,
      "cancelled_by": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.314896Z",
-     "updated_at": "2026-12-27T03:42:26.314896Z"
+     "created_at": "2026-12-27T09:06:25.900212Z",
+     "updated_at": "2026-12-27T09:06:25.900212Z"
     },
     "actor_id": "seller-1"
    }
   },
   {
    "type": "salesman_sale",
-   "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+   "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_sale": {
-     "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+     "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
      "sale_no": 1,
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
-     "customer_id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
+     "customer_id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "quantity_milliunits": 50000,
      "unit_price_minor_units": 100000,
-     "released_at": "2026-12-27T03:42:26.324183Z",
+     "released_at": "2026-12-27T09:06:25.907348Z",
      "released_by": "owner-1",
      "given_at": null,
      "given_by": null,
      "cancelled_at": null,
      "cancelled_by": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.314896Z",
-     "updated_at": "2026-12-27T03:42:26.324183Z"
+     "created_at": "2026-12-27T09:06:25.900212Z",
+     "updated_at": "2026-12-27T09:06:25.907348Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_sale",
-   "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+   "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
    "op": "UPSERT",
    "actor": "helper-1",
    "payload": {
     "salesman_sale": {
-     "id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+     "id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
      "sale_no": 1,
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
-     "customer_id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
+     "customer_id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "quantity_milliunits": 50000,
      "unit_price_minor_units": 100000,
-     "released_at": "2026-12-27T03:42:26.324183Z",
+     "released_at": "2026-12-27T09:06:25.907348Z",
      "released_by": "owner-1",
-     "given_at": "2026-12-27T03:42:26.328002Z",
+     "given_at": "2026-12-27T09:06:25.911908Z",
      "given_by": "helper-1",
      "cancelled_at": null,
      "cancelled_by": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.314896Z",
-     "updated_at": "2026-12-27T03:42:26.328002Z"
+     "created_at": "2026-12-27T09:06:25.900212Z",
+     "updated_at": "2026-12-27T09:06:25.911908Z"
     },
     "actor_id": "helper-1"
    }
   },
   {
    "type": "salesman_payment",
-   "id": "0ba6f55e-a88c-42b9-84c4-c16bb36f3ff4",
+   "id": "87e2bf26-6667-4e15-bde7-aa18246d33b2",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_payment": {
-     "id": "0ba6f55e-a88c-42b9-84c4-c16bb36f3ff4",
-     "sale_id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+     "id": "87e2bf26-6667-4e15-bde7-aa18246d33b2",
+     "sale_id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
      "method": "CASH",
      "amount_minor_units": 2000000,
      "bank_name": null,
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.331867Z"
+     "created_at": "2026-12-27T09:06:25.915779Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_payment",
-   "id": "3ffd455f-d04d-4544-851a-d035c5498b01",
+   "id": "15fd8f2c-2fd3-41b1-9db8-9c2056ad74ef",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_payment": {
-     "id": "3ffd455f-d04d-4544-851a-d035c5498b01",
-     "sale_id": "50b1063c-028c-4cc7-8c51-ed2af08bfa6b",
+     "id": "15fd8f2c-2fd3-41b1-9db8-9c2056ad74ef",
+     "sale_id": "4073cf2e-45b3-4e39-95f3-a832cc8a6bdd",
      "method": "BANK",
      "amount_minor_units": 3000000,
      "bank_name": "Awash",
      "created_by": "owner-1",
-     "created_at": "2026-12-27T03:42:26.333367Z"
+     "created_at": "2026-12-27T09:06:25.917037Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "salesman_sale",
-   "id": "8eab2139-80c7-4dca-a0b9-2559446229fd",
+   "id": "dc3c5f6c-3b35-47ba-b232-a6699bbbf762",
    "op": "UPSERT",
    "actor": "seller-1",
    "payload": {
     "salesman_sale": {
-     "id": "8eab2139-80c7-4dca-a0b9-2559446229fd",
+     "id": "dc3c5f6c-3b35-47ba-b232-a6699bbbf762",
      "sale_no": 2,
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
-     "customer_id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
+     "customer_id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "quantity_milliunits": 10000,
      "unit_price_minor_units": 100000,
      "released_at": null,
@@ -3697,53 +3764,53 @@
      "cancelled_at": null,
      "cancelled_by": null,
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.335609Z",
-     "updated_at": "2026-12-27T03:42:26.335609Z"
+     "created_at": "2026-12-27T09:06:25.920150Z",
+     "updated_at": "2026-12-27T09:06:25.920150Z"
     },
     "actor_id": "seller-1"
    }
   },
   {
    "type": "salesman_sale",
-   "id": "8eab2139-80c7-4dca-a0b9-2559446229fd",
+   "id": "dc3c5f6c-3b35-47ba-b232-a6699bbbf762",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "salesman_sale": {
-     "id": "8eab2139-80c7-4dca-a0b9-2559446229fd",
+     "id": "dc3c5f6c-3b35-47ba-b232-a6699bbbf762",
      "sale_no": 2,
-     "item_id": "35d5a793-f71e-4d56-8758-b66690b00736",
-     "customer_id": "ae3a1d9d-4878-4562-822a-c7cbb811cffa",
+     "item_id": "8b2270ce-a9ae-47e3-bda7-e5f91de1b695",
+     "customer_id": "71ccb480-9ce5-4e49-8629-5fc45b627d37",
      "quantity_milliunits": 10000,
      "unit_price_minor_units": 100000,
      "released_at": null,
      "released_by": null,
      "given_at": null,
      "given_by": null,
-     "cancelled_at": "2026-12-27T03:42:26.339652Z",
+     "cancelled_at": "2026-12-27T09:06:25.928243Z",
      "cancelled_by": "owner-1",
      "created_by": "seller-1",
-     "created_at": "2026-12-27T03:42:26.335609Z",
-     "updated_at": "2026-12-27T03:42:26.339652Z"
+     "created_at": "2026-12-27T09:06:25.920150Z",
+     "updated_at": "2026-12-27T09:06:25.928243Z"
     },
     "actor_id": "owner-1"
    }
   },
   {
    "type": "shift",
-   "id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+   "id": "b1ff7053-a301-435a-ba43-afa979e7f229",
    "op": "UPSERT",
    "actor": "owner-1",
    "payload": {
     "shift": {
-     "id": "bd6b43de-7b40-4594-bb14-2f851952cb72",
+     "id": "b1ff7053-a301-435a-ba43-afa979e7f229",
      "cashier_id": "owner-1",
      "opening_cash_minor_units": 0,
      "closing_cash_minor_units": 220000,
      "expected_cash_minor_units": 220000,
      "status": "CLOSED",
-     "opened_at": "2026-12-27T03:42:25.744029Z",
-     "closed_at": "2026-12-27T03:42:26.362938Z"
+     "opened_at": "2026-12-27T09:06:25.262596Z",
+     "closed_at": "2026-12-27T09:06:25.947916Z"
     }
    }
   }

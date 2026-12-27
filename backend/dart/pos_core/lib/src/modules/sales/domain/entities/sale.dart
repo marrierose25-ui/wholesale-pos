@@ -29,6 +29,11 @@ class Sale {
   final DateTime? voidedAt;
   final String? voidedBy;
   final String? voidedShiftId;
+
+  /// Money given back when the sale was voided, and the bank of the bank part.
+  final int refundCashMinorUnits;
+  final int refundBankMinorUnits;
+  final String? refundBankName;
   final DateTime createdAt;
   final DateTime? syncedAt;
 
@@ -81,6 +86,9 @@ class Sale {
     this.voidedAt,
     this.voidedBy,
     this.voidedShiftId,
+    this.refundCashMinorUnits = 0,
+    this.refundBankMinorUnits = 0,
+    this.refundBankName,
     required this.createdAt,
     this.syncedAt,
     this.cashierName,
@@ -119,6 +127,9 @@ class Sale {
       'voided_at': voidedAt?.toIso8601String(),
       'voided_by': voidedBy,
       'voided_shift_id': voidedShiftId,
+      'refund_cash_minor_units': refundCashMinorUnits,
+      'refund_bank_minor_units': refundBankMinorUnits,
+      'refund_bank_name': refundBankName,
       'created_at': createdAt.toIso8601String(),
       'synced_at': syncedAt?.toIso8601String(),
     };

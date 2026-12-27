@@ -2,6 +2,7 @@
 library;
 
 export 'src/modules/sales/domain/collect_later_math.dart';
+export 'src/modules/sales/domain/refund_way.dart';
 export 'src/modules/sales/domain/sale_edit_math.dart';
 export 'src/modules/sales/domain/giveaway_math.dart';
 export 'src/modules/sales/domain/entities/sale.dart';

@@ -35,12 +35,17 @@ Future<pw.Document> buildDayReportPrint({
 }) {
   final r = model.register;
   final salesTotal = model.sales.fold<int>(0, (s, x) => s + x.totalMinorUnits);
-  final creditTotal = model.sales.fold<int>(0, (s, x) {
-    final loan = x.payments
-        .where((p) => p.method == 'LOAN')
-        .fold<int>(0, (a, p) => a + p.amountMinorUnits);
-    return s + loan;
-  });
+  int paidBy(String method) => model.sales.fold<int>(
+    0,
+    (s, x) =>
+        s +
+        (x.payments.isEmpty
+            ? (x.paymentMethod == method ? x.totalMinorUnits : 0)
+            : x.payments
+                  .where((p) => p.method == method)
+                  .fold<int>(0, (a, p) => a + p.amountMinorUnits)),
+  );
+  final refundsCash = r.voidRefundsCash + r.cashRefunds;
   final cashIn = r.sumIn;
   final cashOut = r.sumOut;
 
@@ -97,9 +102,9 @@ Future<pw.Document> buildDayReportPrint({
         totals: [
           MapEntry('Sales count', '${r.salesCount}'),
           MapEntry('Total sales', MoneyUtils.formatBr(salesTotal)),
-          MapEntry('Cash', MoneyUtils.formatBr(r.cashSales)),
-          MapEntry('Bank', MoneyUtils.formatBr(r.bankSales)),
-          MapEntry('Loan', MoneyUtils.formatBr(creditTotal)),
+          MapEntry('Cash', MoneyUtils.formatBr(paidBy('CASH'))),
+          MapEntry('Bank', MoneyUtils.formatBr(paidBy('BANK'))),
+          MapEntry('Loan', MoneyUtils.formatBr(paidBy('LOAN'))),
         ],
         boldTotals: const {'Total sales'},
       ),
@@ -109,6 +114,16 @@ Future<pw.Document> buildDayReportPrint({
           MapEntry('Start', MoneyUtils.formatBr(r.drawerStart)),
           MapEntry('Cash in', MoneyUtils.formatBr(cashIn)),
           MapEntry('Cash out', MoneyUtils.formatBr(cashOut)),
+          if (refundsCash != 0)
+            MapEntry(
+              'Refunds in cash (in Cash out)',
+              MoneyUtils.formatBr(refundsCash),
+            ),
+          if (r.bankRefunds != 0)
+            MapEntry(
+              'Refunds by bank (not in the drawer)',
+              MoneyUtils.formatBr(r.bankRefunds),
+            ),
           MapEntry('End', MoneyUtils.formatBr(r.drawerEnd)),
           MapEntry(
             'Check',

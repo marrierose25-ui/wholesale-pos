@@ -594,8 +594,8 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   letter: '−',
                   label: 'Money out',
                   value: moneyOut == 0 ? '0' : '−${formatMoney(moneyOut)}',
-                  caption: d.cashRefunds > 0
-                      ? 'Refunds ${formatMoney(d.cashRefunds)}'
+                  caption: d.cashRefunds + d.voidRefundsCash > 0
+                      ? 'Refunds ${formatMoney(d.cashRefunds + d.voidRefundsCash)}'
                       : null,
                   tone: StatusTone.red,
                   valueColor: AppDesign.amountRed,
@@ -634,6 +634,16 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
               fontFamily: AppDesign.fontBody,
             ),
           ),
+          if (d.bankRefunds != 0)
+            Text(
+              'Also ${formatMoney(d.bankRefunds)} refunded by bank, not from '
+              'the drawer',
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 12,

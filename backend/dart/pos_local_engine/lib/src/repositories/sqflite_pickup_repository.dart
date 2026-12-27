@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -575,14 +577,17 @@ class SqflitePickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
     String? note,
   }) async {
     await requireFeature(txn, userId, feature: 'pickups');
-    if (!{'CASH', 'BANK', 'LOAN'}.contains(refundMethod)) {
-      throw Exception('Invalid refund method.');
-    }
+    final way = RefundWay(
+      refundMethod,
+      cashMinor: refundCashMinor,
+      bankName: bankName,
+    )..check();
     final saleRows = await txn.query(
       'sales',
       where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
@@ -666,15 +671,14 @@ class SqflitePickupRepository implements PickupRepository {
     // The drawer/bank/debt leg is validated BEFORE any row is written, so a
     // refused method leaves nothing behind (the transaction would roll back
     // anyway, but failing fast keeps the error message precise).
-    String? refundShiftId;
-    if (refundMethod == 'CASH') {
-      final shift = await _openShift(txn);
-      refundShiftId = shift['id'] as String;
-    } else if (refundMethod == 'BANK') {
-      // A bank refund is recorded against the shift that collected the sale's
-      // bank tender, so the shift's bank takings net out.
-      refundShiftId = sale['shift_id'] as String?;
-    } else {
+    final cashTotal = way.split(totalRefund).cash;
+    final cashShiftId = cashTotal > 0
+        ? (await _openShift(txn))['id'] as String
+        : null;
+    // A bank refund is recorded against the shift that collected the sale's
+    // bank tender, so the shift's bank takings net out.
+    final bankShiftId = sale['shift_id'] as String?;
+    if (refundMethod == 'LOAN') {
       // A LOAN cancel credits the customer's debt — it pays nothing
       // back and writes no credit_repayments row. It is refused when the
       // credit would exceed this sale's remaining loan headroom.
@@ -743,36 +747,56 @@ class SqflitePickupRepository implements PickupRepository {
         'source_id': firstCancelId,
       });
     }
+    var cashLeft = cashTotal;
     for (final (i, row) in selected.indexed) {
       final item = row['item'] as Map<String, Object?>;
       final itemId = row['itemId'] as String;
       final qty = row['qty'] as int;
       final refund = row['refund'] as int;
-      final pickupId = i == 0 ? firstCancelId : _uuid.v4();
-      await txn.insert('sale_pickups', SalePickup(
-        id: pickupId,
-        saleId: saleId,
-        saleItemId: itemId,
-        kind: 'CANCEL',
-        quantityMilliunits: qty,
-        refundMinorUnits: refund,
-        refundMethod: refundMethod,
-        bankName: refundMethod == 'BANK' ? bankName : null,
-        shiftId: refundShiftId,
-        createdBy: userId,
-        createdAt: now,
-        note: note,
-      ).toMap());
-      await _enqueuePickup(
-        txn,
-        pickupId,
-        userId,
-        firstId: firstCancelId,
-        lines: [
-          for (final r in selected)
-            {'sale_item_id': r['itemId'], 'quantity_milliunits': r['qty']},
-        ],
-      );
+      final byCash = min(cashLeft, refund);
+      cashLeft -= byCash;
+      final firstMethod = refundMethod != 'BOTH'
+          ? refundMethod
+          : byCash > 0
+          ? 'CASH'
+          : 'BANK';
+      // The goods are in the first row; the bank part of a line that is paid
+      // both ways is a row of its own without goods.
+      for (final (n, part) in [
+        (method: firstMethod, qty: qty, amount: byCash > 0 ? byCash : refund),
+        if (byCash > 0 && refund > byCash)
+          (method: 'BANK', qty: 0, amount: refund - byCash),
+      ].indexed) {
+        final pickupId = i == 0 && n == 0 ? firstCancelId : _uuid.v4();
+        await txn.insert('sale_pickups', SalePickup(
+          id: pickupId,
+          saleId: saleId,
+          saleItemId: itemId,
+          kind: 'CANCEL',
+          quantityMilliunits: part.qty,
+          refundMinorUnits: part.amount,
+          refundMethod: part.method,
+          bankName: part.method == 'BANK' ? bankName : null,
+          shiftId: switch (part.method) {
+            'CASH' => cashShiftId,
+            'BANK' => bankShiftId,
+            _ => null,
+          },
+          createdBy: userId,
+          createdAt: now,
+          note: note,
+        ).toMap());
+        await _enqueuePickup(
+          txn,
+          pickupId,
+          userId,
+          firstId: firstCancelId,
+          lines: [
+            for (final r in selected)
+              {'sale_item_id': r['itemId'], 'quantity_milliunits': r['qty']},
+          ],
+        );
+      }
       await _releaseAtWarehouse(
         txn,
         itemId,
@@ -820,6 +844,7 @@ class SqflitePickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) =>
@@ -828,6 +853,7 @@ class SqflitePickupRepository implements PickupRepository {
         saleId: saleId,
         cancelMilliunits: cancelMilliunits,
         refundMethod: refundMethod,
+        refundCashMinor: refundCashMinor,
         bankName: bankName,
         userId: userId,
       ));

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max, min;
 
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -223,10 +224,16 @@ class SqfliteSaleRepository implements SaleRepository {
       }
       await _refuseEditingHandledGoods(txn, oldItems, newItemMaps);
       final total = subtotal - discount;
-      if (edit.newPayments.total != total) {
+      final oldPaymentSplit = _splitOf(sale, oldPayments);
+      final giveBack = (sale['total_minor_units'] as num).toInt() - total;
+      final returned = edit.kind == 'RETURN' && edit.refund != null
+          ? SaleEditMath.afterRefund(oldPaymentSplit, giveBack, edit.refund!)
+          : null;
+      final newPayments = returned?.left ?? edit.newPayments;
+      if (newPayments.total != total) {
         throw Exception('Sale totals do not match the line items or payment.');
       }
-      if (edit.newPayments.loan > 0) {
+      if (newPayments.loan > 0) {
         final customerId = sale['customer_id'] as String?;
         if (customerId == null || customerId.trim().isEmpty) {
           throw Exception('Pick a saved customer to leave money on loan.');
@@ -263,30 +270,23 @@ class SqfliteSaleRepository implements SaleRepository {
       final oldBankName = oldPayments
           .where((p) => p['method'] == 'BANK')
           .firstOrNull?['bank_name'] as String?;
-      final oldPaymentSplit = SalePaymentSplit(
-        cash: oldPayments
-            .where((p) => p['method'] == 'CASH')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-        bank: oldPayments
-            .where((p) => p['method'] == 'BANK')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-        loan: oldPayments
-            .where((p) => p['method'] == 'LOAN')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-      );
       final deltas = SaleEditMath.paymentDeltas(
         oldPaymentSplit,
-        edit.newPayments,
+        newPayments,
       );
+      // A return that does not say how gives back what left the payments.
+      final refundCash =
+          returned?.cash ??
+          (edit.kind == 'RETURN' && deltas.cash < 0 ? -deltas.cash : 0);
+      final refundBank =
+          returned?.bank ??
+          (edit.kind == 'RETURN' && deltas.bank < 0 ? -deltas.bank : 0);
+      final refundShiftId = refundCash + refundBank > 0
+          ? await _openShiftId(txn)
+          : null;
+      final refundBankName = refundBank > 0
+          ? edit.refund?.bankName ?? (returned == null ? oldBankName : null)
+          : null;
 
       final movementIds = <String>[];
       final posting = StockPosting();
@@ -414,9 +414,9 @@ class SqfliteSaleRepository implements SaleRepository {
       );
       final newPaymentMaps = <Map<String, dynamic>>[];
       for (final entry in [
-        ('CASH', edit.newPayments.cash),
-        ('BANK', edit.newPayments.bank),
-        ('LOAN', edit.newPayments.loan),
+        ('CASH', newPayments.cash),
+        ('BANK', newPayments.bank),
+        ('LOAN', newPayments.loan),
       ]) {
         if (entry.$2 <= 0) continue;
         newPaymentMaps.add({
@@ -426,7 +426,7 @@ class SqfliteSaleRepository implements SaleRepository {
           'amount_minor_units': entry.$2,
           // An edit that does not name a bank keeps the one written before.
           'bank_name': entry.$1 == 'BANK'
-              ? edit.newPayments.bankName ?? oldBankName
+              ? newPayments.bankName ?? oldBankName
               : null,
           'created_at': iso,
         });
@@ -469,7 +469,22 @@ class SqfliteSaleRepository implements SaleRepository {
         'before_json': beforeJson,
         'after_json': afterJson,
         'note': edit.note,
+        'refund_cash_minor_units': refundCash,
+        'refund_bank_minor_units': refundBank,
+        'refund_bank_name': refundBankName,
+        'refund_shift_id': refundShiftId,
       });
+      await _recordAccountRefund(
+        txn,
+        id: 'refund:$revisionId',
+        customerId: sale['customer_id'] as String?,
+        amount: returned?.owedAgain ?? 0,
+        bank: refundBank,
+        note: 'Refund for returned items',
+        shiftId: refundShiftId,
+        actorId: userId!,
+        now: iso,
+      );
       await txn.update(
         'sales',
         {
@@ -480,13 +495,13 @@ class SqfliteSaleRepository implements SaleRepository {
           'amount_paid_minor_units': total,
           'change_minor_units': 0,
           'payment_method':
-              edit.newPayments.loan > 0 &&
-                  edit.newPayments.cash == 0 &&
-                  edit.newPayments.bank == 0
+              newPayments.loan > 0 &&
+                  newPayments.cash == 0 &&
+                  newPayments.bank == 0
               ? 'LOAN'
-              : edit.newPayments.cash > 0 && edit.newPayments.bank > 0
+              : newPayments.cash > 0 && newPayments.bank > 0
               ? 'MIXED'
-              : edit.newPayments.bank > 0
+              : newPayments.bank > 0
               ? 'BANK'
               : 'CASH',
         },
@@ -498,7 +513,8 @@ class SqfliteSaleRepository implements SaleRepository {
         'user_id': userId,
         'action': 'SALE_EDITED',
         'details':
-            '${sale['receipt_number']} revision $revisionNo (${edit.kind}).',
+            '${sale['receipt_number']} revision $revisionNo (${edit.kind}).'
+            '${_refundText(refundCash, refundBank, refundBankName)}',
         'created_at': iso,
       });
       await SyncOutbox.upsert(
@@ -510,6 +526,7 @@ class SqfliteSaleRepository implements SaleRepository {
           'sale_id': edit.saleId,
           'revision_no': revisionNo,
           'kind': edit.kind,
+          ...SyncOutbox.timestampsToUtc({'edited_at': iso}),
           'before_json': beforeJson,
           'after_json': afterJson,
           'payment_changes': [
@@ -527,6 +544,15 @@ class SqfliteSaleRepository implements SaleRepository {
           ],
           'stock_movement_ids': movementIds,
           'payment_change_ids': paymentChangeIds,
+          if (refundCash + refundBank > 0)
+            'refund': {
+              ...RefundWay.ofAmounts(
+                refundCash,
+                refundBank,
+                refundBankName,
+              ).toJson(),
+              'shift_id': refundShiftId,
+            },
         },
       );
     });
@@ -576,13 +602,20 @@ class SqfliteSaleRepository implements SaleRepository {
           missing.add(saleItem);
           continue;
         }
-      }
-      // Goods given in another unit can not be compared: the picker decides.
-      if (pick != null &&
-          mine.any(
-            (r) => (r['taken_qty'] as int) > 0 && r['unit'] != pick!.unit,
-          )) {
-        continue;
+        bool otherUnit() => mine.any(
+          (r) => (r['taken_qty'] as int) > 0 && r['unit'] != pick!.unit,
+        );
+        // Part of it was given in the smallest unit: go on in that one.
+        if (otherUnit()) {
+          pick = await _pickQuantityFor(
+            txn,
+            saleItem,
+            saleItem.billingQuantityMilliunits ?? 0,
+            small: true,
+          );
+        }
+        // Goods given in another unit can not be compared: the picker decides.
+        if (otherUnit()) continue;
       }
       var left = pick?.qty ?? 0;
       Map<String, Object?>? open;
@@ -1202,12 +1235,14 @@ class SqfliteSaleRepository implements SaleRepository {
   /// "12 Carton". A whole number of billed units is picked as is. A fraction
   /// (1.5 Carton, 0.3 kg) is converted to the smallest unit with the same
   /// half-up rounding as the stock deduction, then rounded UP to a whole
-  /// smallest unit so the picker never under-picks.
+  /// smallest unit so the picker never under-picks. [small] asks in the
+  /// smallest unit anyway.
   static Future<({int qty, String? unit})> _pickQuantityFor(
     Transaction txn,
     SaleItem item,
-    int billed,
-  ) async {
+    int billed, {
+    bool small = false,
+  }) async {
     final rows = await txn.query(
       'products',
       columns: ['unit', 'pack_units_json'],
@@ -1233,7 +1268,7 @@ class SqfliteSaleRepository implements SaleRepository {
         break;
       }
     }
-    if (billed % 1000 == 0 && billedIndex != null) {
+    if (!small && billed % 1000 == 0 && billedIndex != null) {
       return (qty: billed ~/ 1000, unit: labelAt(billedIndex));
     }
     final base = baseMilliunitsFor(billed, item.unitFactorMilliunits);
@@ -1277,90 +1312,217 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// A payments list is valid when every tender is positive, names a known
-  /// method, belongs to this sale, uses each method at most once, and sums
-  /// exactly to the sale total. The header `paymentMethod` must be the value
-  /// [deriveSalePaymentMethod] computes from the split, and the flat
-  /// amount-paid/change fields keep their per-method contract: CASH records
-  /// the tendered amount with change, MIXED records the collected cash+bank
-  /// with no change, BANK/LOAN settle for the total as before.
-  /// What voiding [sale] would refund
-  /// (owner decision 2026-12-13): the money the
-  /// customer already repaid beyond the debt that survives the void. 0 when
-  /// there is nothing to refund. The cash/bank leg of a collect-later void
-  /// needs no row here — the shift summary nets it from the sale's tenders
-  /// and CANCEL rows automatically.
-  ///
-  /// The loan side: voiding drops this sale's LOAN tenders AND its LOAN
-  /// cancel credits out of the derived balance (both are non-voided-only),
-  /// so the surviving debt is `outstanding - loan + loanCancels`. What the
-  /// customer overpaid against that is the refund.
-  static Future<int> _voidRefundMinorUnits(
-    DatabaseExecutor txn,
+  /// The sale's money by kind. A sale without payment rows carries its whole
+  /// total under the method in its header.
+  static SalePaymentSplit _splitOf(
     Map<String, Object?> sale,
-  ) async {
-    final customerId = sale['customer_id'] as String?;
-    if (customerId == null || customerId.isEmpty) return 0;
-    final loan = await _saleLoanMinorUnits(txn, sale);
-    if (loan <= 0) return 0;
-    final outstanding = await customerOutstandingMinorUnits(txn, customerId);
-    final saleId = sale['id'] as String;
-    final loanCancels = await txn.rawQuery(
-      "SELECT COALESCE(SUM(refund_minor_units), 0) AS credited "
-      "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
-      "AND refund_method = 'LOAN'",
-      [saleId],
-    );
-    final credited = ((loanCancels.first['credited'] as num?)?.toInt() ?? 0);
-    final after = outstanding - loan + credited;
-    return after < 0 ? -after : 0;
+    List<Map<String, Object?>> payments,
+  ) {
+    int of(String method) => payments.isEmpty
+        ? (sale['payment_method'] == method
+              ? (sale['total_minor_units'] as num).toInt()
+              : 0)
+        : payments
+              .where((p) => p['method'] == method)
+              .fold(0, (s, p) => s + (p['amount_minor_units'] as num).toInt());
+    return SalePaymentSplit(cash: of('CASH'), bank: of('BANK'), loan: of('LOAN'));
   }
 
-  /// Checks the refund BEFORE anything changes: an unconfirmed refund throws
-  /// [VoidRefundRequiredException]; a confirmed one needs an open shift to
-  /// pay it from. Returns the refund and that shift.
-  static Future<({int amount, String? shiftId})> _checkVoidRefund(
-    DatabaseExecutor txn,
-    Map<String, Object?> sale, {
-    required bool refundConfirmed,
-  }) async {
-    final amount = await _voidRefundMinorUnits(txn, sale);
-    if (amount <= 0) return (amount: 0, shiftId: null);
-    if (!refundConfirmed) throw VoidRefundRequiredException(amount);
+  static Future<String?> _openShiftId(DatabaseExecutor txn) async {
     final shifts = await txn.query(
       'shifts',
       columns: ['id'],
       where: "status = 'OPEN'",
       limit: 1,
     );
-    if (shifts.isEmpty) {
+    return shifts.firstOrNull?['id'] as String?;
+  }
+
+  static String _refundText(int cash, int bank, String? bankName) => [
+    if (cash > 0) ' ${MoneyUtils.formatBr(cash)} given back in cash.',
+    if (bank > 0)
+      ' ${MoneyUtils.formatBr(bank)} given back by '
+          '${bankName == null || bankName.isEmpty ? 'bank' : bankName}.',
+  ].join();
+
+  /// The money a void of [sale] gives back, and what it does to the customer's
+  /// account.
+  ///
+  /// `total` is what was paid for the sale, less what ቀሪ እቃ refunds gave back
+  /// already, plus `repaid`: what the customer repaid beyond the debt that
+  /// survives the void (owner decision 2026-12-13). Voiding drops this sale's
+  /// loan and its loan cancellations out of the derived balance, so the
+  /// surviving debt is `outstanding - loan + loanCancels`.
+  ///
+  /// `account` is what the customer's account has to be charged so that it is
+  /// right again: the repaid money that goes back, or money given back earlier
+  /// for goods that were never paid.
+  static Future<({int total, int cash, int account, bool repaid})> _voidMoney(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale,
+  ) async {
+    final saleId = sale['id'] as String;
+    final paid = _splitOf(
+      sale,
+      await txn.query(
+        'sale_payments',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      ),
+    );
+    final cancelled = {
+      for (final row in await txn.rawQuery(
+        'SELECT refund_method, SUM(refund_minor_units) AS amount '
+        "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
+        'GROUP BY refund_method',
+        [saleId],
+      ))
+        row['refund_method'] as String? ?? 'CASH':
+            (row['amount'] as num?)?.toInt() ?? 0,
+    };
+    final customerId = sale['customer_id'] as String?;
+    var repaid = 0;
+    if (paid.loan > 0 && customerId != null && customerId.isNotEmpty) {
+      final after =
+          await customerOutstandingMinorUnits(txn, customerId) -
+          paid.loan +
+          (cancelled['LOAN'] ?? 0);
+      if (after < 0) repaid = -after;
+    }
+    final cashLeft = paid.cash - (cancelled['CASH'] ?? 0);
+    final bankLeft = paid.bank - (cancelled['BANK'] ?? 0);
+    final total = max(0, cashLeft + bankLeft + repaid);
+    return (
+      total: total,
+      cash: (cashLeft + repaid).clamp(0, total),
+      account: max(repaid, -(cashLeft + bankLeft)),
+      repaid: repaid > 0,
+    );
+  }
+
+  @override
+  Future<int> voidRefundAmount(String saleOrRequestId, {String? userId}) async {
+    final rows = await _db.rawQuery(
+      'SELECT * FROM sales WHERE id = COALESCE('
+      '(SELECT sale_id FROM void_requests WHERE id = ?), ?)',
+      [saleOrRequestId, saleOrRequestId],
+    );
+    if (rows.isEmpty || rows.first['status'] == 'VOIDED') return 0;
+    return (await _voidMoney(_db, rows.first)).total;
+  }
+
+  /// Marks [sale] VOIDED with the money given back by [refund], and puts the
+  /// customer's account right. The money itself is in the sale's refund
+  /// columns; the register reads it from there.
+  Future<void> _voidInTransaction(
+    Transaction txn, {
+    required Map<String, Object?> sale,
+    required RefundWay? refund,
+    required String reason,
+    required String actorId,
+    required String now,
+  }) async {
+    if (sale['status'] == 'VOIDED') throw Exception('Sale is already voided');
+    if (refund != null) {
+      refund.check();
+      if (refund.method == 'LOAN') {
+        throw Exception('Choose how to give the money back.');
+      }
+    }
+    final saleId = sale['id'] as String;
+    final money = await _voidMoney(txn, sale);
+    if (money.repaid && money.total > 0 && refund == null) {
+      throw VoidRefundRequiredException(money.total);
+    }
+    final given =
+        refund?.split(money.total) ??
+        (cash: money.cash, bank: money.total - money.cash);
+    final shiftId = await _openShiftId(txn);
+    if (money.repaid && shiftId == null) {
       throw Exception(
         'Open a shift first: the refund is paid out of the cash drawer.',
       );
     }
-    return (amount: amount, shiftId: shifts.first['id'] as String);
+    final bankName = given.bank <= 0
+        ? null
+        : refund != null
+        ? refund.bankName
+        : (await txn.query(
+                'sale_payments',
+                columns: ['bank_name'],
+                where: "sale_id = ? AND method = 'BANK'",
+                whereArgs: [saleId],
+                limit: 1,
+              )).firstOrNull?['bank_name']
+              as String?;
+    final updated = await txn.update(
+      'sales',
+      {
+        'status': 'VOIDED',
+        'void_reason': reason,
+        'voided_at': now,
+        'voided_by': actorId,
+        'voided_shift_id': shiftId,
+        'refund_cash_minor_units': given.cash,
+        'refund_bank_minor_units': given.bank,
+        'refund_bank_name': bankName,
+      },
+      where: "id = ? AND status != 'VOIDED'",
+      whereArgs: [saleId],
+    );
+    if (updated != 1) throw Exception('Sale is no longer voidable');
+    await _restoreInventoryForSale(
+      txn,
+      saleId: saleId,
+      actorId: actorId,
+      now: now,
+    );
+    await _recordAccountRefund(
+      txn,
+      id: 'refund:$saleId',
+      customerId: sale['customer_id'] as String?,
+      amount: money.account,
+      bank: given.bank,
+      note: 'Refund for voided sale',
+      shiftId: shiftId,
+      actorId: actorId,
+      now: now,
+    );
+    final total = (sale['total_minor_units'] as num?)?.toInt() ?? 0;
+    await txn.insert('audit_logs', {
+      'id': const Uuid().v4(),
+      'user_id': actorId,
+      'action': 'SALE_VOIDED',
+      'details':
+          'Sale of ${MoneyUtils.formatBr(total)} voided. Reason: $reason'
+          '${_refundText(given.cash, given.bank, bankName)}',
+      'created_at': now,
+    });
   }
 
-  /// Writes the refund as a negative collection ('refund:<sale id>') on the
-  /// open shift, so the derived balance returns to zero and the drawer's
-  /// expected cash drops by what was paid out. Not queued for sync: the
-  /// cloud writes the same row (same id) when it applies the void, and the
-  /// pull reconciles the amount.
-  static Future<void> _recordVoidRefund(
+  /// Charges the customer's account with money they got back ([id] starts with
+  /// 'refund:'), so the derived balance stays right. The register does not
+  /// count this row. Not queued for sync: the cloud writes the same row (same
+  /// id) when it applies the void or the return.
+  static Future<void> _recordAccountRefund(
     Transaction txn, {
-    required Map<String, Object?> sale,
+    required String id,
+    required String? customerId,
     required int amount,
-    required String shiftId,
+    required int bank,
+    required String note,
+    required String? shiftId,
     required String actorId,
     required String now,
   }) async {
-    final saleId = sale['id'] as String;
+    if (amount <= 0 || customerId == null || customerId.isEmpty) return;
+    final byBank = min(bank, amount);
     await txn.insert('credit_repayments', {
-      'id': 'refund:$saleId',
-      'customer_id': sale['customer_id'],
-      'cash_minor_units': -amount,
-      'bank_minor_units': 0,
-      'note': 'Refund for voided sale',
+      'id': id,
+      'customer_id': customerId,
+      'cash_minor_units': byBank - amount,
+      'bank_minor_units': -byBank,
+      'note': note,
       'shift_id': shiftId,
       'created_by': actorId,
       'created_at': now,
@@ -1369,33 +1531,9 @@ class SqfliteSaleRepository implements SaleRepository {
       'id': const Uuid().v4(),
       'user_id': actorId,
       'action': 'CREDIT_REFUND',
-      'details':
-          'Refunded ${MoneyUtils.formatBr(amount)} for voided sale $saleId.',
+      'details': '$note: ${MoneyUtils.formatBr(amount)} on the account.',
       'created_at': now,
     });
-  }
-
-  /// The loan part of one sale: its LOAN tender rows when the split is
-  /// recorded, otherwise the whole total for a legacy LOAN sale.
-  static Future<int> _saleLoanMinorUnits(
-    DatabaseExecutor txn,
-    Map<String, Object?> sale,
-  ) async {
-    final payments = await txn.query(
-      'sale_payments',
-      columns: ['amount_minor_units'],
-      where: "sale_id = ? AND method = 'LOAN'",
-      whereArgs: [sale['id']],
-    );
-    if (payments.isNotEmpty) {
-      return payments.fold<int>(
-        0,
-        (sum, row) => sum + (row['amount_minor_units'] as int),
-      );
-    }
-    return sale['payment_method'] == 'LOAN'
-        ? (sale['total_minor_units'] as int? ?? 0)
-        : 0;
   }
 
   /// What the customer still owes: the loan parts of their
@@ -1442,6 +1580,13 @@ class SqfliteSaleRepository implements SaleRepository {
     return debt - credited - repaid;
   }
 
+  /// A payments list is valid when every tender is positive, names a known
+  /// method, belongs to this sale, uses each method at most once, and sums
+  /// exactly to the sale total. The header `paymentMethod` must be the value
+  /// [deriveSalePaymentMethod] computes from the split, and the flat
+  /// amount-paid/change fields keep their per-method contract: CASH records
+  /// the tendered amount with change, MIXED records the collected cash+bank
+  /// with no change, BANK/LOAN settle for the total as before.
   static void _validatePayments(Sale sale) {
     final seen = <String>{};
     var allocated = 0;
@@ -1891,7 +2036,7 @@ class SqfliteSaleRepository implements SaleRepository {
     String saleId,
     String userId,
     String reason, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     if (reason.trim().isEmpty || reason.trim().length > 240) {
       throw Exception('A void reason of 1 to 240 characters is required.');
@@ -1905,9 +2050,6 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.isEmpty) {
         throw Exception('Sale not found');
       }
-      if (saleMaps.first['status'] == 'VOIDED') {
-        throw Exception('Sale is already voided');
-      }
       final users = await txn.query(
         'users',
         columns: ['role', 'is_active'],
@@ -1920,52 +2062,15 @@ class SqfliteSaleRepository implements SaleRepository {
           users.first['is_active'] != 1) {
         throw Exception('Only an active owner can void a sale.');
       }
-      final refund = await _checkVoidRefund(
-        txn,
-        saleMaps.first,
-        refundConfirmed: refundConfirmed,
-      );
-      final activeShifts = await txn.query(
-        'shifts',
-        columns: ['id'],
-        where: "status = 'OPEN'",
-        limit: 1,
-      );
-
       final now = DateTime.now().toIso8601String();
-      final updated = await txn.update(
-        'sales',
-        {
-          'status': 'VOIDED',
-          'void_reason': reason.trim(),
-          'voided_at': now,
-          'voided_by': userId,
-          'voided_shift_id': activeShifts.isEmpty
-              ? null
-              : activeShifts.first['id'],
-        },
-        where: "id = ? AND status != 'VOIDED'",
-        whereArgs: [saleId],
-      );
-      if (updated != 1) {
-        throw Exception('Sale is no longer voidable');
-      }
-      await _restoreInventoryForSale(
+      await _voidInTransaction(
         txn,
-        saleId: saleId,
+        sale: saleMaps.first,
+        refund: refund,
+        reason: reason.trim(),
         actorId: userId,
         now: now,
       );
-      if (refund.amount > 0) {
-        await _recordVoidRefund(
-          txn,
-          sale: saleMaps.first,
-          amount: refund.amount,
-          shiftId: refund.shiftId!,
-          actorId: userId,
-          now: now,
-        );
-      }
 
       // A direct owner void also settles any pending cashier request for the
       // same sale so it stops showing up in the approval queue. The rows are
@@ -1992,16 +2097,6 @@ class SqfliteSaleRepository implements SaleRepository {
         await _enqueueVoidRequest(txn, row['id'] as String);
       }
 
-      final voidedTotal = saleMaps.first['total_minor_units'] as int? ?? 0;
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': userId,
-        'action': 'SALE_VOIDED',
-        'details':
-            'Sale of ${MoneyUtils.formatBr(voidedTotal)} voided. '
-            'Reason: ${reason.trim()}',
-        'created_at': DateTime.now().toIso8601String(),
-      });
       // The void is authoritative locally but the cloud must re-verify the
       // owner through pos-api: record the pending transition in
       // the same transaction so it survives restarts until authorized.
@@ -2253,7 +2348,7 @@ class SqfliteSaleRepository implements SaleRepository {
   Future<void> approveVoidRequest(
     String requestId,
     String ownerId, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _db.transaction((txn) async {
       final owner = await txn.query(
@@ -2287,52 +2382,15 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: [saleId],
       );
       if (saleMaps.isEmpty) throw Exception('Sale not found');
-      if (saleMaps.first['status'] == 'VOIDED') {
-        throw Exception('Sale is already voided');
-      }
-      final refund = await _checkVoidRefund(
-        txn,
-        saleMaps.first,
-        refundConfirmed: refundConfirmed,
-      );
-      final activeShifts = await txn.query(
-        'shifts',
-        columns: ['id'],
-        where: "status = 'OPEN'",
-        limit: 1,
-      );
       final now = DateTime.now().toIso8601String();
-      final updated = await txn.update(
-        'sales',
-        {
-          'status': 'VOIDED',
-          'void_reason': reason,
-          'voided_at': now,
-          'voided_by': ownerId,
-          'voided_shift_id': activeShifts.isEmpty
-              ? null
-              : activeShifts.first['id'],
-        },
-        where: "id = ? AND status != 'VOIDED'",
-        whereArgs: [saleId],
-      );
-      if (updated != 1) throw Exception('Sale is no longer voidable');
-      await _restoreInventoryForSale(
+      await _voidInTransaction(
         txn,
-        saleId: saleId,
+        sale: saleMaps.first,
+        refund: refund,
+        reason: reason,
         actorId: ownerId,
         now: now,
       );
-      if (refund.amount > 0) {
-        await _recordVoidRefund(
-          txn,
-          sale: saleMaps.first,
-          amount: refund.amount,
-          shiftId: refund.shiftId!,
-          actorId: ownerId,
-          now: now,
-        );
-      }
 
       await txn.update(
         'void_requests',
@@ -2345,16 +2403,6 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: [requestId],
       );
 
-      final voidedTotal = saleMaps.first['total_minor_units'] as int? ?? 0;
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': ownerId,
-        'action': 'SALE_VOIDED',
-        'details':
-            'Sale of ${MoneyUtils.formatBr(voidedTotal)} voided via request. '
-            'Reason: $reason',
-        'created_at': now,
-      });
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
         'user_id': ownerId,
@@ -2601,6 +2649,11 @@ class SqfliteSaleRepository implements SaleRepository {
             : DateTime.parse(map['voided_at'] as String),
         voidedBy: map['voided_by'] as String?,
         voidedShiftId: map['voided_shift_id'] as String?,
+        refundCashMinorUnits:
+            (map['refund_cash_minor_units'] as num?)?.toInt() ?? 0,
+        refundBankMinorUnits:
+            (map['refund_bank_minor_units'] as num?)?.toInt() ?? 0,
+        refundBankName: map['refund_bank_name'] as String?,
         createdAt: DateTime.parse(map['created_at'] as String),
         syncedAt: map['synced_at'] != null
             ? DateTime.parse(map['synced_at'] as String)

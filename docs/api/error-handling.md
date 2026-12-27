@@ -11,7 +11,7 @@ Read `ok` first. `error` is a sentence for people; the app shows it through
 
 | Code | From | Meaning |
 | --- | --- | --- |
-| `REFUND_REQUIRED` | `pos-api` | The edit makes the sale cheaper than what was paid: ask how the money goes back and send again. |
+| `REFUND_REQUIRED` | `pos-api` | The customer repaid part of the loan of the sale that is voided: ask how the money goes back and send again with `refund`. |
 | `DEVICE_REVOKED` | `licensing` | The owner deactivated this device. |
 
 ## Status

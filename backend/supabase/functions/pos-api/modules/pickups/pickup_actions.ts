@@ -314,6 +314,7 @@ export async function cancelPickupRemainder(db: any, ctx: Ctx, body: any) {
     p_refund_method: method,
     p_note: str(body?.note) || null,
     p_refund_bank: str(body?.bank_name) || null,
+    p_refund_cash: Math.trunc(Number(body?.refund_cash_minor ?? 0)) || 0,
   });
   if (error) return rpcFailure(error.message);
   const res = rpcJson(data);

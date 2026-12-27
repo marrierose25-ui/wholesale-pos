@@ -972,6 +972,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "delete_credit_customer",
   "search_sales",
   "void_sale",
+  "void_refund_amount",
   "request_void",
   "list_void_requests",
   "approve_void",
@@ -1224,6 +1225,14 @@ Deno.test("get_sale answers whether a timed-out sale was recorded", async () => 
 
 function refundDb(refund: number) {
   const calls: string[] = [];
+  // As the SQL: money that was repaid needs the owner to say how it goes back.
+  const settle = (name: string) => (p: any) => {
+    if (p.p_refund == null && refund > 0) {
+      return { __error: `REFUND_REQUIRED: ${refund}` };
+    }
+    calls.push(name);
+    return null;
+  };
   const db = createMockDb(
     {
       ...baseSeed(),
@@ -1236,14 +1245,8 @@ function refundDb(refund: number) {
     },
     {
       pos_void_refund_amount: () => refund,
-      pos_void_sale: () => {
-        calls.push("void");
-        return null;
-      },
-      pos_approve_void: () => {
-        calls.push("approve");
-        return null;
-      },
+      pos_void_sale: settle("void"),
+      pos_approve_void: settle("approve"),
     },
   );
   return { db, calls };
@@ -1263,10 +1266,17 @@ Deno.test("void_sale asks for refund confirmation before voiding", async () => {
   const confirmed = await ownerCall(db, "void_sale", {
     sale_id: "s-1",
     reason: "wrong goods",
-    refund_confirmed: true,
+    refund: { method: "both", cash_minor_units: 1000, bank_name: " CBE " },
+    voided_at: "2026-12-27T08:00:00Z",
   });
   assertEquals(confirmed.status, 200);
   assertEquals(calls, ["void"]);
+  assertEquals(db.rpcCalls.at(-1)?.params.p_refund, {
+    method: "BOTH",
+    cash_minor_units: 1000,
+    bank_name: "CBE",
+    voided_at: "2026-12-27T08:00:00Z",
+  });
 });
 
 Deno.test("approve_void asks for refund confirmation too", async () => {
@@ -1277,10 +1287,15 @@ Deno.test("approve_void asks for refund confirmation too", async () => {
   assertEquals(calls, []);
   const ok = await ownerCall(db, "approve_void", {
     request_id: "vr-1",
-    refund_confirmed: true,
+    refund: { method: "CASH" },
   });
   assertEquals(ok.status, 200);
   assertEquals(calls, ["approve"]);
+  for (const id of ["vr-1", "s-1"]) {
+    const amount = await ownerCall(db, "void_refund_amount", { id });
+    assertEquals(amount.json.refund_minor_units, 900);
+    assertEquals(db.rpcCalls.at(-1)?.params.p_sale_id, "s-1");
+  }
 });
 
 Deno.test("void_sale with nothing to refund needs no confirmation", async () => {

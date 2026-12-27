@@ -1033,7 +1033,7 @@ class SyncPullApplier {
             columns: const ['name', 'sql'],
             where:
                 "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
-                "AND tbl_name = 'sale_pickups'",
+                "AND tbl_name IN ('sale_pickups', 'bulk_order_payments')",
           );
           for (final guard in guards) {
             await txn.execute('DROP TRIGGER ${guard['name']}');
@@ -1044,6 +1044,8 @@ class SyncPullApplier {
             ('cash_movements', 'shift_id'),
             ('credit_repayments', 'shift_id'),
             ('sale_pickups', 'shift_id'),
+            ('sale_revisions', 'refund_shift_id'),
+            ('bulk_order_payments', 'shift_id'),
           ]) {
             await txn.update(
               table,
@@ -1246,6 +1248,7 @@ class SyncPullApplier {
         'voided_at': _localIso(row['voided_at']),
         'voided_by': _str(row['voided_by']),
         'voided_shift_id': _str(row['voided_shift_id']),
+        ..._refundColumns(row),
         // Finished-sale edit metadata rides with the pulled sale. The
         // lines, payments and totals themselves land through the pulled
         // sale_revisions rewrite below.
@@ -1264,6 +1267,13 @@ class SyncPullApplier {
     }
     return (created, skipped);
   }
+
+  /// The money given back, as `sales` and `sale_revisions` both hold it.
+  static Map<String, Object?> _refundColumns(Map<String, dynamic> row) => {
+    'refund_cash_minor_units': _int(row['refund_cash_minor_units']),
+    'refund_bank_minor_units': _int(row['refund_bank_minor_units']),
+    'refund_bank_name': _str(row['refund_bank_name']),
+  };
 
   /// A void approved by the owner on another device must show as void here.
   /// Also when the sale itself still waits in the outbox: the cloud has it, only
@@ -1288,6 +1298,7 @@ class SyncPullApplier {
           'voided_at': _localIso(row['voided_at']),
           'voided_by': _str(row['voided_by']),
           'voided_shift_id': _str(row['voided_shift_id']),
+          ..._refundColumns(row),
         },
         where: 'id = ?',
         whereArgs: [saleId],
@@ -1899,6 +1910,7 @@ class SyncPullApplier {
         'items_part_minor_units': _int(row['items_part_minor_units']),
         'workers_part_minor_units': _int(row['workers_part_minor_units']),
         'group_id': _str(row['group_id']),
+        'shift_id': _str(row['shift_id']),
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
@@ -2061,6 +2073,8 @@ class SyncPullApplier {
           'before_json': _jsonText(row['before_json']) ?? '{}',
           'after_json': _jsonText(row['after_json']) ?? '{}',
           'note': _str(row['note']),
+          ..._refundColumns(row),
+          'refund_shift_id': _str(row['refund_shift_id']),
         });
       }
       // A sale that was pulled after its edit already holds the new lines;
@@ -2348,6 +2362,11 @@ class SyncPullApplier {
         whereArgs: [id],
       );
       await txn.delete('sale_revisions', where: 'id = ?', whereArgs: [id]);
+      await txn.delete(
+        'credit_repayments',
+        where: 'id = ?',
+        whereArgs: ['refund:$id'],
+      );
     }
     final lines = [
       for (final l in (jsonDecode(before) as Map)['lines'] as List)

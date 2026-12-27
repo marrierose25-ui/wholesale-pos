@@ -293,7 +293,7 @@ void main() {
       userId: 'owner-1',
     );
     expect(await stock(), [1500, 7000]);
-    await sales.voidSale('sale-1', 'owner-1', 'wrong', refundConfirmed: true);
+    await sales.voidSale('sale-1', 'owner-1', 'wrong', refund: RefundWay.cash);
     expect(await stock(), [2000, 9000]);
   });
 
@@ -387,7 +387,7 @@ void main() {
     final beforeVoid = await shifts.getShiftSummary(shift);
 
     await sales.voidSale('sale-1', 'owner-1', 'customer changed mind',
-        refundConfirmed: true);
+        refund: RefundWay.cash);
 
     // Voiding drops the LOAN tender AND its LOAN cancel credit out of the
     // derived balance together, so the debt disappears without a refund row.

@@ -46,12 +46,14 @@ export function chainFactor(index: number, packUnits: PackUnit[]): number {
  * SqfliteSaleRepository._pickQuantityFor (PK-01): a whole
  * number of billed units keeps the billed unit's label; a fraction is turned
  * into the smallest unit with the stock deduction's half-up rounding, then
- * rounded up so the picker never under-picks.
+ * rounded up so the picker never under-picks. `small` asks in the smallest
+ * unit anyway.
  */
 export function pickQuantityFor(
   billed: number,
   unitFactor: number | null,
   product: { unit: unknown; pack_units_json: unknown } | null,
+  small = false,
 ): { qty: number; unit: string | null } {
   const label = (raw: unknown) =>
     typeof raw === "string" && raw.trim() !== "" ? raw : null;
@@ -68,7 +70,7 @@ export function pickQuantityFor(
       break;
     }
   }
-  if (billed % 1000 === 0 && billedIndex !== null) {
+  if (!small && billed % 1000 === 0 && billedIndex !== null) {
     return { qty: billed / 1000, unit: labelAt(billedIndex) };
   }
   const base = Math.floor((billed * factor + 500) / 1000);
@@ -167,24 +169,26 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
     const item = byLine.get(lineId);
     const onLists = rows.filter((r) => lineOf(r) === lineId);
     const billed = Number(item?.billing_quantity_milliunits ?? 0);
-    const pick = item
-      ? pickQuantityFor(
+    const ask = (small: boolean) =>
+      pickQuantityFor(
         billed,
         item.unit_factor_milliunits == null
           ? null
           : Number(item.unit_factor_milliunits),
         products.get(item.product_id) ?? null,
-      )
-      : { qty: 0, unit: null };
+        small,
+      );
+    const givenIn = onLists.filter((r) => r.taken_qty > 0)
+      .map((r) => r.unit || null);
+    let pick = item ? ask(false) : { qty: 0, unit: null };
+    // Part of it was given in the smallest unit: go on in that one.
+    if (item && givenIn.some((u) => u !== pick.unit)) pick = ask(true);
     if (onLists.length === 0) {
       missing.set(lineId, billed);
       continue;
     }
     // Goods given in another unit can not be compared: the picker decides.
-    if (
-      item &&
-      onLists.some((r) => r.taken_qty > 0 && (r.unit || null) !== pick.unit)
-    ) continue;
+    if (item && givenIn.some((u) => u !== pick.unit)) continue;
     const given = onLists.reduce((sum, r) => sum + Number(r.taken_qty), 0);
     const left = Math.max(pick.qty - given, 0);
     const open = onLists.find((r) =>

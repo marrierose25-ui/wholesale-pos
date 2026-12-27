@@ -94,11 +94,19 @@ apply functions as sync, so stock moves through the one ledger writer.
 | `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
 | `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query, 1000 rows a page (`limit`, `offset`) |
 | `next_receipt_number` | POST | POS | Atomic counter increment |
-| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded |
+| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. `refund` says how the money goes back (see below); without it the way it was paid, but a credit sale the customer partly repaid answers 409 `REFUND_REQUIRED` with `refund_minor_units` |
+| `void_refund_amount` | POST | OWNER_ONLY | `{id}` of a sale or a void request: `refund_minor_units`, the money its void gives back |
 | `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
 | `list_void_requests` | POST | OWNER_ONLY | Hydrated pending requests for owner |
-| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock; same `refund_confirmed` rule as `void_sale` |
+| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock; same `refund` as `void_sale` |
 | `reject_void` | POST | OWNER_ONLY | Reject request without stock changes |
+
+`refund` of `void_sale`, `approve_void` and `edit_sale` (kind `RETURN`) is
+`{method, cash_minor_units, bank_name}`: CASH, BANK or BOTH, where
+`cash_minor_units` is the cash part and the rest goes by bank; a return may also
+be LOAN. The server works out the total. With `refund` the `payments` of the
+return are worked out too, and what is sent is not used. A device that voided
+without a connection adds `voided_at`.
 
 `insert_sale` reports `inventory_status` as `MANUAL`, `APPLIED`, `CONFLICT`,
 or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejected
@@ -134,7 +142,7 @@ return `warning` naming the existing customer number and name.
 | `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
 | `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
-| `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, refund/credit returned |
+| `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, money back by `refund_method` CASH, BANK, BOTH (`refund_cash_minor` in cash, the rest by bank) or LOAN |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
 All pickup actions are thin wrappers over `SECURITY DEFINER` functions
@@ -166,10 +174,10 @@ check runs inside the RPC as well as at the gateway.
 | `archive_bulk_order` | POST | bulk_orders | Save a finished faktur to history, paid or not |
 | `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur; the drawer does not move |
-| `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction: the whole value of ቀሪ እቃ goods, at most the paid money for others, nothing with `refund_method` REST. The drawer does not move |
+| `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction: the whole value of ቀሪ እቃ goods, at most the paid money for others, nothing with `refund_method` REST. BOTH takes `refund_cash_minor`. Cash comes out of the drawer |
 | `bulk_orders_report` | POST | reports | Faktur items, workers' price paid and unpaid balances |
 
-Cash payments and refunds require the actor's open shift. Each payment belongs
+Cash refunds need an open shift and leave its drawer; payments are only notes. Each payment belongs
 to one faktur. The typed የፊት ቀሪ is included in the total and remaining balance,
 and excluded from revenue, cost and profit. Paid parts are derived from the
 payment amounts. Archived orders allow only handover and cancellation of their

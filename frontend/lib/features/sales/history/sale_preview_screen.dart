@@ -8,6 +8,7 @@ import '../../../core/history/history.dart';
 import '../../../core/printing/print_actions.dart';
 import '../../../core/printing/print_document.dart';
 import '../../../core/printing/templates/sale_receipt_print.dart';
+import '../../../core/payments/money_back.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
 import '../../../core/utils/date_formatter.dart';
@@ -187,6 +188,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
       deps: deps,
       requestId: request.id,
       receiptNumber: _sale.receiptNumber,
+      sale: _sale,
     )) {
       await _reload();
     }
@@ -302,6 +304,15 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
             'Voided',
             sale.voidReason ?? '—',
             tone: AppDesign.amountRed,
+          ),
+        if (sale.refundCashMinorUnits + sale.refundBankMinorUnits > 0)
+          HistoryDetail(
+            'Money given back',
+            moneyBackText(
+              sale.refundCashMinorUnits,
+              sale.refundBankMinorUnits,
+              sale.refundBankName,
+            ),
           ),
       ],
       tabs: [
@@ -433,9 +444,37 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         ),
       );
     }
+    void givenBack(int cash, int bank, String? bankName, DateTime at, String why) {
+      for (final (label, amount) in [
+        ('Cash', cash),
+        (bankName == null ? 'Bank' : 'Bank · $bankName', bank),
+      ]) {
+        if (amount <= 0) continue;
+        rows.add(
+          _line(
+            '$label given back',
+            '${formatAddisDateTime(at)} · $why',
+            '−${formatMoney(amount)}',
+            color: AppDesign.amountRed,
+          ),
+        );
+      }
+    }
+
     for (final r in _revisions) {
       final before = r.before;
       final after = r.after;
+      final money = r.refundCashMinorUnits + r.refundBankMinorUnits;
+      if (money > 0) {
+        givenBack(
+          r.refundCashMinorUnits,
+          r.refundBankMinorUnits,
+          r.refundBankName,
+          r.editedAt,
+          'items returned · ${r.editedByName ?? '—'}',
+        );
+        continue;
+      }
       for (final (method, delta) in [
         ('CASH', after.cashMinorUnits - before.cashMinorUnits),
         ('BANK', after.bankMinorUnits - before.bankMinorUnits),
@@ -451,6 +490,26 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
           ),
         );
       }
+    }
+    for (final p in _pickupRows ?? const <PickupHistoryRow>[]) {
+      if (p.kind != 'CANCEL' || p.refundMethod == 'LOAN') continue;
+      final byBank = p.refundMethod == 'BANK';
+      givenBack(
+        byBank ? 0 : p.refundMinorUnits,
+        byBank ? p.refundMinorUnits : 0,
+        p.bankName,
+        p.createdAt,
+        'ቀሪ እቃ refund',
+      );
+    }
+    if (sale.voidedAt case final at?) {
+      givenBack(
+        sale.refundCashMinorUnits,
+        sale.refundBankMinorUnits,
+        sale.refundBankName,
+        at,
+        'sale voided',
+      );
     }
     return _listCard(rows, empty: 'No payments');
   }

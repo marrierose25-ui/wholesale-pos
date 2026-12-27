@@ -30,6 +30,7 @@ class _FakeBulk implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
   }) async {
     saved = order;
@@ -127,6 +128,7 @@ class _FakeBulk implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) async {}

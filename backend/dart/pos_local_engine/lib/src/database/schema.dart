@@ -305,6 +305,11 @@ CREATE TABLE sales (
   voided_at TEXT,
   voided_by TEXT,
   voided_shift_id TEXT,
+  refund_cash_minor_units INTEGER NOT NULL DEFAULT 0
+    CHECK (refund_cash_minor_units >= 0),
+  refund_bank_minor_units INTEGER NOT NULL DEFAULT 0
+    CHECK (refund_bank_minor_units >= 0),
+  refund_bank_name TEXT,
   created_at TEXT NOT NULL,
   synced_at TEXT,
   collect_later INTEGER NOT NULL DEFAULT 0 CHECK (collect_later IN (0,1)),
@@ -377,6 +382,12 @@ CREATE TABLE sale_revisions (
   before_json TEXT NOT NULL,
   after_json TEXT NOT NULL,
   note TEXT,
+  refund_cash_minor_units INTEGER NOT NULL DEFAULT 0
+    CHECK (refund_cash_minor_units >= 0),
+  refund_bank_minor_units INTEGER NOT NULL DEFAULT 0
+    CHECK (refund_bank_minor_units >= 0),
+  refund_bank_name TEXT,
+  refund_shift_id TEXT,
   UNIQUE (sale_id, revision_no)
 )
 ''',
@@ -392,12 +403,16 @@ CREATE TABLE sale_payment_changes (
 )
 ''',
   '''
+CREATE INDEX sale_payment_changes_sale_id
+  ON sale_payment_changes(sale_id)
+''',
+  '''
 CREATE TABLE sale_pickups (
   id TEXT PRIMARY KEY,
   sale_id TEXT NOT NULL,
   sale_item_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'CANCEL')),
-  quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+  quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits >= 0),
   refund_minor_units INTEGER NOT NULL DEFAULT 0
     CHECK (refund_minor_units >= 0),
   refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
@@ -408,7 +423,9 @@ CREATE TABLE sale_pickups (
   note TEXT,
   FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,
   FOREIGN KEY(sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
-  FOREIGN KEY(shift_id) REFERENCES shifts(id)
+  FOREIGN KEY(shift_id) REFERENCES shifts(id),
+  CHECK (quantity_milliunits > 0
+    OR (kind = 'CANCEL' AND refund_minor_units > 0))
 )
 ''',
   'CREATE INDEX sale_pickups_sale_id ON sale_pickups(sale_id, created_at)',
@@ -925,6 +942,7 @@ CREATE TABLE bulk_order_payments (
   workers_part_minor_units INTEGER NOT NULL
     CHECK (workers_part_minor_units >= 0),
   group_id TEXT,
+  shift_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   CHECK (

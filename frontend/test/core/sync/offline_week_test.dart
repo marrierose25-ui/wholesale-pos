@@ -194,6 +194,13 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   // Selling: an edited sale and a sale that waits for a void.
   await shifts.openShift(owner, 0);
   final shiftId = (await shifts.ensureActiveShift(owner)).id;
+  await shifts.addCashMovement(
+    shiftId,
+    'DEPOSIT',
+    br(60000 + 3030),
+    'For what the two fakturs give back in cash',
+    userId: owner,
+  );
   Future<void> sell(String id, int qty) => sales.saveSale(
     Sale(
       id: id,
@@ -384,7 +391,13 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     quantityMilliunits: 100000,
     userId: owner,
   );
-  await bulk.cancelLines(orderId: 'fa', refundMethod: 'CASH', userId: owner);
+  await bulk.cancelLines(
+    orderId: 'fa',
+    refundMethod: 'BOTH',
+    refundCashMinor: br(60000),
+    bankName: 'Awash',
+    userId: owner,
+  );
   // B: 100 taken, 20 back, those 20 cancelled, refunded by bank.
   await faktur('fb', 100, seller, front: 500);
   await pay('fb', cash: 50000, bank: 51500);
@@ -540,7 +553,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   };
   expect(banks, {
     'CBE': br(200 + 51500 + 50500 + 2000),
-    'Awash': br(30000 - 20200 - 4040),
+    'Awash': br(30000 - 20200 - 4040 - 41000),
   });
   final expected = {
     'balances': balances,

@@ -34,8 +34,27 @@ Open it in **Sales history**:
 
 - **Edit** changes items, prices and payment. The receipt number stays, and the
   sale shows "Edited".
-- **Void** gives the goods and the money back. A worker asks for it and the
+  Use it for a mistake: the Register shows the right amount on the day of the
+  sale, and no refund is written.
+- **Return items** takes some of the goods back and gives their money back.
+- **Void** gives all the goods and the money back. A worker asks for it and the
   owner decides; the owner can void at once.
+
+### Giving money back
+
+Every refund asks **How does the money go back?**, for a return, a void, ቀሪ እቃ
+and a faktur:
+
+- **Cash** comes out of the Register on the day you give it.
+- **Bank** asks which bank. The bank and the amount are written down and the
+  Register stays the same.
+- **Cash and bank** asks how much is cash; the rest is by bank.
+- **Off the loan** (a sale on loan) gives no money, the customer owes less. When
+  you give cash or bank money for goods on loan, the customer still owes the
+  whole loan.
+
+The Register shows the refunds on their own lines. The sale shows them under
+Payments.
 
 ## Faktur
 
@@ -65,7 +84,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
   to a warehouse, refund them or swap them. **Refund** gives the money back and
   puts the goods in stock again, for all that is left or only what you choose.
   On a faktur the full value of the goods goes back, or nothing with **No money
-  back**; its sale gets smaller and the Register does not change.
+  back**, and its sale gets smaller. Cash comes out of the Register, although a
+  payment marked on a faktur never goes into it.
 - **Warehouse** shows what must be given: sales, fakturs and Salesman. Tick what
   leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
   and the list change together.

@@ -49,6 +49,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     note: body?.note ?? null,
     lines: Array.isArray(body?.lines) ? body.lines : [],
     payments,
+    refund: refundOf(body),
     actor: ctx.userId,
     live: true,
   };
@@ -370,31 +371,47 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   });
 }
 
-// Owner decision 2026-12-13: voiding a credit sale the
-// customer already partly repaid refunds the excess. The server refunds only
-// after the caller confirmed: without `refund_confirmed: true` it answers 409
-// REFUND_REQUIRED with the amount, so the UI can ask the owner first.
-async function refundNeedsConfirmation(
-  db: any,
-  ctx: Ctx,
-  saleId: string,
-  body: any,
-): Promise<Response | null> {
-  if (body?.refund_confirmed === true) return null;
-  const { data, error } = await db.rpc("pos_void_refund_amount", {
-    p_customer: ctx.customerId,
-    p_sale_id: saleId,
-  });
-  if (error) throw new Error(error.message);
-  const amount = Number(data ?? 0);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+// How the money goes back, as the RPCs read it. Null when the caller did not
+// say: then a sale whose loan was repaid answers 409 REFUND_REQUIRED.
+function refundOf(body: any) {
+  const r = body?.refund;
+  if (r == null || typeof r !== "object") return null;
+  return {
+    method: str(r.method).toUpperCase() || null,
+    cash_minor_units: Math.trunc(Number(r.cash_minor_units ?? 0)) || 0,
+    bank_name: str(r.bank_name) || null,
+    // A till that voided without a connection tells when.
+    voided_at: str(body?.voided_at) || null,
+  };
+}
+
+// Owner decision 2026-12-13: voiding a credit sale the customer already partly
+// repaid gives the excess back, so the owner has to say how.
+function voidFailure(message: string): Response {
+  const needed = /REFUND_REQUIRED: (\d+)/.exec(message);
+  if (!needed) return rpcFailure(message);
   return json({
     ok: false,
     code: "REFUND_REQUIRED",
-    refund_minor_units: amount,
+    refund_minor_units: Number(needed[1]),
     error:
       "The customer already repaid part of this sale. Confirm the refund to void it.",
   }, 409);
+}
+
+export async function voidRefundAmount(db: any, ctx: Ctx, body: any) {
+  const id = str(body?.id);
+  if (!id) return json({ ok: false, error: "Sale not found." }, 404);
+  const { data: req, error: reqErr } = await db.from("void_requests")
+    .select("sale_id").eq("customer_id", ctx.customerId).eq("id", id)
+    .maybeSingle();
+  if (reqErr) throw new Error(reqErr.message);
+  const { data, error } = await db.rpc("pos_void_refund_amount", {
+    p_customer: ctx.customerId,
+    p_sale_id: String(req?.sale_id ?? id),
+  });
+  if (error) throw new Error(error.message);
+  return json({ ok: true, refund_minor_units: Number(data ?? 0) });
 }
 
 export async function voidSale(db: any, ctx: Ctx, body: any) {
@@ -404,15 +421,14 @@ export async function voidSale(db: any, ctx: Ctx, body: any) {
   }
   const saleId = String(body.sale_id ?? "");
   if (!saleId) return json({ ok: false, error: "Sale not found." }, 404);
-  const needsRefund = await refundNeedsConfirmation(db, ctx, saleId, body);
-  if (needsRefund) return needsRefund;
   const { error } = await db.rpc("pos_void_sale", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
     p_sale_id: saleId,
     p_reason: reason,
+    p_refund: refundOf(body),
   });
-  if (error) return rpcFailure(error.message);
+  if (error) return voidFailure(error.message);
   return json({ ok: true });
 }
 
@@ -517,27 +533,13 @@ export async function decideVoid(
 ) {
   const requestId = String(body.request_id ?? "");
   if (!requestId) return json({ ok: false, error: "Request not found." }, 404);
-  if (decision === "APPROVED") {
-    const { data: req, error: reqErr } = await db.from("void_requests")
-      .select("sale_id").eq("customer_id", ctx.customerId)
-      .eq("id", requestId).maybeSingle();
-    if (reqErr) throw new Error(reqErr.message);
-    if (req?.sale_id) {
-      const needsRefund = await refundNeedsConfirmation(
-        db,
-        ctx,
-        String(req.sale_id),
-        body,
-      );
-      if (needsRefund) return needsRefund;
-    }
-  }
   const fn = decision === "APPROVED" ? "pos_approve_void" : "pos_reject_void";
   const { error } = await db.rpc(fn, {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
     p_request_id: requestId,
+    ...(decision === "APPROVED" ? { p_refund: refundOf(body) } : {}),
   });
-  if (error) return rpcFailure(error.message);
+  if (error) return voidFailure(error.message);
   return json({ ok: true });
 }

@@ -115,6 +115,7 @@ export const ACTIONS: Record<string, Handler> = {
   get_sale: sales.getSale,
   search_sales: sales.searchSales,
   void_sale: sales.voidSale,
+  void_refund_amount: sales.voidRefundAmount,
   request_void: sales.requestVoid,
   list_void_requests: sales.listVoidRequests,
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),

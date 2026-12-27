@@ -1288,7 +1288,7 @@ BEGIN
       WHERE customer_id = t AND entity_type <> 'direct_purchase';
   END LOOP;
   -- In the browser: faktur D is not marked as paid and waits in ቀሪ እቃ. Its
-  -- goods give back their full value, and the drawer stays the same.
+  -- goods give back their full value, and the cash leaves the drawer.
   INSERT INTO public.bulk_order_takes
     (customer_id, id, order_id, line_id, kind, quantity_milliunits, created_by, created_at)
     VALUES (t, 'fd-later', 'fd', 'fd-l', 'LATER', 10000, 'owner-1', now());
@@ -1308,7 +1308,7 @@ BEGIN
      OR (public.pos_bulk_order_totals(t, 'fd')->>'paid')::bigint <> 0
      OR (public.pos_bulk_order_totals(t, 'fd')->>'balance')::bigint <> 707000
      OR (SELECT SUM(public.pos_expected_cash(t, id)) FROM public.shifts
-         WHERE customer_id = t) <> (want->>'drawer')::bigint THEN
+         WHERE customer_id = t) <> (want->>'drawer')::bigint - 202000 THEN
     RAISE EXCEPTION 'week: unpaid refund %', public.pos_bulk_order_totals(t, 'fd');
   END IF;
   RAISE NOTICE 'week replay ok';

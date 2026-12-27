@@ -45,6 +45,7 @@ class _FakePickups implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) async {

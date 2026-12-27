@@ -204,6 +204,19 @@ class _BusyShop {
       line.bad = i.isEven;
       tills.add(_Till('Web $i', _WebApp(api), line, api: api, tokens: tokens));
     }
+    final owner = CloudApiClient(
+      url: '$url/pos-api',
+      activationCode: shop['code'] as String,
+      deviceId: 'PC 1',
+    );
+    owner.token =
+        (await owner.call('login', {
+              'activation_code': shop['code'],
+              'username': _people['owner-1'],
+              'password': shop['password'],
+            }))['token']
+            as String;
+    _review = CloudInventoryRepository(owner);
     // ignore: avoid_print
     print('seed $seed: $webs web, $phones Android, $pcs PC');
     for (final t in tills) {
@@ -617,8 +630,9 @@ class _BusyShop {
     Sale sale,
     List<SaleEditLine> lines,
     SalePaymentSplit pay,
-    String kind,
-  ) async {
+    String kind, [
+    RefundWay? refund,
+  ]) async {
     await t.app.sales.editSale(
       SaleEdit(
         saleId: sale.id,
@@ -626,10 +640,11 @@ class _BusyShop {
         newLines: lines,
         newPayments: pay,
         kind: kind,
+        refund: refund,
       ),
       userId: t.user,
     );
-    return '${sale.id} v${sale.editCount} '
+    return '${sale.id} ${refund?.toJson()} v${sale.editCount} '
         '${[for (final l in lines) '${l.quantityMilliunits}@${l.unitPriceMinorUnits}']} '
         'cash ${pay.cash} bank ${pay.bank} loan ${pay.loan}';
   }
@@ -697,22 +712,14 @@ class _BusyShop {
     }
     if (kept.isEmpty) return null;
     final refund = sale.totalMinorUnits - _totalOf(kept);
-    final from = any([
-      if (split.cash >= refund) 'CASH',
-      if (split.bank >= refund) 'BANK',
-      if (split.loan >= refund) 'LOAN',
-    ]);
-    if (from == null || refund < 0) return null;
+    if (refund < 0) return null;
     return _saveEdit(
       t,
       sale,
       kept,
-      SalePaymentSplit(
-        cash: split.cash - (from == 'CASH' ? refund : 0),
-        bank: split.bank - (from == 'BANK' ? refund : 0),
-        loan: split.loan - (from == 'LOAN' ? refund : 0),
-      ),
+      split,
       'RETURN',
+      split.loan >= refund && chance(50) ? RefundWay.offLoan : _way(refund),
     );
   }
 
@@ -742,20 +749,26 @@ class _BusyShop {
   Future<Object?> _voidSale(_Till t) async {
     final sale = await _anySale(t);
     if (sale == null) return null;
-    await _withRefund(
-      (yes) =>
-          t.app.sales.voidSale(sale.id, t.user, 'wrong', refundConfirmed: yes),
-    );
-    return sale.id;
+    final way = await _refundWay(t, sale.id);
+    await t.app.sales.voidSale(sale.id, t.user, 'wrong', refund: way);
+    return '${sale.id} ${way?.toJson()}';
   }
 
-  Future<void> _withRefund(Future<void> Function(bool) act) async {
-    try {
-      await act(false);
-    } on VoidRefundRequiredException {
-      await act(true);
-    }
+  /// As the window asks it: null when no money goes back.
+  Future<RefundWay?> _refundWay(_Till t, String saleOrRequestId) async {
+    final total = await t.app.sales.voidRefundAmount(
+      saleOrRequestId,
+      userId: t.user,
+    );
+    return total <= 0 ? null : _way(total);
   }
+
+  /// Cash, bank or part of each.
+  RefundWay _way(int total) => switch (n(3)) {
+    0 => RefundWay.cash,
+    1 => RefundWay('BANK', bankName: _bank()),
+    _ => RefundWay('BOTH', cashMinor: n(total + 1), bankName: _bank()),
+  };
 
   Future<Object?> _askVoid(_Till t) async {
     final sale = await _anySale(t);
@@ -769,12 +782,10 @@ class _BusyShop {
     if (r == null) return null;
     final yes = chance(60);
     if (yes) {
-      await _withRefund(
-        (ok) => t.app.sales.approveVoidRequest(
-          r.id,
-          t.user,
-          refundConfirmed: ok,
-        ),
+      await t.app.sales.approveVoidRequest(
+        r.id,
+        t.user,
+        refund: await _refundWay(t, r.id),
       );
     } else {
       await t.app.sales.rejectVoidRequest(r.id, t.user);
@@ -821,12 +832,13 @@ class _BusyShop {
     final o = any(await t.app.pickups!.listWaiting());
     final what = o == null ? null : _some(o, (l) => l.waitingMilliunits);
     if (what == null || what.isEmpty) return null;
-    final method = any(['CASH', 'BANK', if (o!.loanAvailableMinorUnits > 0) 'LOAN'])!;
+    final method = any(['CASH', 'BANK', 'BOTH', if (o!.loanAvailableMinorUnits > 0) 'LOAN'])!;
     await t.app.pickups!.cancelRemainder(
       saleId: o.saleId,
       cancelMilliunits: what,
       refundMethod: method,
-      bankName: method == 'BANK' ? _bank() : null,
+      refundCashMinor: n(200000),
+      bankName: method == 'BANK' || method == 'BOTH' ? _bank() : null,
       userId: t.user,
     );
     return '${o.saleId} $what $method';
@@ -1029,7 +1041,8 @@ class _BusyShop {
       await t.app.bulkOrders!.save(
         order: order,
         userId: t.user,
-        refundMethod: any(['CASH', 'BANK']),
+        refundMethod: any(['CASH', 'BANK', 'BOTH']),
+        refundCashMinor: n(200000),
         bankName: _bank(),
       );
     }
@@ -1123,6 +1136,7 @@ class _BusyShop {
       orderId: o.id,
       quantitiesMilliunits: whole ? null : what,
       refundMethod: method,
+      refundCashMinor: n(200000),
       bankName: _bank(),
       userId: t.user,
     );
@@ -1467,6 +1481,9 @@ class _BusyShop {
 
   var _products = 0;
   final _opened = <String, int>{};
+
+  /// What a PC or a phone uses too: the owner signs in to the cloud there.
+  late final CloudInventoryRepository _review;
   final _counted = <String>{};
   Future<Object?> _newProduct(_Till t) async {
     if (t.user == 'helper-1') return null; // no such page
@@ -1799,21 +1816,17 @@ class _BusyShop {
     // were sold twice, as the app asks, and everybody hears of it.
     for (var round = 0; round < 6; round++) {
       if (round == 4) {
-        final web = tills.where((t) => t.native == null).firstOrNull;
-        if (web == null) break;
-        web.line.bad = false;
-        final review = (web.app as _WebApp)._inventory;
-        final open = await review.listConflicts();
+        final open = await _review.listConflicts();
         if (open.isEmpty) break;
         for (final c in open) {
-          await review.resolveConflict(
+          await _review.resolveConflict(
             conflictId: c.id,
             countedOnHandMilliunits: n(20) * 500,
             note: 'counted',
           );
           _counted.add('${c.productId}/${c.storeId}');
-          done['count after selling twice (web)'] =
-              (done['count after selling twice (web)'] ?? 0) + 1;
+          done['count after selling twice'] =
+              (done['count after selling twice'] ?? 0) + 1;
         }
       }
       for (final t in native) {
@@ -1956,6 +1969,8 @@ class _BusyShop {
           '${s.id} ${s.status} ${s.totalMinorUnits} '
               '${sorted([for (final p in s.payments) '${p.method} ${p.amountMinorUnits} ${p.bankName}'])} '
               '${sorted([for (final r in s.refundsByMethodMinorUnits.entries) '${r.key} ${r.value}'])} v${s.editCount} '
+              'void ${s.refundCashMinorUnits} ${s.refundBankMinorUnits} ${s.refundBankName} '
+              '${s.editCount == 0 ? '' : [for (final r in await app.sales.getSaleRevisions(s.id, userId: me)) 'back ${r.refundCashMinorUnits} ${r.refundBankMinorUnits} ${r.refundBankName}']} '
               '${sorted([for (final i in s.items) '${i.productNameSnapshot} ${i.billingQuantityMilliunits} ${i.cancelledQuantityMilliunits}'])}',
       ]),
       'void requests': sorted([
@@ -2149,7 +2164,11 @@ class _BusyShop {
          AND s.status <> 'VOIDED' AND s.collect_later = 0
          AND i.billing_quantity_milliunits % 1000 = 0
        GROUP BY i.id
-       HAVING asked <> sold AND NOT (given = asked AND (asked > sold
+       HAVING asked <> sold
+          -- Given in the smallest unit, it goes on in that one.
+          AND NOT (given > 0 AND asked * 1000
+                   = sold * COALESCE(i.unit_factor_milliunits, 1000))
+          AND NOT (given = asked AND (asked > sold
               -- The store stopped using lists before the sale grew.
               OR (SELECT auto_picklist FROM stores
                    WHERE id = i.stock_store_id) = 0))''');

@@ -142,7 +142,7 @@ void main() {
       'old-sale',
       ownerId,
       'Customer changed mind',
-      refundConfirmed: true,
+      refund: RefundWay.cash,
     );
 
     // Today's cash sale of 100.00.

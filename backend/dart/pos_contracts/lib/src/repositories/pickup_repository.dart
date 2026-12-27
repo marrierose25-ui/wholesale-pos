@@ -170,10 +170,13 @@ abstract class PickupRepository {
 
   /// Records CANCEL rows, returns stock at the line's sale cost and refunds
   /// the customer. Quantities are in each line's SMALLEST unit (milliunits).
+  /// [refundMethod] is CASH, BANK, BOTH or LOAN; [refundCashMinor] is the cash
+  /// part of BOTH, the rest goes by bank.
   Future<int> cancelRemainder({
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   });

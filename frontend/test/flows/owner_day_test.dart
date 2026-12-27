@@ -297,12 +297,12 @@ void main() {
     );
     expect(days, isNotEmpty, reason: 'the flow must produce a register day');
     final day = days.first;
-    expect(day.cashSales, 5000, reason: 'the edit took 5,000 back out');
+    expect(day.cashSales, 10000, reason: 'the return is money out later');
     expect(day.creditsIn, 5000, reason: 'the float top-up');
     expect(day.salesCount, 1, reason: 'only the cash sale counts as cash');
-    // The edit and the cancel refund are stamped with the real clock (December
+    // The return and the cancel refund are stamped with the real clock (December
     // in a test run), so they fall after this pinned August day and do not
     // reduce its drawer; the sale and the top-up do.
-    expect(day.drawerEnd, day.drawerStart + 10000);
+    expect(day.drawerEnd, day.drawerStart + 15000);
   });
 }

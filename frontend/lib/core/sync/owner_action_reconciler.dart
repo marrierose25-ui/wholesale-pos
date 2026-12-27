@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/sales.dart' show RefundWay;
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -311,7 +312,7 @@ class OwnerActionReconciler {
           await api.call('void_sale', {
             'sale_id': req!['sale_id'],
             'reason': req['reason'] ?? 'Void request approved',
-            'refund_confirmed': true,
+            ...await _refundOf('${req['sale_id']}'),
           });
         }
       }
@@ -332,22 +333,44 @@ class OwnerActionReconciler {
     }
   }
 
+  /// How the money of this void (by sale or request id) went back on this
+  /// device, and when: the cloud keeps the same.
+  Future<Map<String, Object?>> _refundOf(String saleOrRequestId) async {
+    final rows = await db.rawQuery(
+      'SELECT * FROM sales WHERE status = \'VOIDED\' AND id = COALESCE('
+      '(SELECT sale_id FROM void_requests WHERE id = ?), ?)',
+      [saleOrRequestId, saleOrRequestId],
+    );
+    final sale = rows.firstOrNull;
+    // Void known only by its answer from another device: the way it was paid.
+    if (sale == null) return const {'refund': <String, Object?>{}};
+    return {
+      'refund': RefundWay.ofAmounts(
+        sale['refund_cash_minor_units'] as int,
+        sale['refund_bank_minor_units'] as int,
+        sale['refund_bank_name'] as String?,
+      ).toJson(),
+      'voided_at': SyncOutbox.timestampsToUtc(sale)['voided_at'],
+    };
+  }
+
   Future<void> _callAction(PendingOwnerAction action) {
     switch (action.kind) {
       case PendingOwnerActions.voidSale:
-        // The owner already confirmed any refund on the till before the
-        // void was recorded (SqfliteSaleRepository.voidSale refuses
-        // otherwise), so the server may settle it.
-        return api.call('void_sale', {
-          'sale_id': action.targetId,
-          'reason': action.reason ?? '',
-          'refund_confirmed': true,
-        });
+        return _refundOf(action.targetId).then(
+          (refund) => api.call('void_sale', {
+            'sale_id': action.targetId,
+            'reason': action.reason ?? '',
+            ...refund,
+          }),
+        );
       case PendingOwnerActions.approveVoid:
-        return api.call('approve_void', {
-          'request_id': action.targetId,
-          'refund_confirmed': true,
-        });
+        return _refundOf(action.targetId).then(
+          (refund) => api.call('approve_void', {
+            'request_id': action.targetId,
+            ...refund,
+          }),
+        );
       case PendingOwnerActions.rejectVoid:
         return api.call('reject_void', {'request_id': action.targetId});
       case PendingOwnerActions.voidPurchase:

@@ -102,6 +102,7 @@ class CloudSaleRepository implements SaleRepository {
         'expected_revision': edit.expectedRevision,
         'kind': edit.kind,
         'note': ?edit.note,
+        'refund': ?edit.refund?.toJson(),
         'lines': [
           for (final line in edit.newLines)
             {
@@ -159,17 +160,23 @@ class CloudSaleRepository implements SaleRepository {
   }
 
   @override
+  Future<int> voidRefundAmount(String saleOrRequestId, {String? userId}) async {
+    final json = await _api.call('void_refund_amount', {'id': saleOrRequestId});
+    return (json['refund_minor_units'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
   Future<void> voidSale(
     String saleId,
     String userId,
     String reason, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _refundAware(
       () => _api.call('void_sale', {
         'sale_id': saleId,
         'reason': reason,
-        if (refundConfirmed) 'refund_confirmed': true,
+        'refund': ?refund?.toJson(),
       }),
     );
   }
@@ -273,12 +280,12 @@ class CloudSaleRepository implements SaleRepository {
   Future<void> approveVoidRequest(
     String requestId,
     String ownerId, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _refundAware(
       () => _api.call('approve_void', {
         'request_id': requestId,
-        if (refundConfirmed) 'refund_confirmed': true,
+        'refund': ?refund?.toJson(),
       }),
     );
   }
@@ -355,6 +362,11 @@ class CloudSaleRepository implements SaleRepository {
           : DateTime.parse(row['voided_at'] as String),
       voidedBy: row['voided_by'] as String?,
       voidedShiftId: row['voided_shift_id'] as String?,
+      refundCashMinorUnits:
+          (row['refund_cash_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankMinorUnits:
+          (row['refund_bank_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankName: row['refund_bank_name'] as String?,
       createdAt: DateTime.parse(row['created_at'] as String),
       syncedAt: row['synced_at'] == null
           ? null

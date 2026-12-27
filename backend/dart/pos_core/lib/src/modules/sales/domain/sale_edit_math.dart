@@ -1,3 +1,5 @@
+import 'refund_way.dart';
+
 /// One rewritten sale line. [quantityMilliunits] and [unitPriceMinorUnits]
 /// are expressed in the chosen billed unit ([unitIndex] in the product's
 /// biggest → smallest chain).
@@ -25,6 +27,10 @@ class SaleEdit {
   final String kind;
   final String? note;
 
+  /// How the money of a RETURN goes back. [newPayments] is then worked out
+  /// with [SaleEditMath.afterRefund] and what the caller gives is not used.
+  final RefundWay? refund;
+
   const SaleEdit({
     required this.saleId,
     required this.expectedRevision,
@@ -32,6 +38,7 @@ class SaleEdit {
     required this.newPayments,
     required this.kind,
     this.note,
+    this.refund,
   });
 }
 
@@ -99,4 +106,46 @@ abstract final class SaleEditMath {
     bank: newSplit.bank - oldSplit.bank,
     loan: newSplit.loan - oldSplit.loan,
   );
+
+  /// What is left of a sale's payments after [amount] went back by [way].
+  /// The money given comes off the payment of the same kind first, then off
+  /// the other one. More than was paid comes off the loan: [owedAgain] is that
+  /// part, which the customer owes again, for they have the money now.
+  static ({SalePaymentSplit left, int cash, int bank, int owedAgain})
+  afterRefund(SalePaymentSplit old, int amount, RefundWay way) {
+    way.check();
+    if (way.method == 'LOAN') {
+      if (amount > old.loan) {
+        throw Exception('Only the part on loan can come off the loan.');
+      }
+      return (
+        left: SalePaymentSplit(
+          cash: old.cash,
+          bank: old.bank,
+          loan: old.loan - amount,
+        ),
+        cash: 0,
+        bank: 0,
+        owedAgain: 0,
+      );
+    }
+    final given = way.split(amount);
+    final cashOver = given.cash > old.cash ? given.cash - old.cash : 0;
+    final bankOver = given.bank > old.bank ? given.bank - old.bank : 0;
+    final cashFree = old.cash - (given.cash - cashOver);
+    final bankFree = old.bank - (given.bank - bankOver);
+    final fromCash = bankOver < cashFree ? bankOver : cashFree;
+    final fromBank = cashOver < bankFree ? cashOver : bankFree;
+    final owedAgain = cashOver - fromBank + bankOver - fromCash;
+    return (
+      left: SalePaymentSplit(
+        cash: cashFree - fromCash,
+        bank: bankFree - fromBank,
+        loan: old.loan - owedAgain,
+      ),
+      cash: given.cash,
+      bank: given.bank,
+      owedAgain: owedAgain,
+    );
+  }
 }

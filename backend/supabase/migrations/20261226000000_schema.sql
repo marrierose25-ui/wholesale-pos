@@ -1121,7 +1121,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_approve_void(p_customer uuid, p_user text, p_request_id text) RETURNS void
+CREATE FUNCTION public.pos_approve_void(p_customer uuid, p_user text, p_request_id text, p_refund jsonb DEFAULT NULL::jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -1136,12 +1136,15 @@ BEGIN
   WHERE r.customer_id = p_customer AND r.id = p_request_id;
 
   -- Owner decision 2026-12-13: what the customer already repaid beyond the
-  -- debt that survives this void is refunded (the owner confirmed it on the
-  -- till or in the browser before calling).
-  PERFORM public.pos_refund_for_void(p_customer, p_user, v_sale_id);
+  -- debt that survives this void is refunded, with what they paid at the sale.
+  PERFORM public.pos_refund_for_void(p_customer, p_user, v_sale_id, p_refund);
 
   PERFORM public.pos_approve_void_credit_base(
     p_customer, p_user, p_request_id);
+
+  UPDATE public.sales
+     SET voided_at = public.pos_void_time(p_refund, created_at)
+   WHERE customer_id = p_customer AND id = v_sale_id;
 
   -- PK-02: the warehouse must not pick a voided sale.
   PERFORM public.pos_cancel_sale_picklists(p_customer, v_sale_id, p_user);
@@ -1433,7 +1436,44 @@ CREATE FUNCTION public.pos_bank_name(p_method text, p_name text) RETURNS text
     THEN NULLIF(left(btrim(COALESCE(p_name, '')), 60), '') END;
 $$;
 
-CREATE FUNCTION public.pos_bulk_order_cancel_lines(p_customer uuid, p_actor text, p_order_id text, p_lines jsonb, p_refund_method text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text) RETURNS void
+-- Gives money of a faktur back: one row for the cash and one for the bank part.
+-- p_from_paid is the part that comes off the paid money. The cash leaves the
+-- drawer of the open shift.
+CREATE FUNCTION public.pos_bulk_order_refund(p_customer uuid, p_actor text, p_order_id text, p_amount bigint, p_from_paid bigint, p_method text, p_cash bigint, p_bank text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_method text := upper(COALESCE(p_method, ''));
+  v_cash bigint;
+  v_shift text;
+BEGIN
+  IF v_method NOT IN ('CASH', 'BANK', 'BOTH') THEN
+    RAISE EXCEPTION 'Choose how to give the money back.';
+  END IF;
+  v_cash := CASE v_method WHEN 'CASH' THEN p_amount WHEN 'BANK' THEN 0
+    ELSE LEAST(GREATEST(COALESCE(p_cash, 0), 0), p_amount) END;
+  SELECT id INTO v_shift FROM public.shifts
+   WHERE customer_id = p_customer AND status = 'OPEN' LIMIT 1 FOR SHARE;
+  IF v_cash > 0 AND v_shift IS NULL THEN
+    RAISE EXCEPTION 'Open a shift first: the refund comes from the drawer.';
+  END IF;
+  INSERT INTO public.bulk_order_payments (
+    customer_id, id, order_id, kind, method, amount_minor_units,
+    items_part_minor_units, workers_part_minor_units,
+    created_by, created_at, received_at, bank_name, shift_id)
+  SELECT p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
+         p.method, p.amount, p.paid, 0, p_actor, now(), now(),
+         public.pos_bank_name(p.method, p_bank), v_shift
+  FROM (VALUES
+    ('CASH', v_cash, LEAST(v_cash, p_from_paid)),
+    ('BANK', p_amount - v_cash, p_from_paid - LEAST(v_cash, p_from_paid))
+  ) AS p(method, amount, paid)
+  WHERE p.amount > 0;
+END;
+$$;
+
+CREATE FUNCTION public.pos_bulk_order_cancel_lines(p_customer uuid, p_actor text, p_order_id text, p_lines jsonb, p_refund_method text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text, p_refund_cash bigint DEFAULT 0) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -1562,18 +1602,8 @@ BEGIN
       RAISE EXCEPTION 'Only % is unpaid. Give the money back by cash or bank.', v_old_totals->>'balance';
     END IF;
   ELSIF v_refund > 0 THEN
-    IF p_refund_method IS NULL OR upper(p_refund_method) NOT IN ('CASH','BANK') THEN
-      RAISE EXCEPTION 'Choose how to give the money back.';
-    END IF;
-    INSERT INTO public.bulk_order_payments (
-      customer_id, id, order_id, kind, method, amount_minor_units,
-      items_part_minor_units, workers_part_minor_units,
-      created_by, created_at, received_at, bank_name)
-    VALUES (
-      p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
-      upper(p_refund_method), v_refund, v_items_ref, 0,
-      p_actor, now(), now(),
-      public.pos_bank_name(p_refund_method, p_refund_bank));
+    PERFORM public.pos_bulk_order_refund(p_customer, p_actor, p_order_id,
+      v_refund, v_items_ref, p_refund_method, p_refund_cash, p_refund_bank);
   END IF;
   PERFORM public.pos_bulk_order_reserve_web(
     p_customer, p_actor, p_order_id, v_before);
@@ -1633,6 +1663,7 @@ DECLARE
   v_exp_items  bigint;
   v_exp_workers bigint;
   v_inserted   int;
+  v_shift      text;
 BEGIN
   IF v_pay IS NULL OR jsonb_typeof(v_pay) <> 'object' THEN
     RAISE EXCEPTION 'Faktur payment payload is missing.';
@@ -1710,16 +1741,27 @@ BEGIN
     THEN RAISE EXCEPTION 'Refund exceeds cancelled goods value.'; END IF;
   END IF;
 
+  -- Cash given back leaves a drawer that exists here. A payment is only a note.
+  IF v_kind = 'REFUND' THEN
+    SELECT sh.id INTO v_shift FROM public.shifts sh
+     WHERE sh.customer_id = p_customer
+       AND (sh.id = v_pay->>'shift_id' OR sh.status = 'OPEN')
+     ORDER BY (sh.id = v_pay->>'shift_id') DESC NULLS LAST LIMIT 1;
+    IF v_shift IS NULL AND v_method = 'CASH' THEN
+      v_shift := public.pos_ensure_shift(p_customer, p_actor, NULL);
+    END IF;
+  END IF;
+
   INSERT INTO public.bulk_order_payments (
     customer_id, id, order_id, kind, method, amount_minor_units,
     items_part_minor_units, workers_part_minor_units,
-    group_id, created_by, created_at, received_at, bank_name)
+    group_id, created_by, created_at, received_at, bank_name, shift_id)
   VALUES (
     p_customer, v_id, v_order_id, v_kind, v_method, v_amount,
     v_items_part, v_workers_part,
     NULLIF(v_pay->>'group_id', ''),
     p_actor, v_created_at, now(),
-    public.pos_bank_name(v_method, v_pay->>'bank_name'))
+    public.pos_bank_name(v_method, v_pay->>'bank_name'), v_shift)
   ON CONFLICT (customer_id, id) DO NOTHING;
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
   IF v_inserted = 0 THEN
@@ -2381,19 +2423,12 @@ BEGIN
       IF NOT v_owner THEN
         RAISE EXCEPTION 'Only the owner can refund a faktur.';
       END IF;
-      IF v_refund_method NOT IN ('CASH', 'BANK') THEN
+      IF v_refund_method NOT IN ('CASH', 'BANK', 'BOTH') THEN
         RAISE EXCEPTION 'Refund needed: %', v_refund;
       END IF;
-      INSERT INTO public.bulk_order_payments (
-        customer_id, id, order_id, kind, method, amount_minor_units,
-        items_part_minor_units, workers_part_minor_units,
-        created_by, created_at, received_at, bank_name)
-      VALUES (
-        p_customer, gen_random_uuid()::text, v_id, 'REFUND', v_refund_method,
-        v_refund,
-        v_refund, 0,
-        p_actor, now(), now(),
-        public.pos_bank_name(v_refund_method, p_payload->>'bank_name'));
+      PERFORM public.pos_bulk_order_refund(p_customer, p_actor, v_id,
+        v_refund, v_refund, v_refund_method,
+        (p_payload->>'refund_cash_minor')::bigint, p_payload->>'bank_name');
     END IF;
     PERFORM public.pos_bulk_order_reserve_web(
       p_customer, p_actor, v_id, v_before);
@@ -2609,7 +2644,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_cancel_pickup_remainder(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text) RETURNS jsonb
+CREATE FUNCTION public.pos_cancel_pickup_remainder(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text, p_refund_cash bigint DEFAULT 0) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -2618,7 +2653,7 @@ DECLARE
 BEGIN
   PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
   v_refund := public.pos_pickup_cancel_core(
-    p_customer, p_user, p_sale_id, p_lines, p_refund_method, p_note, p_refund_bank);
+    p_customer, p_user, p_sale_id, p_lines, p_refund_method, p_note, p_refund_bank, p_refund_cash);
   RETURN jsonb_build_object('ok', true, 'refund_minor', v_refund);
 END;
 $$;
@@ -2832,13 +2867,6 @@ CREATE FUNCTION public.pos_close_shift_unchecked(p_customer uuid, p_user text, p
     SET search_path TO ''
     AS $$
 DECLARE
-  shift_row   public.shifts%ROWTYPE;
-  cash_total  bigint := 0;
-  dep         bigint := 0;
-  wdr         bigint := 0;
-  refund      bigint := 0;
-  credit      bigint := 0;
-  pickup      bigint := 0;
   expected    bigint;
   updated     int;
 BEGIN
@@ -2847,71 +2875,14 @@ BEGIN
     RAISE EXCEPTION 'Closing cash cannot be negative.';
   END IF;
 
-  SELECT * INTO shift_row FROM public.shifts
+  PERFORM 1 FROM public.shifts
   WHERE customer_id = p_customer AND id = p_shift_id AND status = 'OPEN'
   FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Shift is no longer open.';
   END IF;
 
-  SELECT COALESCE(sum(
-    COALESCE(
-      (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-       WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-         AND sp.method = 'CASH'),
-      CASE WHEN sales.payment_method = 'CASH'
-           THEN sales.total_minor_units ELSE 0 END)), 0) INTO cash_total
-  FROM public.sales
-  WHERE customer_id = p_customer AND shift_id = p_shift_id
-    AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
-    AND NOT public.pos_is_demo(p_customer, sales.cashier_id);
-
-  SELECT COALESCE(sum(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0),
-         COALESCE(sum(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END), 0)
-  INTO dep, wdr FROM public.cash_movements
-  WHERE customer_id = p_customer AND shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED';
-
-  SELECT COALESCE(sum(GREATEST(x.tender - x.cancels, 0)), 0) INTO refund
-    FROM (
-      SELECT COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'CASH'),
-        CASE WHEN sales.payment_method = 'CASH'
-             THEN sales.total_minor_units ELSE 0 END) AS tender,
-        COALESCE((
-          SELECT SUM(pk.refund_minor_units) FROM public.sale_pickups pk
-          WHERE pk.customer_id = sales.customer_id AND pk.sale_id = sales.id
-            AND pk.kind = 'CANCEL' AND pk.refund_method = 'CASH'), 0) AS cancels
-      FROM public.sales
-      WHERE customer_id = p_customer AND status = 'VOIDED'
-        AND sales.payment_method <> 'LOAN'
-        AND NOT public.pos_is_demo(p_customer, sales.cashier_id)
-        AND voided_shift_id = p_shift_id AND shift_id <> p_shift_id
-    ) x;
-
-  -- The collection leg, so the stored expected figure matches what the
-  -- cashier counted against.
-  SELECT COALESCE(sum(cash_minor_units), 0) INTO credit
-    FROM public.credit_repayments
-    WHERE customer_id = p_customer AND shift_id = p_shift_id
-      AND NOT public.pos_is_demo(p_customer, created_by);
-
-  -- CASH cancel refunds taken on this shift already left the drawer —
-  -- The same netting pos_expected_cash applies.
-  SELECT COALESCE(sum(pk.refund_minor_units), 0) INTO pickup
-    FROM public.sale_pickups pk
-    JOIN public.sales cs
-      ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
-    WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
-      AND pk.refund_method = 'CASH' AND pk.shift_id = p_shift_id
-      AND cs.status = 'COMPLETED'
-      AND NOT public.pos_is_demo(p_customer, pk.created_by);
-
-  expected := shift_row.opening_cash_minor_units + cash_total + credit
-              + dep - wdr - refund - pickup;
+  expected := public.pos_expected_cash(p_customer, p_shift_id);
 
   UPDATE public.shifts
   SET closing_cash_minor_units = p_closing, expected_cash_minor_units = expected,
@@ -4077,69 +4048,13 @@ END;
 $$;
 
 CREATE FUNCTION public.pos_expected_cash(p_customer uuid, p_shift_id text) RETURNS bigint
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO ''
     AS $$
-DECLARE
-  opening bigint := 0; cash bigint := 0; dep bigint := 0;
-  wdr bigint := 0; refund bigint := 0; credit bigint := 0;
-  pickup bigint := 0;
-BEGIN
-  SELECT COALESCE(opening_cash_minor_units, 0) INTO opening
-    FROM public.shifts WHERE customer_id = p_customer AND id = p_shift_id;
-  SELECT COALESCE(sum(
-    COALESCE(
-      (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-       WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-         AND sp.method = 'CASH'),
-      CASE WHEN sales.payment_method = 'CASH'
-           THEN sales.total_minor_units ELSE 0 END)), 0) INTO cash
-    FROM public.sales
-    WHERE customer_id = p_customer AND shift_id = p_shift_id
-      AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
-      AND NOT public.pos_is_demo(p_customer, sales.cashier_id);
-  SELECT
-    COALESCE(sum(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0),
-    COALESCE(sum(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END), 0)
-  INTO dep, wdr FROM public.cash_movements
-    WHERE customer_id = p_customer AND shift_id = p_shift_id
-      AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED';
-  SELECT COALESCE(sum(GREATEST(x.tender - x.cancels, 0)), 0) INTO refund
-    FROM (
-      SELECT COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'CASH'),
-        CASE WHEN sales.payment_method = 'CASH'
-             THEN sales.total_minor_units ELSE 0 END) AS tender,
-        COALESCE((
-          SELECT SUM(pk.refund_minor_units) FROM public.sale_pickups pk
-          WHERE pk.customer_id = sales.customer_id AND pk.sale_id = sales.id
-            AND pk.kind = 'CANCEL' AND pk.refund_method = 'CASH'), 0) AS cancels
-      FROM public.sales
-      WHERE customer_id = p_customer AND status = 'VOIDED'
-        AND sales.payment_method <> 'LOAN'
-        AND NOT public.pos_is_demo(p_customer, sales.cashier_id)
-        AND voided_shift_id = p_shift_id AND shift_id <> p_shift_id
-    ) x;
-  -- A cash debt collection is money the cashier physically put in the
-  -- drawer, so it must be in the figure they are counted against.
-  SELECT COALESCE(sum(cash_minor_units), 0) INTO credit
-    FROM public.credit_repayments
-    WHERE customer_id = p_customer AND shift_id = p_shift_id
-      AND NOT public.pos_is_demo(p_customer, created_by);
-  -- CASH cancel refunds taken on this shift already left the drawer.
-  SELECT COALESCE(sum(pk.refund_minor_units), 0) INTO pickup
-    FROM public.sale_pickups pk
-    JOIN public.sales cs
-      ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
-    WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
-      AND pk.refund_method = 'CASH' AND pk.shift_id = p_shift_id
-      AND cs.status = 'COMPLETED'
-      AND NOT public.pos_is_demo(p_customer, pk.created_by);
-  RETURN opening + cash + credit + dep - wdr - refund - pickup;
-END;
+  SELECT (COALESCE((SELECT opening_cash_minor_units FROM public.shifts
+      WHERE customer_id = p_customer AND id = p_shift_id), 0)
+    + COALESCE((SELECT SUM(m.cash) FROM public.pos_drawer_moves m
+      WHERE m.customer_id = p_customer AND m.shift_id = p_shift_id), 0))::bigint;
 $$;
 
 CREATE FUNCTION public.pos_faktur_merge(p_customer uuid, p_payload jsonb) RETURNS jsonb
@@ -5170,7 +5085,7 @@ CREATE FUNCTION public.pos_pickup_at_warehouse(p_customer uuid, p_sale_item_id t
     AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0;
 $$;
 
-CREATE FUNCTION public.pos_pickup_cancel_core(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text, p_refund_bank text DEFAULT NULL::text) RETURNS bigint
+CREATE FUNCTION public.pos_pickup_cancel_core(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text, p_refund_bank text DEFAULT NULL::text, p_refund_cash bigint DEFAULT 0) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -5208,8 +5123,10 @@ DECLARE
   v_at_warehouse bigint;
   v_free        bigint;
   v_extra       bigint;
+  v_cash_left   bigint := 0;
+  v_by_cash     bigint;
 BEGIN
-  IF v_method NOT IN ('CASH', 'BANK', 'LOAN') THEN
+  IF v_method NOT IN ('CASH', 'BANK', 'BOTH', 'LOAN') THEN
     RAISE EXCEPTION 'Invalid refund method.';
   END IF;
   IF p_sale_id IS NULL OR btrim(p_sale_id) = ''
@@ -5374,20 +5291,18 @@ BEGIN
   -- The drawer/bank/debt leg is settled BEFORE any row is written, so a
   -- refused method leaves nothing behind (the transaction would roll back
   -- anyway, but failing fast keeps the message precise).
-  IF v_method = 'CASH' THEN
+  v_cash_left := CASE v_method WHEN 'CASH' THEN v_total
+    WHEN 'BOTH' THEN LEAST(GREATEST(COALESCE(p_refund_cash, 0), 0), v_total) ELSE 0 END;
+  IF v_cash_left > 0 OR (v_method = 'CASH') THEN
     -- The shop runs one shared drawer: the tenant's OPEN shift pays out.
     SELECT s.id INTO v_shift FROM public.shifts s
     WHERE s.customer_id = p_customer AND s.status = 'OPEN'
     LIMIT 1 FOR SHARE;
     IF NOT FOUND THEN
       RAISE EXCEPTION
-        'Open a shift first: the refund comes from the cash drawer.';
+        'Open a shift first: the refund comes from the drawer.';
     END IF;
-  ELSIF v_method = 'BANK' THEN
-    -- A bank refund is recorded against the shift that collected the sale's
-    -- bank tender, so the shift's bank takings net out.
-    v_shift := v_sale.shift_id;
-  ELSE
+  ELSIF v_method = 'LOAN' THEN
     -- A LOAN cancel credits the customer's debt — it pays nothing
     -- back and writes no credit_repayments row. It is refused when the
     -- credit would exceed what this sale's loan can still carry or what the
@@ -5417,7 +5332,6 @@ BEGIN
         'The loan tender on this sale cannot cover the refund. '
         'Cancel with CASH or BANK instead.';
     END IF;
-    v_shift := NULL;
   END IF;
 
   -- Pass 3: write the CANCEL rows, then the PICKUP_CANCEL stock return for
@@ -5431,17 +5345,32 @@ BEGIN
   LOOP
     v_item_id := v_sel.value->>'sale_item_id';
     v_share := COALESCE((v_shares->>v_item_id)::bigint, 0);
+    v_by_cash := LEAST(v_cash_left, v_share);
+    v_cash_left := v_cash_left - v_by_cash;
+    -- The goods are in the first row; the bank part of a line that is paid
+    -- both ways is a row of its own without goods. A bank refund is recorded
+    -- against the shift that collected the sale.
     INSERT INTO public.sale_pickups
       (customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits,
        refund_minor_units, refund_method, shift_id, created_by, created_at,
        note, received_at, bank_name)
-    VALUES (p_customer,
-            CASE WHEN v_sel.ord = 1
-                 THEN v_first_cancel ELSE gen_random_uuid()::text END,
-            p_sale_id, v_item_id, 'CANCEL',
-            (v_sel.value->>'qty')::bigint, v_share, v_method, v_shift, p_user,
-            v_now, NULLIF(p_note, ''), v_now,
-            public.pos_bank_name(v_method, p_refund_bank));
+    SELECT p_customer,
+           CASE WHEN v_sel.ord = 1 AND p.goods
+                THEN v_first_cancel ELSE gen_random_uuid()::text END,
+           p_sale_id, v_item_id, 'CANCEL',
+           CASE WHEN p.goods THEN (v_sel.value->>'qty')::bigint ELSE 0 END,
+           p.amount, p.method,
+           CASE p.method WHEN 'CASH' THEN v_shift WHEN 'BANK' THEN v_sale.shift_id END,
+           p_user, v_now, NULLIF(p_note, ''), v_now,
+           public.pos_bank_name(p.method, p_refund_bank)
+    FROM (
+      SELECT true AS goods,
+             CASE WHEN v_method <> 'BOTH' THEN v_method
+                  WHEN v_by_cash > 0 THEN 'CASH' ELSE 'BANK' END AS method,
+             CASE WHEN v_by_cash > 0 THEN v_by_cash ELSE v_share END AS amount
+      UNION ALL
+      SELECT false, 'BANK', v_share - v_by_cash
+      WHERE v_by_cash > 0 AND v_share > v_by_cash) p;
     v_count := v_count + 1;
 
     -- Reduce the untaken warehouse picklist line(s) for the part of
@@ -6820,42 +6749,95 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_refund_for_void(p_customer uuid, p_user text, p_sale_id text) RETURNS bigint
+-- How the money of a void goes back: p_refund {method: CASH|BANK|BOTH,
+-- cash_minor_units, bank_name, voided_at}. The amount is always worked out here.
+-- Without a method it goes back the way it was paid.
+CREATE FUNCTION public.pos_refund_for_void(p_customer uuid, p_user text, p_sale_id text, p_refund jsonb) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
 DECLARE
-  v_credit_customer text;
-  v_amount bigint;
+  v_sale public.sales%ROWTYPE;
+  v_method text := upper(NULLIF(p_refund->>'method', ''));
+  v_money record;
+  v_cash bigint;
+  v_bank bigint;
+  v_bank_name text;
   v_shift text;
 BEGIN
-  SELECT s.credit_customer_id INTO v_credit_customer
-  FROM public.sales s
+  SELECT * INTO v_sale FROM public.sales s
   WHERE s.customer_id = p_customer AND s.id = p_sale_id
-    AND s.status = 'COMPLETED';
-  IF v_credit_customer IS NULL THEN
+    AND s.status = 'COMPLETED' FOR UPDATE;
+  IF NOT FOUND THEN
     RETURN 0;
   END IF;
   -- Serialise against concurrent repayments for this customer.
   PERFORM 1 FROM public.pos_customers pc
-  WHERE pc.customer_id = p_customer AND pc.id = v_credit_customer
+  WHERE pc.customer_id = p_customer AND pc.id = v_sale.credit_customer_id
   FOR UPDATE;
-  v_amount := public.pos_void_refund_amount(p_customer, p_sale_id);
-  IF v_amount <= 0 THEN
-    RETURN 0;
+  SELECT * INTO v_money FROM public.pos_void_money(p_customer, p_sale_id);
+  IF v_money.repaid > 0 AND v_money.total > 0 AND p_refund IS NULL THEN
+    RAISE EXCEPTION 'REFUND_REQUIRED: %', v_money.total;
   END IF;
-  v_shift := public.pos_ensure_shift(p_customer, p_user, NULL);
+  IF v_method IS NOT NULL AND v_method NOT IN ('CASH', 'BANK', 'BOTH') THEN
+    RAISE EXCEPTION 'Choose how to give the money back.';
+  END IF;
+  v_cash := CASE v_method
+    WHEN 'CASH' THEN v_money.total
+    WHEN 'BANK' THEN 0
+    WHEN 'BOTH' THEN LEAST(GREATEST(COALESCE((p_refund->>'cash_minor_units')::bigint, 0), 0), v_money.total)
+    ELSE v_money.cash END;
+  v_bank := v_money.total - v_cash;
+  IF v_bank > 0 THEN
+    v_bank_name := public.pos_bank_name('BANK', CASE WHEN v_method IS NULL
+      THEN (SELECT sp.bank_name FROM public.sale_payments sp
+        WHERE sp.customer_id = p_customer AND sp.sale_id = p_sale_id
+          AND sp.method = 'BANK' ORDER BY sp.id LIMIT 1)
+      ELSE p_refund->>'bank_name' END);
+  END IF;
+  -- The void that follows books itself on the open shift.
+  IF v_cash > 0 OR v_money.account > 0 THEN
+    v_shift := public.pos_ensure_shift(p_customer, p_user, NULL);
+  END IF;
+  UPDATE public.sales
+     SET refund_cash_minor_units = v_cash, refund_bank_minor_units = v_bank,
+         refund_bank_name = v_bank_name
+   WHERE customer_id = p_customer AND id = p_sale_id;
+  PERFORM public.pos_account_refund(p_customer, p_user, 'refund:' || p_sale_id,
+    v_sale.credit_customer_id, v_money.account, v_bank, 'Refund for voided sale',
+    v_shift, public.pos_void_time(p_refund, v_sale.created_at));
+  RETURN v_money.total;
+END;
+$$;
+
+-- A device that voided without a connection tells when it gave the money back.
+CREATE FUNCTION public.pos_void_time(p_refund jsonb, p_sold timestamp with time zone) RETURNS timestamp with time zone
+    LANGUAGE sql STABLE
+    SET search_path TO ''
+    AS $$
+  SELECT LEAST(GREATEST(COALESCE(
+    public.pos_clamp_business_time(p_refund->>'voided_at'), now()), p_sold), now());
+$$;
+
+-- Charges the customer's account with money they got back, so what they owe
+-- stays right. The drawer does not count these rows ('refund:').
+CREATE FUNCTION public.pos_account_refund(p_customer uuid, p_user text, p_id text, p_buyer text, p_amount bigint, p_bank bigint, p_note text, p_shift text, p_at timestamp with time zone) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+BEGIN
+  IF p_amount <= 0 OR COALESCE(p_buyer, '') = '' THEN
+    RETURN;
+  END IF;
   INSERT INTO public.credit_repayments
     (customer_id, id, pos_customer_id, cash_minor_units, bank_minor_units,
      note, shift_id, created_by, created_at)
-  VALUES (p_customer, 'refund:' || p_sale_id, v_credit_customer, -v_amount, 0,
-          'Refund for voided sale', v_shift, p_user, now())
+  VALUES (p_customer, p_id, p_buyer, LEAST(p_bank, p_amount) - p_amount,
+          -LEAST(p_bank, p_amount), p_note, p_shift, p_user, p_at)
   ON CONFLICT (customer_id, id) DO NOTHING;
   INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details)
   VALUES (gen_random_uuid()::text, p_customer, p_user, 'CREDIT_REFUND',
-          'Refunded ' || v_amount || ' (minor units) for voided sale '
-          || p_sale_id || '.');
-  RETURN v_amount;
+          p_note || ': ' || p_amount || ' (minor units) on the account.');
 END;
 $$;
 
@@ -6977,11 +6959,27 @@ BEGIN
   -- A ቀሪ እቃ sale keeps its goods in ቀሪ እቃ and guards them there.
   FOR v_line IN
     SELECT si.id, si.unit_price_snapshot_minor_units AS price,
-           si.line_total_minor_units AS total, a.qty, a.unit
+           si.line_total_minor_units AS total,
+           -- Part of it was given in the smallest unit: go on in that one.
+           CASE WHEN g.small THEN (b.qty + 999) / 1000 ELSE a.qty END AS qty,
+           CASE WHEN g.small THEN g.unit ELSE a.unit END AS unit
     FROM public.sales s
     JOIN public.sale_items si ON si.customer_id = s.customer_id AND si.sale_id = s.id
-    CROSS JOIN LATERAL public.pos_warehouse_ask(p_customer, si.id,
-      (si.billing_quantity_milliunits * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000) a
+    CROSS JOIN LATERAL (SELECT (si.billing_quantity_milliunits
+      * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000 AS qty) b
+    CROSS JOIN LATERAL public.pos_warehouse_ask(p_customer, si.id, b.qty) a
+    LEFT JOIN public.pos_products p ON p.customer_id = si.customer_id AND p.id = si.product_id
+    CROSS JOIN LATERAL (
+      SELECT u.unit, COALESCE(bool_and(pi.unit = u.unit), false) AS small
+      FROM (SELECT public.pos_pack_smallest_unit(p.unit, p.pack_units_json) AS unit) u
+      LEFT JOIN (public.picklists l
+        JOIN public.picklist_items pi
+          ON pi.customer_id = l.customer_id AND pi.picklist_id = l.id)
+        ON l.customer_id = s.customer_id AND l.sale_id = s.id
+       AND l.deleted_at IS NULL AND pi.deleted_at IS NULL AND pi.taken_qty > 0
+       AND si.id = COALESCE(pi.sale_item_id,
+             CASE WHEN pi.id LIKE 'auto:%' THEN substr(pi.id, 6) END)
+      GROUP BY u.unit) g
     WHERE s.customer_id = p_customer AND s.id = p_sale AND NOT s.collect_later
       AND s.status <> 'VOIDED' AND si.billing_quantity_milliunits > 0
       AND (p_line IS NULL OR si.id = p_line)
@@ -7133,103 +7131,61 @@ BEGIN
     FROM generate_series(p_start, p_end, interval '1 day') gs
   ), moves AS (
     SELECT (m.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      SUM(m.amount)::bigint AS amount
+      SUM(m.cash) AS moved,
+      SUM(m.cash) FILTER (WHERE m.kind = 'SALE') AS cash_sales,
+      SUM(m.bank) FILTER (WHERE m.kind = 'SALE') AS bank_sales,
+      SUM(m.cash) FILTER (WHERE m.kind = 'REPAID') AS repaid,
+      -SUM(m.cash) FILTER (WHERE m.kind IN ('VOID', 'RETURN')) AS void_refunds,
+      -SUM(m.cash) FILTER (WHERE m.kind IN ('CANCEL', 'FAKTUR')) AS cash_refunds,
+      -SUM(m.bank) FILTER (WHERE m.kind IN ('VOID', 'RETURN', 'CANCEL', 'FAKTUR')) AS bank_refunds,
+      -SUM(m.cash) FILTER (WHERE m.kind = 'WORKERS') AS workers,
+      SUM(m.cash) FILTER (WHERE m.kind = 'DEPOSIT') AS credits,
+      COUNT(*) FILTER (WHERE m.kind = 'DEPOSIT') AS credits_n,
+      -SUM(m.cash) FILTER (WHERE m.kind = 'OUT') AS debits,
+      COUNT(*) FILTER (WHERE m.kind = 'OUT') AS debits_n,
+      COUNT(*) FILTER (WHERE m.kind = 'VOID') AS voided_n
     FROM public.pos_drawer_moves m
     WHERE m.customer_id = p_customer
       AND m.created_at >= v_from AND m.created_at < v_to
     GROUP BY 1
   ), sold AS (
     SELECT (s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      COUNT(*) AS n,
-      SUM(COALESCE(p.cash,
-        CASE WHEN s.payment_method = 'CASH' THEN s.total_minor_units ELSE 0 END)) AS cash,
-      SUM(COALESCE(p.bank,
-        CASE WHEN s.payment_method = 'BANK' THEN s.total_minor_units ELSE 0 END)) AS bank
+      COUNT(*) AS n
     FROM public.sales s
-    LEFT JOIN LATERAL (
-      SELECT
-        SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'CASH') AS cash,
-        SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'BANK') AS bank
-      FROM public.sale_payments sp
-      WHERE sp.customer_id = s.customer_id AND sp.sale_id = s.id
-    ) p ON true
     WHERE s.customer_id = p_customer AND s.status = 'COMPLETED'
       AND s.payment_method <> 'LOAN'
       AND NOT EXISTS (SELECT 1 FROM public.pos_users u
         WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
       AND s.created_at >= v_from AND s.created_at < v_to
     GROUP BY 1
-  ), voided AS (
-    SELECT (s.voided_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      COUNT(*) AS n
-    FROM public.sales s
-    WHERE s.customer_id = p_customer AND s.status = 'VOIDED'
-      AND s.voided_at >= v_from AND s.voided_at < v_to
-    GROUP BY 1
-  ), repaid AS (
-    SELECT (cr.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      SUM(cr.cash_minor_units) FILTER (WHERE cr.id NOT LIKE 'refund:%') AS cash,
-      -SUM(cr.cash_minor_units) FILTER (WHERE cr.id LIKE 'refund:%') AS refunds
-    FROM public.credit_repayments cr
-    WHERE cr.customer_id = p_customer
-      AND NOT EXISTS (SELECT 1 FROM public.pos_users u
-        WHERE u.customer_id = cr.customer_id AND u.id = cr.created_by AND u.is_demo)
-      AND cr.created_at >= v_from AND cr.created_at < v_to
-    GROUP BY 1
-  ), cancelled AS (
-    SELECT (pk.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      SUM(pk.refund_minor_units) AS cash
-    FROM public.sale_pickups pk
-    JOIN public.sales cs ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
-    WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
-      AND pk.refund_method = 'CASH' AND cs.status = 'COMPLETED'
-      AND pk.created_at >= v_from AND pk.created_at < v_to
-    GROUP BY 1
-  ), drawer AS (
-    SELECT (cm.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      SUM(cm.amount_minor_units) FILTER (WHERE cm.type = 'WITHDRAWAL'
-        AND cm.purpose = 'WORKERS_PAY') AS workers,
-      SUM(cm.amount_minor_units) FILTER (WHERE cm.type = 'DEPOSIT') AS credits,
-      COUNT(*) FILTER (WHERE cm.type = 'DEPOSIT') AS credits_n,
-      SUM(cm.amount_minor_units) FILTER (WHERE cm.type IN ('WITHDRAWAL', 'EXPENSE')
-        AND cm.purpose IS DISTINCT FROM 'WORKERS_PAY') AS debits,
-      COUNT(*) FILTER (WHERE cm.type IN ('WITHDRAWAL', 'EXPENSE')
-        AND cm.purpose IS DISTINCT FROM 'WORKERS_PAY') AS debits_n
-    FROM public.cash_movements cm
-    WHERE cm.customer_id = p_customer
-      AND cm.void_status IS DISTINCT FROM 'APPROVED'
-      AND NOT EXISTS (SELECT 1 FROM public.pos_users u
-        WHERE u.customer_id = cm.customer_id AND u.id = cm.user_id AND u.is_demo)
-      AND cm.created_at >= v_from AND cm.created_at < v_to
-    GROUP BY 1
   ), balance AS (
-    SELECT d.day, COALESCE(m.amount, 0) AS moved,
-      v_opening + SUM(COALESCE(m.amount, 0)) OVER (ORDER BY d.day) AS drawer_end
+    SELECT d.day, COALESCE(m.moved, 0) AS moved,
+      v_opening + SUM(COALESCE(m.moved, 0)) OVER (ORDER BY d.day) AS drawer_end
     FROM days d LEFT JOIN moves m USING (day)
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'day', x.day,
     'drawer_start', x.drawer_end - x.moved,
     'drawer_end', x.drawer_end,
-    'cash_sales', COALESCE(sold.cash, 0),
-    'bank_sales', COALESCE(sold.bank, 0),
-    -- Refund rows of voided credit sales are not repayments: they stand on
-    -- their own line.
-    'credit_repayments_cash', COALESCE(repaid.cash, 0),
-    'void_refunds_cash', COALESCE(repaid.refunds, 0),
-    'workers_paid', COALESCE(drawer.workers, 0),
-    'credits_in', COALESCE(drawer.credits, 0),
-    'debits_out', COALESCE(drawer.debits, 0),
-    'cash_refunds', COALESCE(cancelled.cash, 0),
+    'cash_sales', COALESCE(m.cash_sales, 0),
+    'bank_sales', COALESCE(m.bank_sales, 0),
+    'credit_repayments_cash', COALESCE(m.repaid, 0),
+    -- Voided sales and returned items.
+    'void_refunds_cash', COALESCE(m.void_refunds, 0),
+    'workers_paid', COALESCE(m.workers, 0),
+    'credits_in', COALESCE(m.credits, 0),
+    'debits_out', COALESCE(m.debits, 0),
+    -- Goods still to pick up and fakturs.
+    'cash_refunds', COALESCE(m.cash_refunds, 0),
+    -- Every refund by bank; it does not touch the drawer.
+    'bank_refunds', COALESCE(m.bank_refunds, 0),
     'cash_payment_changes', 0,
     'sales_count', COALESCE(sold.n, 0),
-    'credits_count', COALESCE(drawer.credits_n, 0),
-    'debits_count', COALESCE(drawer.debits_n, 0),
-    'voided_count', COALESCE(voided.n, 0)) ORDER BY x.day), '[]'::jsonb)
+    'credits_count', COALESCE(m.credits_n, 0),
+    'debits_count', COALESCE(m.debits_n, 0),
+    'voided_count', COALESCE(m.voided_n, 0)) ORDER BY x.day), '[]'::jsonb)
   FROM balance x
-  LEFT JOIN sold USING (day) LEFT JOIN voided USING (day)
-  LEFT JOIN repaid USING (day)
-  LEFT JOIN cancelled USING (day) LEFT JOIN drawer USING (day));
+  LEFT JOIN sold USING (day) LEFT JOIN moves m USING (day));
 END;
 $$;
 
@@ -7242,7 +7198,7 @@ CREATE FUNCTION public.pos_register_drawer_at(p_customer uuid, p_bound timestamp
       WHERE customer_id = p_customer
       ORDER BY opened_at NULLS LAST, id
       LIMIT 1), 0)
-  + COALESCE((SELECT SUM(amount) FROM public.pos_drawer_moves
+  + COALESCE((SELECT SUM(cash) FROM public.pos_drawer_moves
       WHERE customer_id = p_customer AND created_at < p_bound), 0)::bigint;
 $$;
 
@@ -8376,6 +8332,17 @@ DECLARE
   v_has_stock_store boolean := false;
   v_payment_method text;
   v_change_created timestamptz := now();
+  -- When the change was made: a device without a connection tells it.
+  v_edited_at timestamptz := COALESCE(LEAST(
+    public.pos_clamp_business_time(p_payload->>'edited_at'), now()), now());
+  v_refund jsonb := NULLIF(p_payload->'refund', 'null'::jsonb);
+  v_method text := upper(p_payload->'refund'->>'method');
+  v_amount bigint;
+  v_back_cash bigint := 0;
+  v_back_bank bigint := 0;
+  v_owed_again bigint := 0;
+  v_back_name text;
+  v_back_shift text;
 BEGIN
   IF v_sale_id IS NULL OR btrim(v_sale_id) = '' THEN
     RAISE EXCEPTION 'Sale edit payload is missing its sale id.';
@@ -8646,6 +8613,38 @@ BEGIN
   v_discount := COALESCE(v_sale.discount_minor_units, 0);
   v_total := v_subtotal - v_discount;
 
+  -- Returned items: what is left of each payment follows from how the money
+  -- went back (SaleEditMath.afterRefund in the app).
+  IF v_kind = 'RETURN' AND v_refund IS NOT NULL THEN
+    v_amount := GREATEST(v_sale.total_minor_units - v_total, 0);
+    IF v_method NOT IN ('CASH', 'BANK', 'BOTH', 'LOAN') OR v_method IS NULL THEN
+      RAISE EXCEPTION 'Choose how to give the money back.';
+    ELSIF v_method = 'LOAN' THEN
+      IF v_amount > v_old_loan THEN
+        RAISE EXCEPTION 'Only the part on loan can come off the loan.';
+      END IF;
+      v_new_cash := v_old_cash; v_new_bank := v_old_bank;
+      v_new_loan := v_old_loan - v_amount;
+    ELSE
+      v_back_cash := CASE v_method WHEN 'CASH' THEN v_amount WHEN 'BANK' THEN 0
+        ELSE LEAST(GREATEST(COALESCE((v_refund->>'cash_minor_units')::bigint, 0), 0), v_amount) END;
+      v_back_bank := v_amount - v_back_cash;
+      -- Off the same kind of money first, then the other, then the loan.
+      v_amount := LEAST(GREATEST(v_back_bank - v_old_bank, 0), GREATEST(v_old_cash - v_back_cash, 0));
+      v_new_cash := GREATEST(v_old_cash - v_back_cash, 0) - v_amount;
+      v_amount := LEAST(GREATEST(v_back_cash - v_old_cash, 0), GREATEST(v_old_bank - v_back_bank, 0));
+      v_new_bank := GREATEST(v_old_bank - v_back_bank, 0) - v_amount;
+      v_new_loan := v_total - v_new_cash - v_new_bank;
+      -- Money given for goods on loan: the customer still owes it.
+      v_owed_again := v_old_loan - v_new_loan;
+    END IF;
+    v_payments_in := jsonb_build_array(
+      jsonb_build_object('method', 'CASH', 'amount_minor_units', v_new_cash),
+      jsonb_build_object('method', 'BANK', 'amount_minor_units', v_new_bank),
+      jsonb_build_object('method', 'LOAN', 'amount_minor_units', v_new_loan));
+    v_new_cash := 0; v_new_bank := 0; v_new_loan := 0;
+  END IF;
+
   FOR v_line IN SELECT * FROM jsonb_array_elements(v_payments_in) LOOP
     IF upper(COALESCE(v_line->>'method', '')) = 'CASH' THEN
       v_new_cash := v_new_cash + COALESCE((v_line->>'amount_minor_units')::bigint, 0);
@@ -8883,18 +8882,44 @@ BEGIN
       created_at, user_id, received_at)
     VALUES (
       v_change_id, p_customer, v_sale_id, v_revision_id,
-      v_line->>'method', v_delta, v_change_created, p_user, now());
+      v_line->>'method', v_delta, v_edited_at, p_user, now());
   END LOOP;
+
+  -- A return that does not say how: what left the payments went back.
+  IF v_kind = 'RETURN' AND v_refund IS NULL THEN
+    v_back_cash := GREATEST(v_old_cash - v_new_cash, 0);
+    v_back_bank := GREATEST(v_old_bank - v_new_bank, 0);
+  END IF;
+  IF v_back_bank > 0 THEN
+    v_back_name := public.pos_bank_name('BANK', CASE WHEN v_refund IS NOT NULL
+      THEN v_refund->>'bank_name'
+      ELSE (SELECT o->>'bank_name' FROM jsonb_array_elements(v_old_payments) o
+        WHERE o->>'method' = 'BANK' LIMIT 1) END);
+  END IF;
+  IF v_back_cash + v_back_bank > 0 THEN
+    SELECT sh.id INTO v_back_shift FROM public.shifts sh
+     WHERE sh.customer_id = p_customer
+       AND (sh.id = v_refund->>'shift_id' OR sh.status = 'OPEN')
+     ORDER BY (sh.id = v_refund->>'shift_id') DESC NULLS LAST LIMIT 1;
+    IF v_back_shift IS NULL AND v_back_cash > 0 THEN
+      v_back_shift := public.pos_ensure_shift(p_customer, p_user, NULL);
+    END IF;
+  END IF;
 
   INSERT INTO public.sale_revisions (
     id, customer_id, sale_id, revision_no, edited_by, edited_at, kind,
-    before_json, after_json, note, received_at)
+    before_json, after_json, note, received_at, refund_cash_minor_units,
+    refund_bank_minor_units, refund_bank_name, refund_shift_id)
   VALUES (
     v_revision_id, p_customer, v_sale_id, v_revision_no, p_user,
-    v_change_created, v_kind, v_before, v_after, v_note, now());
+    v_edited_at, v_kind, v_before, v_after, v_note, now(),
+    v_back_cash, v_back_bank, v_back_name, v_back_shift);
+  PERFORM public.pos_account_refund(p_customer, p_user, 'refund:' || v_revision_id,
+    v_sale.credit_customer_id, v_owed_again, v_back_bank,
+    'Refund for returned items', v_back_shift, v_edited_at);
 
   UPDATE public.sales
-     SET edited_at = v_change_created,
+     SET edited_at = v_edited_at,
          edit_count = v_revision_no,
          subtotal_minor_units = v_subtotal,
          total_minor_units = v_total,
@@ -10176,182 +10201,45 @@ END;
 $$;
 
 CREATE FUNCTION public.pos_shift_counters(p_customer uuid, p_shift_id text, p_start timestamp with time zone, p_end timestamp with time zone) RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO ''
     AS $$
-DECLARE
-  res jsonb;
-  v_credit_cash bigint := 0;
-  v_credit_bank bigint := 0;
-  v_pickup_cash bigint := 0;
-  v_pickup_bank bigint := 0;
-BEGIN
-  SELECT COALESCE(sum(cash_minor_units), 0), COALESCE(sum(bank_minor_units), 0)
-    INTO v_credit_cash, v_credit_bank
-  FROM public.credit_repayments
-  WHERE customer_id = p_customer AND shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, created_by)
-    AND (p_start IS NULL OR created_at >= p_start)
-    AND (p_end IS NULL OR created_at < p_end);
-
-  -- The interval view nets collect-later cancel refunds exactly like
-  -- getShiftSummary does — the refund's own created_at decides the window.
-  SELECT COALESCE(sum(CASE WHEN pk.refund_method = 'CASH'
-                      THEN pk.refund_minor_units ELSE 0 END), 0),
-         COALESCE(sum(CASE WHEN pk.refund_method = 'BANK'
-                      THEN pk.refund_minor_units ELSE 0 END), 0)
-    INTO v_pickup_cash, v_pickup_bank
-  FROM public.sale_pickups pk
-  JOIN public.sales cs
-    ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
-  WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
-    AND pk.shift_id = p_shift_id
-    AND cs.status = 'COMPLETED'
-    AND NOT public.pos_is_demo(p_customer, pk.created_by)
-    AND (p_start IS NULL OR pk.created_at >= p_start)
-    AND (p_end IS NULL OR pk.created_at < p_end);
-
   SELECT jsonb_build_object(
-    'cash_sales', COALESCE(sum(CASE WHEN status = 'COMPLETED' THEN
-      COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'CASH'),
-        CASE WHEN payment_method = 'CASH'
-             THEN total_minor_units ELSE 0 END)
-      ELSE 0 END), 0) + v_credit_cash - v_pickup_cash,
-    'bank_sales', COALESCE(sum(CASE WHEN status = 'COMPLETED' THEN
-      COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'BANK'),
-        CASE WHEN payment_method = 'BANK'
-             THEN total_minor_units ELSE 0 END)
-      ELSE 0 END), 0) + v_credit_bank - v_pickup_bank,
-    'deposits', (SELECT COALESCE(sum(amount_minor_units), 0) FROM public.cash_movements
-        WHERE customer_id = p_customer AND shift_id = p_shift_id AND type = 'DEPOSIT'
-          AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED'
-          AND (p_start IS NULL OR created_at >= p_start)
-          AND (p_end IS NULL OR created_at < p_end)),
-    'withdrawals', (SELECT COALESCE(sum(amount_minor_units), 0) FROM public.cash_movements
-        WHERE customer_id = p_customer AND shift_id = p_shift_id
-          AND type IN ('WITHDRAWAL', 'EXPENSE')
-          AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED'
-          AND (p_start IS NULL OR created_at >= p_start)
-          AND (p_end IS NULL OR created_at < p_end))
-  ) INTO res
-  FROM public.sales
-  WHERE customer_id = p_customer AND shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, cashier_id)
-    AND (p_start IS NULL OR created_at >= p_start)
-    AND (p_end IS NULL OR created_at < p_end);
-  RETURN COALESCE(res, '{}'::jsonb);
-END;
+    'cash_sales', COALESCE(SUM(m.cash) FILTER (WHERE m.kind IN ('SALE', 'REPAID')), 0),
+    'bank_sales', COALESCE(SUM(m.bank) FILTER (WHERE m.kind IN ('SALE', 'REPAID')), 0),
+    'deposits', COALESCE(SUM(m.cash) FILTER (WHERE m.kind = 'DEPOSIT'), 0),
+    'withdrawals', COALESCE(-SUM(m.cash) FILTER (WHERE m.kind IN ('OUT', 'WORKERS')), 0))
+  FROM public.pos_drawer_moves m
+  WHERE m.customer_id = p_customer AND m.shift_id = p_shift_id
+    AND (p_start IS NULL OR m.created_at >= p_start)
+    AND (p_end IS NULL OR m.created_at < p_end);
 $$;
 
 CREATE FUNCTION public.pos_shift_summary(p_customer uuid, p_shift_id text) RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO ''
     AS $$
-DECLARE
-  res jsonb;
-  v_credit_cash bigint := 0;
-  v_credit_bank bigint := 0;
-  v_pickup_cash bigint := 0;
-  v_pickup_bank bigint := 0;
-BEGIN
-  -- A debt collection is a tender. The cash portion is money in the
-  -- drawer, the bank portion is money in the account, and both belong in the
-  -- shift's takings exactly like a sale would.
-  SELECT COALESCE(sum(cash_minor_units), 0), COALESCE(sum(bank_minor_units), 0)
-    INTO v_credit_cash, v_credit_bank
-  FROM public.credit_repayments
-  WHERE customer_id = p_customer AND shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, created_by);
-
-  -- Collect-later cancel refunds taken on this shift come out of the
-  -- same takings the tenders went into. Rows of a since-voided sale no
-  -- longer subtract — the void already took the whole tender back out.
-  SELECT COALESCE(sum(CASE WHEN pk.refund_method = 'CASH'
-                      THEN pk.refund_minor_units ELSE 0 END), 0),
-         COALESCE(sum(CASE WHEN pk.refund_method = 'BANK'
-                      THEN pk.refund_minor_units ELSE 0 END), 0)
-    INTO v_pickup_cash, v_pickup_bank
-  FROM public.sale_pickups pk
-  JOIN public.sales cs
-    ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
-  WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
-    AND pk.shift_id = p_shift_id
-    AND cs.status = 'COMPLETED'
-    AND NOT public.pos_is_demo(p_customer, pk.created_by);
-
+  -- A debt collection is a tender: it belongs in the shift's takings like a
+  -- sale. Money given back is on its own lines.
   SELECT jsonb_build_object(
-    'cash_sales', (SELECT COALESCE(sum(
-      COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'CASH'),
-        CASE WHEN sales.payment_method = 'CASH'
-             THEN sales.total_minor_units ELSE 0 END)), 0)
-      FROM public.sales
-      WHERE customer_id = p_customer AND shift_id = p_shift_id
-        AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
-        AND NOT public.pos_is_demo(p_customer, sales.cashier_id))
-      + v_credit_cash - v_pickup_cash,
-    'bank_sales', (SELECT COALESCE(sum(
-      COALESCE(
-        (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-         WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-           AND sp.method = 'BANK'),
-        CASE WHEN sales.payment_method = 'BANK'
-             THEN sales.total_minor_units ELSE 0 END)), 0)
-      FROM public.sales
-      WHERE customer_id = p_customer AND shift_id = p_shift_id
-        AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
-        AND NOT public.pos_is_demo(p_customer, sales.cashier_id))
-      + v_credit_bank - v_pickup_bank,
-    'voids', (SELECT COALESCE(sum(total_minor_units), 0) FROM public.sales
-        WHERE customer_id = p_customer AND status = 'VOIDED'
-          AND NOT public.pos_is_demo(p_customer, cashier_id)
-          AND (voided_shift_id = p_shift_id
-               OR (shift_id = p_shift_id AND voided_shift_id IS NULL))),
-    'deposits', (SELECT COALESCE(sum(amount_minor_units), 0) FROM public.cash_movements
-        WHERE customer_id = p_customer AND shift_id = p_shift_id AND type = 'DEPOSIT'
-          AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED'),
-    'withdrawals', (SELECT COALESCE(sum(amount_minor_units), 0) FROM public.cash_movements
-        WHERE customer_id = p_customer AND shift_id = p_shift_id
-          AND type IN ('WITHDRAWAL', 'EXPENSE')
-          AND NOT public.pos_is_demo(p_customer, user_id)
-      AND void_status IS DISTINCT FROM 'APPROVED'),
-    'cash_refunds', (SELECT COALESCE(sum(GREATEST(x.tender - x.cancels, 0)), 0)
-      FROM (
-        SELECT COALESCE(
-          (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
-           WHERE sp.customer_id = sales.customer_id AND sp.sale_id = sales.id
-             AND sp.method = 'CASH'),
-          CASE WHEN sales.payment_method = 'CASH'
-               THEN sales.total_minor_units ELSE 0 END) AS tender,
-          COALESCE((
-            SELECT SUM(pk.refund_minor_units) FROM public.sale_pickups pk
-            WHERE pk.customer_id = sales.customer_id AND pk.sale_id = sales.id
-              AND pk.kind = 'CANCEL' AND pk.refund_method = 'CASH'), 0) AS cancels
-        FROM public.sales
-        WHERE customer_id = p_customer AND status = 'VOIDED'
-          AND sales.payment_method <> 'LOAN'
-          AND NOT public.pos_is_demo(p_customer, sales.cashier_id)
-          AND voided_shift_id = p_shift_id AND shift_id <> p_shift_id
-      ) x),
-    -- The collection legs are reported separately too, so a manager can see
-    -- how much of the drawer is new sales and how much is recovered debt.
-    'credit_cash', v_credit_cash,
-    'credit_bank', v_credit_bank,
-    'expected_cash', public.pos_expected_cash(p_customer, p_shift_id)
-  ) INTO res;
-  RETURN COALESCE(res, '{}'::jsonb);
-END;
+    'cash_sales', COALESCE(SUM(m.cash) FILTER (WHERE m.kind IN ('SALE', 'REPAID')), 0),
+    'bank_sales', COALESCE(SUM(m.bank) FILTER (WHERE m.kind IN ('SALE', 'REPAID')), 0),
+    'voids', (SELECT COALESCE(SUM(s.total_minor_units), 0) FROM public.sales s
+        WHERE s.customer_id = p_customer AND s.status = 'VOIDED'
+          AND NOT public.pos_is_demo(p_customer, s.cashier_id)
+          AND (s.voided_shift_id = p_shift_id
+               OR (s.shift_id = p_shift_id AND s.voided_shift_id IS NULL))),
+    'deposits', COALESCE(SUM(m.cash) FILTER (WHERE m.kind = 'DEPOSIT'), 0),
+    'withdrawals', COALESCE(-SUM(m.cash) FILTER (WHERE m.kind IN ('OUT', 'WORKERS')), 0),
+    'cash_refunds', COALESCE(-SUM(m.cash) FILTER (
+        WHERE m.kind IN ('VOID', 'RETURN', 'CANCEL', 'FAKTUR')), 0),
+    'bank_refunds', COALESCE(-SUM(m.bank) FILTER (
+        WHERE m.kind IN ('VOID', 'RETURN', 'CANCEL', 'FAKTUR')), 0),
+    'credit_cash', COALESCE(SUM(m.cash) FILTER (WHERE m.kind = 'REPAID'), 0),
+    'credit_bank', COALESCE(SUM(m.bank) FILTER (WHERE m.kind = 'REPAID'), 0),
+    'expected_cash', public.pos_expected_cash(p_customer, p_shift_id))
+  FROM public.pos_drawer_moves m
+  WHERE m.customer_id = p_customer AND m.shift_id = p_shift_id;
 $$;
 
 CREATE FUNCTION public.pos_swap_collect_later(p_customer uuid, p_user text, p_sale_id text, p_cancel_lines jsonb, p_new_sale jsonb, p_initial_pickups jsonb DEFAULT NULL::jsonb) RETURNS jsonb
@@ -10455,7 +10343,7 @@ BEGIN
   LIMIT 1 FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION
-      'Open a shift first: the refund comes from the cash drawer.';
+      'Open a shift first: the refund comes from the drawer.';
   END IF;
   IF COALESCE(p_new_sale->'sale'->>'shift_id', '') <> v_shift THEN
     RAISE EXCEPTION 'A swap replacement uses the open shift.';
@@ -13619,7 +13507,59 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.pos_void_money(p_customer uuid, p_sale_id text, OUT total bigint, OUT cash bigint, OUT account bigint, OUT repaid bigint) RETURNS record
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_sale public.sales%ROWTYPE;
+  v_cash bigint;
+  v_bank bigint;
+  v_loan bigint;
+BEGIN
+  total := 0; cash := 0; account := 0; repaid := 0;
+  SELECT * INTO v_sale FROM public.sales s
+  WHERE s.customer_id = p_customer AND s.id = p_sale_id
+    AND s.status = 'COMPLETED';
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  -- What was paid for the sale, less what ቀሪ እቃ refunds gave back already.
+  SELECT COALESCE(SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'CASH'),
+           CASE WHEN count(*) = 0 AND v_sale.payment_method = 'CASH' THEN v_sale.total_minor_units ELSE 0 END),
+         COALESCE(SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'BANK'),
+           CASE WHEN count(*) = 0 AND v_sale.payment_method = 'BANK' THEN v_sale.total_minor_units ELSE 0 END),
+         COALESCE(SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'LOAN'),
+           CASE WHEN count(*) = 0 AND v_sale.payment_method = 'LOAN' THEN v_sale.total_minor_units ELSE 0 END)
+    INTO v_cash, v_bank, v_loan
+  FROM public.sale_payments sp
+  WHERE sp.customer_id = p_customer AND sp.sale_id = p_sale_id;
+  SELECT v_cash - COALESCE(SUM(pk.refund_minor_units) FILTER (WHERE pk.refund_method = 'CASH'), 0),
+         v_bank - COALESCE(SUM(pk.refund_minor_units) FILTER (WHERE pk.refund_method = 'BANK'), 0)
+    INTO v_cash, v_bank
+  FROM public.sale_pickups pk
+  WHERE pk.customer_id = p_customer AND pk.sale_id = p_sale_id AND pk.kind = 'CANCEL';
+  -- Plus what the customer repaid beyond the debt that survives the void
+  -- (owner decision 2026-12-13).
+  IF v_loan > 0 AND v_sale.credit_customer_id IS NOT NULL THEN
+    repaid := public.pos_void_repaid(p_customer, p_sale_id);
+  END IF;
+  total := GREATEST(v_cash + v_bank + repaid, 0);
+  cash := LEAST(GREATEST(v_cash + repaid, 0), total);
+  -- What the account has to be charged to be right again: the repaid money
+  -- that goes back, or money given back earlier for goods never paid.
+  account := GREATEST(repaid, -(v_cash + v_bank));
+END;
+$$;
+
 CREATE FUNCTION public.pos_void_refund_amount(p_customer uuid, p_sale_id text) RETURNS bigint
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+  SELECT m.total FROM public.pos_void_money(p_customer, p_sale_id) m;
+$$;
+
+CREATE FUNCTION public.pos_void_repaid(p_customer uuid, p_sale_id text) RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -13673,7 +13613,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_void_sale(p_customer uuid, p_user text, p_sale_id text, p_reason text) RETURNS void
+CREATE FUNCTION public.pos_void_sale(p_customer uuid, p_user text, p_sale_id text, p_reason text, p_refund jsonb DEFAULT NULL::jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -13682,12 +13622,15 @@ BEGIN
     pg_catalog.hashtextextended(p_customer::text, 741852963));
 
   -- Owner decision 2026-12-13: what the customer already repaid beyond the
-  -- debt that survives this void is refunded (the owner confirmed it on the
-  -- till or in the browser before calling).
-  PERFORM public.pos_refund_for_void(p_customer, p_user, p_sale_id);
+  -- debt that survives this void is refunded, with what they paid at the sale.
+  PERFORM public.pos_refund_for_void(p_customer, p_user, p_sale_id, p_refund);
 
   PERFORM public.pos_void_sale_credit_base(
     p_customer, p_user, p_sale_id, p_reason);
+
+  UPDATE public.sales
+     SET voided_at = public.pos_void_time(p_refund, created_at)
+   WHERE customer_id = p_customer AND id = p_sale_id;
 
   -- PK-02: the warehouse must not pick a voided sale.
   PERFORM public.pos_cancel_sale_picklists(p_customer, p_sale_id, p_user);
@@ -14372,6 +14315,7 @@ CREATE TABLE public.bulk_order_payments (
     received_at timestamp with time zone DEFAULT now() NOT NULL,
     group_id text,
     bank_name text,
+    shift_id text,
     CONSTRAINT bulk_order_payments_amount_minor_units_check CHECK ((amount_minor_units > 0)),
     CONSTRAINT bulk_order_payments_items_part_minor_units_check CHECK ((items_part_minor_units >= 0)),
     CONSTRAINT bulk_order_payments_kind_check CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text]))),
@@ -14800,7 +14744,8 @@ CREATE TABLE public.sale_pickups (
     received_at timestamp with time zone DEFAULT now() NOT NULL,
     bank_name text,
     CONSTRAINT sale_pickups_kind_check CHECK ((kind = ANY (ARRAY['PICKUP'::text, 'CANCEL'::text]))),
-    CONSTRAINT sale_pickups_quantity_milliunits_check CHECK ((quantity_milliunits > 0)),
+    -- The bank part of a line refunded both ways is a row without goods.
+    CONSTRAINT sale_pickups_quantity_milliunits_check CHECK (((quantity_milliunits > 0) OR ((quantity_milliunits = 0) AND (kind = 'CANCEL'::text) AND (refund_minor_units > 0)))),
     CONSTRAINT sale_pickups_refund_method_check CHECK ((refund_method = ANY (ARRAY['CASH'::text, 'BANK'::text, 'LOAN'::text]))),
     CONSTRAINT sale_pickups_refund_minor_units_check CHECK ((refund_minor_units >= 0))
 );
@@ -14831,50 +14776,12 @@ CREATE TABLE public.sales (
     credit_customer_id text,
     collect_later boolean DEFAULT false NOT NULL,
     edited_at timestamp with time zone,
-    edit_count integer DEFAULT 0 NOT NULL
+    edit_count integer DEFAULT 0 NOT NULL,
+    refund_cash_minor_units bigint DEFAULT 0 NOT NULL,
+    refund_bank_minor_units bigint DEFAULT 0 NOT NULL,
+    refund_bank_name text,
+    CONSTRAINT sales_refund_check CHECK (((refund_cash_minor_units >= 0) AND (refund_bank_minor_units >= 0)))
 );
-
-CREATE VIEW public.pos_drawer_moves WITH (security_invoker='true') AS
- SELECT s.customer_id,
-    s.created_at,
-    (COALESCE(( SELECT sum(sp.amount_minor_units) AS sum
-           FROM public.sale_payments sp
-          WHERE ((sp.customer_id = s.customer_id) AND (sp.sale_id = s.id) AND (sp.method = 'CASH'::text))), (
-        CASE
-            WHEN (s.payment_method = 'CASH'::text) THEN s.total_minor_units
-            ELSE (0)::bigint
-        END)::numeric))::bigint AS amount
-   FROM public.sales s
-  WHERE ((s.status = 'COMPLETED'::text) AND (s.payment_method <> 'LOAN'::text) AND (NOT (EXISTS ( SELECT 1
-           FROM public.pos_users u
-          WHERE ((u.customer_id = s.customer_id) AND (u.id = s.cashier_id) AND u.is_demo)))))
-UNION ALL
- SELECT cr.customer_id,
-    cr.created_at,
-    cr.cash_minor_units AS amount
-   FROM public.credit_repayments cr
-  WHERE (NOT (EXISTS ( SELECT 1
-           FROM public.pos_users u
-          WHERE ((u.customer_id = cr.customer_id) AND (u.id = cr.created_by) AND u.is_demo))))
-UNION ALL
- SELECT pk.customer_id,
-    pk.created_at,
-    (- pk.refund_minor_units) AS amount
-   FROM (public.sale_pickups pk
-     JOIN public.sales cs ON (((cs.customer_id = pk.customer_id) AND (cs.id = pk.sale_id))))
-  WHERE ((pk.kind = 'CANCEL'::text) AND (pk.refund_method = 'CASH'::text) AND (cs.status = 'COMPLETED'::text))
-UNION ALL
- SELECT cm.customer_id,
-    cm.created_at,
-        CASE
-            WHEN (cm.type = 'DEPOSIT'::text) THEN cm.amount_minor_units
-            WHEN (cm.type = ANY (ARRAY['WITHDRAWAL'::text, 'EXPENSE'::text])) THEN (- cm.amount_minor_units)
-            ELSE (0)::bigint
-        END AS amount
-   FROM public.cash_movements cm
-  WHERE ((cm.void_status IS DISTINCT FROM 'APPROVED'::text) AND (NOT (EXISTS ( SELECT 1
-           FROM public.pos_users u
-          WHERE ((u.customer_id = cm.customer_id) AND (u.id = cm.user_id) AND u.is_demo)))));
 
 CREATE TABLE public.pos_products (
     id text NOT NULL,
@@ -15073,8 +14980,90 @@ CREATE TABLE public.sale_revisions (
     after_json jsonb NOT NULL,
     note text,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    refund_cash_minor_units bigint DEFAULT 0 NOT NULL,
+    refund_bank_minor_units bigint DEFAULT 0 NOT NULL,
+    refund_bank_name text,
+    refund_shift_id text,
+    CONSTRAINT sale_revisions_refund_check CHECK (((refund_cash_minor_units >= 0) AND (refund_bank_minor_units >= 0))),
     CONSTRAINT sale_revisions_kind_check CHECK ((kind = ANY (ARRAY['ITEMS'::text, 'PAYMENTS'::text, 'RETURN'::text])))
 );
+
+-- Every money move of the shop, one row each, in the drawer (cash) or a bank
+-- (bank). A sale stays on its day with what was paid; money given back leaves
+-- on the day it was given.
+CREATE VIEW public.pos_drawer_moves WITH (security_invoker='true') AS
+ SELECT s.customer_id, s.shift_id, s.created_at, 'SALE'::text AS kind,
+        (COALESCE((SELECT sum(sp.amount_minor_units) FROM public.sale_payments sp
+             WHERE sp.customer_id = s.customer_id AND sp.sale_id = s.id AND sp.method = 'CASH'),
+           CASE WHEN s.payment_method = 'CASH' THEN s.total_minor_units ELSE 0 END)
+         - COALESCE((SELECT sum(c.delta_minor_units) FROM public.sale_payment_changes c
+             JOIN public.sale_revisions r
+               ON r.customer_id = c.customer_id AND r.id = c.revision_id AND r.kind = 'RETURN'
+             WHERE c.customer_id = s.customer_id AND c.sale_id = s.id AND c.method = 'CASH'), 0))::bigint AS cash,
+        (COALESCE((SELECT sum(sp.amount_minor_units) FROM public.sale_payments sp
+             WHERE sp.customer_id = s.customer_id AND sp.sale_id = s.id AND sp.method = 'BANK'),
+           CASE WHEN s.payment_method = 'BANK' THEN s.total_minor_units ELSE 0 END)
+         - COALESCE((SELECT sum(c.delta_minor_units) FROM public.sale_payment_changes c
+             JOIN public.sale_revisions r
+               ON r.customer_id = c.customer_id AND r.id = c.revision_id AND r.kind = 'RETURN'
+             WHERE c.customer_id = s.customer_id AND c.sale_id = s.id AND c.method = 'BANK'), 0))::bigint AS bank
+   FROM public.sales s
+  WHERE s.status IN ('COMPLETED', 'VOIDED')
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+UNION ALL
+ SELECT s.customer_id, COALESCE(s.voided_shift_id, s.shift_id), s.voided_at, 'VOID',
+        -s.refund_cash_minor_units, -s.refund_bank_minor_units
+   FROM public.sales s
+  WHERE s.status = 'VOIDED'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+UNION ALL
+ SELECT r.customer_id, COALESCE(r.refund_shift_id, s.shift_id), r.edited_at, 'RETURN',
+        -r.refund_cash_minor_units, -r.refund_bank_minor_units
+   FROM public.sale_revisions r
+   JOIN public.sales s ON s.customer_id = r.customer_id AND s.id = r.sale_id
+  WHERE r.kind = 'RETURN'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+UNION ALL
+ SELECT pk.customer_id, COALESCE(pk.shift_id, s.shift_id), pk.created_at, 'CANCEL',
+        CASE WHEN pk.refund_method = 'CASH' THEN -pk.refund_minor_units ELSE 0 END,
+        CASE WHEN pk.refund_method = 'BANK' THEN -pk.refund_minor_units ELSE 0 END
+   FROM public.sale_pickups pk
+   JOIN public.sales s ON s.customer_id = pk.customer_id AND s.id = pk.sale_id
+  WHERE pk.kind = 'CANCEL'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+UNION ALL
+ SELECT bp.customer_id, bp.shift_id, bp.created_at, 'FAKTUR',
+        CASE WHEN bp.method = 'CASH' THEN -bp.amount_minor_units ELSE 0 END,
+        CASE WHEN bp.method = 'BANK' THEN -bp.amount_minor_units ELSE 0 END
+   FROM public.bulk_order_payments bp
+  WHERE bp.kind = 'REFUND'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = bp.customer_id AND u.id = bp.created_by AND u.is_demo)
+UNION ALL
+ -- A 'refund:' row only puts the customer's account right; its money is in the
+ -- VOID or RETURN above.
+ SELECT cr.customer_id, cr.shift_id, cr.created_at, 'REPAID',
+        cr.cash_minor_units, cr.bank_minor_units
+   FROM public.credit_repayments cr
+  WHERE cr.id NOT LIKE 'refund:%'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = cr.customer_id AND u.id = cr.created_by AND u.is_demo)
+UNION ALL
+ SELECT cm.customer_id, cm.shift_id, cm.created_at,
+        CASE WHEN cm.type = 'DEPOSIT' THEN 'DEPOSIT'
+             WHEN cm.type = 'WITHDRAWAL' AND cm.purpose = 'WORKERS_PAY' THEN 'WORKERS'
+             ELSE 'OUT' END,
+        CASE WHEN cm.type = 'DEPOSIT' THEN cm.amount_minor_units
+             ELSE -cm.amount_minor_units END, 0
+   FROM public.cash_movements cm
+  WHERE cm.type IN ('DEPOSIT', 'WITHDRAWAL', 'EXPENSE')
+    AND cm.void_status IS DISTINCT FROM 'APPROVED'
+    AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+          WHERE u.customer_id = cm.customer_id AND u.id = cm.user_id AND u.is_demo);
 
 CREATE TABLE public.salesman_adjustments (
     customer_id uuid NOT NULL,
@@ -16446,6 +16435,8 @@ REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.pos_cost_tracki
 -- Steps of a checked function; nobody calls them on their own.
 REVOKE ALL ON FUNCTION
   public.pos_refund_for_void,
+  public.pos_account_refund,
+  public.pos_bulk_order_refund,
   public.pos_sale_edit_apply_base,
   public.pos_pickup_cancel_core,
   public.pos_open_shift_unchecked,

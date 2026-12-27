@@ -280,6 +280,7 @@ class RegisterScreenState extends State<RegisterScreen>
       deps: _saleDeps,
       requestId: r.id,
       receiptNumber: r.sale?.receiptNumber ?? '',
+      sale: r.sale,
     )) {
       await loadData(silent: true);
     }
@@ -632,9 +633,9 @@ class RegisterScreenState extends State<RegisterScreen>
           if (day.workersPaid != 0)
             SummaryRow("Workers' pay", money(-day.workersPaid)),
           if (day.voidRefundsCash != 0)
-            SummaryRow('Refunds for voided sales', money(-day.voidRefundsCash)),
+            SummaryRow('Voided and returned', money(-day.voidRefundsCash)),
           if (day.cashRefunds != 0)
-            SummaryRow('ቀሪ እቃ refunds', money(-day.cashRefunds)),
+            SummaryRow('ቀሪ እቃ and faktur refunds', money(-day.cashRefunds)),
           if (day.cashPaymentChanges != 0)
             SummaryRow(
               'Cash changes from edits',
@@ -658,6 +659,16 @@ class RegisterScreenState extends State<RegisterScreen>
               fontFamily: AppDesign.fontBody,
             ),
           ),
+          if (day.bankRefunds != 0)
+            Text(
+              'Also ${formatMoney(day.bankRefunds)} refunded by bank, not from '
+              'the drawer',
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
         ],
       ),
     );

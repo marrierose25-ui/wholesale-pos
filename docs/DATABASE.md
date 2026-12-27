@@ -51,12 +51,29 @@ next to it.
 
 ## Drawer money
 
-Expected cash = opening + cash sales + cash in + loan money paid in cash − cash
-out (workers' pay too) − refunds in cash. Faktur payments and refunds are notes
-on the faktur and never move the drawer. A cash sale that is made and voided in
-the same shift counts for nothing: it was never in the cash sales, so it is not
-taken off either. `getShiftSummary`, `closeShift` and the server
-(`pos_expected_cash`) use the same rule.
+One list of money moves makes every drawer number: the day list, the shift
+summary, closing a shift and the check before workers' pay. On a device it is
+`_movesSql` in `sqflite_shift_repository.dart`, on the server the view
+`pos_drawer_moves`; both have the same kinds.
+
+| Kind | Day | Money |
+| --- | --- | --- |
+| `SALE` | of the sale | what was paid, also when it is voided or items come back later |
+| `VOID`, `RETURN` | the money went back | `sales.refund_*`, `sale_revisions.refund_*` |
+| `CANCEL` | the money went back | ቀሪ እቃ, `sale_pickups` with a refund |
+| `FAKTUR` | the money went back | `bulk_order_payments` of kind `REFUND` |
+| `REPAID` | the loan was paid | `credit_repayments` |
+| `DEPOSIT`, `OUT`, `WORKERS` | of the movement | `cash_movements` |
+
+Expected cash = opening + the cash of all of them. The bank part of a refund is
+counted beside it and never moves the drawer. A faktur payment is only a note
+and is not in the list; its cash refund is. An edit (not a return) corrects the
+sale on its own day.
+
+A refund by cash and bank of one ቀሪ እቃ line is two rows: the goods are in the
+first, the bank row has quantity 0. A `credit_repayments` row whose id starts
+with `refund:` only charges the customer's account with money they got back (a
+void of a repaid loan, returned goods that were on loan); the drawer skips it.
 
 ## Changing the schema
 

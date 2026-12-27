@@ -229,7 +229,7 @@ void main() {
     );
     expect(await PendingOwnerActions.load(db), isEmpty);
 
-    await sales.voidSale('sale-1', 'owner', 'back', refundConfirmed: true);
+    await sales.voidSale('sale-1', 'owner', 'back', refund: RefundWay.cash);
     await purchases.voidPurchase(bought.id, reason: 'x', userId: 'owner');
     expect(await state(), (stock: 20000, avg: 50000, pay: 0));
   });

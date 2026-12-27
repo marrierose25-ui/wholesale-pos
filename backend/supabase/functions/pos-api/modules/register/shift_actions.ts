@@ -142,6 +142,7 @@ export async function shiftSummary(db: any, ctx: Ctx, body: any) {
       deposits: Number(s.deposits ?? 0),
       withdrawals: Number(s.withdrawals ?? 0),
       cash_refunds: Number(s.cash_refunds ?? 0),
+      bank_refunds: Number(s.bank_refunds ?? 0),
       expected_cash: Number(s.expected_cash ?? 0),
     },
   });

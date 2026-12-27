@@ -375,7 +375,7 @@ void main() {
     await sales.saveSale(sale('a', 1));
     await sales.saveSale(sale('b', 2, waiting: 2));
     for (final id in const ['a', 'b']) {
-      await sales.voidSale(id, 'owner', 'x', refundConfirmed: true);
+      await sales.voidSale(id, 'owner', 'x', refund: RefundWay.cash);
     }
     final shift = (await SqfliteShiftRepository(db).getActiveShift())!;
     final summary = await SqfliteShiftRepository(db).getShiftSummary(shift);

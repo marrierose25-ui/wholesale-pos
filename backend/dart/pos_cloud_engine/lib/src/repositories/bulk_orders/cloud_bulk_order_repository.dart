@@ -85,12 +85,14 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
   }) async {
     await _api.call('save_bulk_order', {
       'bulk_order': order.toMap(),
       'lines': [for (final line in order.lines) line.toMap()],
       if (refundMethod != null) 'refund_method': refundMethod,
+      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
       'bank_name': ?bankName,
     });
   }
@@ -259,6 +261,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) async {
@@ -270,6 +273,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
             {'line_id': entry.key, 'quantity_milliunits': entry.value},
         ],
       if (refundMethod != null) 'refund_method': refundMethod,
+      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
       'bank_name': ?bankName,
     });
   }

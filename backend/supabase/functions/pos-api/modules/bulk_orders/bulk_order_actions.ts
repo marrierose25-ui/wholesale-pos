@@ -138,6 +138,8 @@ export async function saveBulkOrder(db: any, ctx: Ctx, body: any) {
   if (refundMethod) {
     payload.refund_method = refundMethod;
     payload.bank_name = str(body?.bank_name) || null;
+    payload.refund_cash_minor =
+      Math.trunc(Number(body?.refund_cash_minor ?? 0)) || 0;
   }
   const { error } = await db.rpc("pos_bulk_order_save_core", {
     p_customer: ctx.customerId,
@@ -262,6 +264,7 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
     p_lines: lines,
     p_refund_method: refundMethod || null,
     p_refund_bank: str(body?.bank_name) || null,
+    p_refund_cash: Math.trunc(Number(body?.refund_cash_minor ?? 0)) || 0,
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true });

@@ -8,7 +8,7 @@ import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/shell/refreshable_tab.dart';
-import '../../core/payments/bank_picker.dart';
+import '../../core/payments/money_back.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
@@ -815,16 +815,6 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     });
   }
 
-  /// What taking [milli] of [line] off the faktur is worth, workers' part
-  /// included, the way the faktur itself counts it.
-  int _worth(BulkOrderLine line, int milli) {
-    int value(int qty) =>
-        (qty * line.unitPriceMinorUnits + 500) ~/ 1000 +
-        (qty * line.workersPriceMinorUnits + 500) ~/ 1000;
-    final active = BulkOrderMath.activeQty(line);
-    return value(active) - value(active - milli);
-  }
-
   /// Gives the money back and puts the goods back in stock, for all the items
   /// left or only the chosen ones.
   Future<void> _refund() async {
@@ -840,8 +830,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       for (final l in lines)
         l.id: TextEditingController(text: _q(chosen ? _value(l) : _left(l))),
     };
-    final bankChoice = BankChoice();
-    var method = 'CASH';
+    final choice = MoneyBackChoice();
     var quantities = <String, int>{};
     var worth = 0;
     final go = await showDialog<bool>(
@@ -856,10 +845,10 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                     .clamp(0, _left(l));
             if (milli == 0) continue;
             quantities[l.id] = milli;
-            worth += _worth(l, milli);
+            worth += BulkOrderMath.cancelValue(l, milli);
           }
           final restFits = worth <= _order.balance;
-          if (method == 'REST' && !restFits) method = 'CASH';
+          if (choice.method == 'REST' && !restFits) choice.method = 'CASH';
           return KitDialog(
             title: 'Refund ቀሪ እቃ',
             badge: StatusChip(_order.numberLabel, tone: StatusTone.blue),
@@ -900,27 +889,17 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
               SummaryRow('Value of the items', formatMoney(worth)),
               SummaryRow(
                 'Money back',
-                formatMoney(method == 'REST' ? 0 : worth),
+                formatMoney(choice.method == 'REST' ? 0 : worth),
                 bold: true,
               ),
               if (worth > 0) ...[
                 const SizedBox(height: 6),
-                const KitLabel('How?'),
-                ..._moneyBackWays(
-                  method: method,
-                  onSelect: (m) => setLocal(() => method = m),
-                  bankChoice: bankChoice,
-                  onBank: () => setLocal(() {}),
-                  cashSub: 'A note on the faktur; the Register stays the same',
+                MoneyBackPicker(
+                  choice: choice,
+                  total: worth,
+                  allowRest: restFits,
+                  onChanged: () => setLocal(() {}),
                 ),
-                if (restFits)
-                  _RefundWay(
-                    value: 'REST',
-                    selected: method == 'REST',
-                    label: 'No money back',
-                    sub: 'When the customer has not paid for them yet',
-                    onTap: () => setLocal(() => method = 'REST'),
-                  ),
               ],
             ],
             actions: [
@@ -934,7 +913,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 label: 'Refund',
                 onPressed:
                     quantities.isEmpty ||
-                        (worth > 0 && method == 'BANK' && bankChoice.missing)
+                        (worth > 0 && !choice.ready(worth))
                     ? null
                     : () async => Navigator.of(ctx).pop(true),
               ),
@@ -945,20 +924,22 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     );
     if (go != true || !mounted) return;
     setState(() => _busy = true);
+    final way = choice.way;
     final ok = await runAction<bool>(
       context,
       action: () async {
         await widget.repository.cancelLines(
           orderId: _order.id,
           quantitiesMilliunits: quantities,
-          refundMethod: worth > 0 ? method : null,
-          bankName: bankChoice.name,
+          refundMethod: worth > 0 ? way.method : null,
+          refundCashMinor: way.cashMinor,
+          bankName: way.bankName,
           userId: widget.currentUser.id,
         );
         return true;
       },
       successTitle: 'Refunded',
-      successDetail: (_) => worth > 0 && method != 'REST'
+      successDetail: (_) => worth > 0 && way.method != 'REST'
           ? 'Refund ${MoneyUtils.formatBr(worth)}'
           : 'Stock is back on the shelf',
       failTitle: 'Not refunded',
@@ -1138,100 +1119,6 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       ),
     );
   }
-}
-
-/// Cash or Bank for money that goes back, asking which bank.
-List<Widget> _moneyBackWays({
-  required String method,
-  required ValueChanged<String> onSelect,
-  required BankChoice bankChoice,
-  required VoidCallback onBank,
-  String cashSub = 'Money goes back from the drawer',
-}) => [
-  _RefundWay(
-    value: 'CASH',
-    selected: method == 'CASH',
-    label: 'Cash',
-    sub: cashSub,
-    onTap: () => onSelect('CASH'),
-  ),
-  _RefundWay(
-    value: 'BANK',
-    selected: method == 'BANK',
-    label: 'Bank',
-    sub: 'Money goes back by bank',
-    onTap: () => onSelect('BANK'),
-  ),
-  if (method == 'BANK') BankPicker(choice: bankChoice, onChanged: onBank),
-];
-
-/// One way to give money back; grey when [onTap] is null.
-class _RefundWay extends StatelessWidget {
-  final String value;
-  final bool selected;
-  final String label;
-  final String sub;
-  final VoidCallback? onTap;
-
-  const _RefundWay({
-    required this.value,
-    required this.selected,
-    required this.label,
-    required this.sub,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) => Opacity(
-    opacity: onTap == null ? 0.45 : 1,
-    child: InkWell(
-      key: ValueKey('pickup_refund_$value'),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(
-                selected
-                    ? CupertinoIcons.checkmark_circle_fill
-                    : CupertinoIcons.circle,
-                size: 22,
-                color: selected ? AppDesign.primary : AppDesign.textMuted,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: AppDesign.textStrong,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    style: AppDesign.body(
-                      color: AppDesign.textMuted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 String _orderKey(WaitingPickupOrder o) => [
@@ -1465,7 +1352,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
   /// Per-line quantity dialog shared by Send / Cancel / Swap. Steppers
   /// start at [start] and stop at [maxOf]; returns the non-zero map.
   Future<
-    ({Map<String, int> qty, String? storeId, String method, String? bankName})?
+    ({Map<String, int> qty, String? storeId, RefundWay way})?
   >
   _qtyDialog({
     required String title,
@@ -1495,13 +1382,14 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     };
     final initialRefund = refund ? _previewRefund(initialQty) : 0;
     final hasLoan = refund && _order.loanMinorUnits > 0;
-    var method =
-        hasLoan &&
-            initialRefund > 0 &&
-            initialRefund <= _order.loanAvailableMinorUnits
-        ? 'LOAN'
-        : 'CASH';
-    final bankChoice = BankChoice();
+    final choice = MoneyBackChoice(
+      method:
+          hasLoan &&
+              initialRefund > 0 &&
+              initialRefund <= _order.loanAvailableMinorUnits
+          ? 'LOAN'
+          : 'CASH',
+    );
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1522,7 +1410,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
               hasLoan &&
               refundMinor > 0 &&
               refundMinor <= _order.loanAvailableMinorUnits;
-          if (method == 'LOAN' && !loanFits) method = 'CASH';
+          if (choice.method == 'LOAN' && !loanFits) choice.method = 'CASH';
 
           return KitDialog(
             title: title,
@@ -1584,25 +1472,13 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                const KitLabel('How?'),
-                ..._moneyBackWays(
-                  method: method,
-                  onSelect: (m) => setLocal(() => method = m),
-                  bankChoice: bankChoice,
-                  onBank: () => setLocal(() {}),
+                MoneyBackPicker(
+                  choice: choice,
+                  total: refundMinor,
+                  loanMinor: hasLoan ? _order.loanMinorUnits : 0,
+                  loanFits: loanFits,
+                  onChanged: () => setLocal(() {}),
                 ),
-                if (hasLoan)
-                  _RefundWay(
-                    value: 'LOAN',
-                    selected: method == 'LOAN',
-                    label: 'Off the loan',
-                    sub: 'This sale has a loan of '
-                        '${formatMoney(_order.loanMinorUnits)}. '
-                        'No money goes back.',
-                    onTap: loanFits
-                        ? () => setLocal(() => method = 'LOAN')
-                        : null,
-                  ),
               ],
               if (invalid)
                 Padding(
@@ -1633,7 +1509,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                     invalid ||
                         map.isEmpty ||
                         (pickStore && storeId == null) ||
-                        (refund && method == 'BANK' && bankChoice.missing)
+                        (refund && !choice.ready(refundMinor))
                     ? null
                     : () async => Navigator.of(ctx).pop(true),
               ),
@@ -1655,8 +1531,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     return (
       qty: map,
       storeId: storeId,
-      method: method,
-      bankName: bankChoice.name,
+      way: choice.way,
     );
   }
 
@@ -1704,8 +1579,9 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       action: () => widget.repository.cancelRemainder(
         saleId: _order.saleId,
         cancelMilliunits: picked.qty,
-        refundMethod: picked.method,
-        bankName: picked.bankName,
+        refundMethod: picked.way.method,
+        refundCashMinor: picked.way.cashMinor,
+        bankName: picked.way.bankName,
         userId: widget.currentUser.id,
       ),
       successTitle: 'Refunded',
@@ -2139,7 +2015,9 @@ class PickupHistoryCard extends StatelessWidget {
                         Text(
                           '${row.kind == 'CANCEL' ? 'Cancelled' : 'Handed over'} '
                           '${nameOf(row.saleItemId)} '
-                          '${qtyOf(row.saleItemId, row.quantityMilliunits)}'
+                          // The bank part of a refund that was paid both ways
+                          // is a row without goods.
+                          '${row.quantityMilliunits > 0 ? qtyOf(row.saleItemId, row.quantityMilliunits) : ''}'
                           '${row.refundMinorUnits > 0 ? ' · refund ${formatMoney(row.refundMinorUnits)} ${_method(row)}' : ''}',
                           style: TextStyle(
                             color: AppDesign.textStrong,

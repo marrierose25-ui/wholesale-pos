@@ -230,13 +230,13 @@ SELECT pg_temp.expect_error('S6c cashier approve refused',
 --     catalog rather than SET ROLE, which cannot run inside a transaction.
 SELECT pg_temp.expect_true('S6d no anon/auth EXECUTE',
   NOT has_function_privilege('anon',
-      'public.pos_void_sale(uuid,text,text,text)', 'EXECUTE')
+      'public.pos_void_sale(uuid,text,text,text,jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated',
-      'public.pos_void_sale(uuid,text,text,text)', 'EXECUTE')
+      'public.pos_void_sale(uuid,text,text,text,jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('anon',
-      'public.pos_approve_void(uuid,text,text)', 'EXECUTE')
+      'public.pos_approve_void(uuid,text,text,jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated',
-      'public.pos_approve_void(uuid,text,text)', 'EXECUTE'),
+      'public.pos_approve_void(uuid,text,text,jsonb)', 'EXECUTE'),
   'pos_void_sale/pos_approve_void not executable by anon/authenticated');
 
 -- ================================================================ final ====

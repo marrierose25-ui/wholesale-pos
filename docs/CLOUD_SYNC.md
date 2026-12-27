@@ -117,8 +117,11 @@ online.
   **Home/Giveaway** (`giveaway`) needs a reason; what is paid on top is its
   total, never a loan, and it can not be edited. The server holds both to it, whatever a device sends.
 - **Customer numbers** are given by the server and never used again.
-- **Void of a loan sale that was partly paid back:** the server writes a refund
-  (`refund:<sale id>`) and asks for a yes first.
+- **Refunds** keep their way (cash, bank with its name, or both) and the day the
+  device gave them. The server works out the amount itself. A void of a loan sale
+  that was partly paid back is refused until the owner says how it goes back;
+  the server then charges the account (`refund:<sale id>`, or
+  `refund:<revision id>` for returned goods that were on loan).
 - **A sale's warehouse list follows the sale.** The sale decides the amount
   (`pos_fit_sale_lines`, after every edit and every list message), the warehouse
   what was given; neither overwrites the other. An item that left the sale keeps

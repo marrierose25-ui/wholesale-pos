@@ -552,9 +552,14 @@ SELECT pg_temp.expect_true('3.7e setup: debtor is settled',
 -- 3.7e: voiding the settled sale refunds everything the customer paid
 -- (5000: surviving debt is 0), on the owner's open shift, and the balance
 -- returns to zero instead of going negative.
+SELECT pg_temp.expect_error('3.7e the owner has to say how it goes back',
+  $q$SELECT public.pos_void_sale(
+       '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
+       'wrong entry')$q$,
+  'REFUND_REQUIRED: 5000');
 SELECT public.pos_void_sale(
   '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
-  'wrong entry');
+  'wrong entry', '{"method":"CASH"}');
 SELECT pg_temp.expect_true('3.7e void refunds what was repaid',
   (SELECT status FROM public.sales
     WHERE customer_id = '66666666-6666-6666-6666-666666666666'

@@ -192,6 +192,16 @@ abstract final class BulkOrderMath {
   /// cancel — must be refunded before the change is accepted.
   static int refundNeeded(BulkOrderTotals totals) => totals.overpaid;
 
+  /// What taking [milli] of [line] off the faktur is worth, workers' part
+  /// included, the way the faktur itself counts it.
+  static int cancelValue(BulkOrderLine line, int milli) {
+    int value(int qty) =>
+        (qty * line.unitPriceMinorUnits + 500) ~/ 1000 +
+        (qty * line.workersPriceMinorUnits + 500) ~/ 1000;
+    final active = activeQty(line);
+    return value(active) - value(active - milli);
+  }
+
   /// NONE / PARTIAL / TAKEN across the order's live lines. A line whose rest
   /// is left for pickup counts as fulfilled in step terms.
   static String fulfilment(BulkOrder order) {

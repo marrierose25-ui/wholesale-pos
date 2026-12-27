@@ -425,12 +425,32 @@ void main() {
       await frames(tester);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
       await frames(tester, 40);
+      // Cash comes out of the drawer, so without one nothing happens.
+      expect(find.textContaining('Open the register first'), findsOneWidget);
+      expect((await bulk.get('order')).payments, isEmpty);
+      expect(await stock(), before);
+      final shifts = SqfliteShiftRepository(db);
+      final shift = await shifts.ensureActiveShift('owner');
+      await tester.tap(find.text('OK'));
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('faktur_refund')));
+      await frames(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '5',
+      );
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
+      await frames(tester, 40);
       var order = await bulk.get('order');
       expect(order.payments.single.amountMinorUnits, 5 * 5000);
       expect(order.payments.single.method, 'CASH');
       expect((order.totals.paid, order.balance), (0, 45 * 5000));
-      // The drawer never hears of it; no shift is open at all.
-      expect(await db.query('shifts'), isEmpty);
+      // Cash given back leaves the drawer.
+      expect(
+        (await shifts.getShiftSummary(shift))['expected_cash'],
+        shift.openingCashMinorUnits - 5 * 5000,
+      );
       // The result card closes by itself.
       await frames(tester, 60);
       await tester.tap(find.byKey(const Key('faktur_refund')));

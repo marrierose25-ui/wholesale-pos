@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -6,7 +8,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/feedback/feedback.dart';
-import '../../core/payments/bank_picker.dart';
+import '../../core/payments/money_back.dart';
 import '../../core/pickers/pickers.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -463,7 +465,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   // ------------------------------------------------------------ save -----
-  Future<void> _save({String? refundMethod, String? bankName}) async {
+  Future<void> _save({RefundWay? refund}) async {
     if (_front.text.trim().isNotEmpty &&
         MoneyUtils.stringToMinorUnits(_front.text) == null) {
       await showResult(context, ok: false, title: 'Faktur not saved',
@@ -474,7 +476,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final isNew = _order == null;
     // Prices are fixed on create; the below-cost confirm only applies
     // when the owner changes a price on an existing faktur.
-    if (!isNew && _isOwner && refundMethod == null) {
+    if (!isNew && _isOwner && refund == null) {
       final belowCost = <String>[];
       for (final e in _lines) {
         final product = e.product;
@@ -503,17 +505,25 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       await widget.repository.save(
         order: order,
         userId: widget.currentUser.id,
-        refundMethod: refundMethod,
-        bankName: bankName,
+        refundMethod: refund?.method,
+        refundCashMinor: refund?.cashMinor ?? 0,
+        bankName: refund?.bankName,
       );
     } catch (e) {
       if (!mounted) return;
       final msg = friendlyError(e);
-      if (refundMethod == null && msg.contains('Refund needed')) {
-        final way = await _askRefundMethod(msg);
-        if (way != null && mounted) {
-          await _save(refundMethod: way.method, bankName: way.bankName);
-        }
+      if (refund == null && msg.contains('Refund needed')) {
+        final paid = _order!.totals.paid;
+        final way = await askMoneyBack(
+          context,
+          title: 'Refund needed',
+          message:
+              'The customer paid ${MoneyUtils.formatBr(paid)} and the faktur '
+              'is now less than that.',
+          total: BulkOrderMath.refundNeeded(order.totals),
+          confirmLabel: 'Save and refund',
+        );
+        if (way != null && mounted) await _save(refund: way);
         return;
       }
       await showResult(
@@ -560,60 +570,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       );
       if (mounted) await _reload();
     }
-  }
-
-  Future<({String method, String? bankName})?> _askRefundMethod(
-    String message, {
-    bool allowRest = false,
-  }) {
-    final bankChoice = BankChoice();
-    return showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => KitDialog(
-        title: 'Refund needed',
-        body: [
-          Text(
-            message,
-            style: TextStyle(
-              color: AppDesign.textSecondary,
-              fontSize: 13.5,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const KitLabel('Give the money back by'),
-          BankPicker(choice: bankChoice, onChanged: () => setLocal(() {})),
-        ],
-        actions: [
-          BusyButton(
-            label: 'Back',
-            style: BusyButtonStyle.outline,
-            onPressed: () async => Navigator.of(ctx).pop(),
-          ),
-          if (allowRest)
-            BusyButton(
-              label: 'No money back',
-              onPressed: () async => Navigator.of(ctx).pop((method: 'REST', bankName: null)),
-            ),
-          BusyButton(
-            label: 'Bank',
-            style: BusyButtonStyle.blue,
-            onPressed: bankChoice.missing
-                ? null
-                : () async => Navigator.of(
-                    ctx,
-                  ).pop((method: 'BANK', bankName: bankChoice.name)),
-          ),
-          BusyButton(
-            label: 'Cash',
-            onPressed: () async =>
-                Navigator.of(ctx).pop((method: 'CASH', bankName: null)),
-          ),
-        ],
-        ),
-      ),
-    );
   }
 
   // ------------------------------------------------------- order actions --
@@ -735,13 +691,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   Future<bool> _cancelWithRefund({
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
+    required int moneyBack,
     bool allowRest = false,
   }) async {
-    Future<void> call([({String method, String? bankName})? way]) =>
+    Future<void> call([RefundWay? way]) =>
         widget.repository.cancelLines(
       orderId: orderId,
       quantitiesMilliunits: quantitiesMilliunits,
       refundMethod: way?.method,
+      refundCashMinor: way?.cashMinor ?? 0,
       bankName: way?.bankName,
       userId: widget.currentUser.id,
     );
@@ -760,7 +718,13 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         );
         return false;
       }
-      final way = await _askRefundMethod(msg, allowRest: allowRest);
+      final way = await askMoneyBack(
+        context,
+        title: 'Refund needed',
+        message: 'This money goes back to the customer.',
+        total: moneyBack,
+        allowRest: allowRest,
+      );
       if (way == null || !mounted) return false;
       try {
         await call(way);
@@ -788,7 +752,18 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       danger: true,
     );
     if (!ok || !mounted) return;
-    final done = await _cancelWithRefund(orderId: order.id);
+    final value = order.lines
+        .where((l) => !l.isDeleted)
+        .fold<int>(
+          0,
+          (sum, l) =>
+              sum +
+              BulkOrderMath.cancelValue(l, BulkOrderMath.untaken(l, order.takes)),
+        );
+    final done = await _cancelWithRefund(
+      orderId: order.id,
+      moneyBack: min(value, order.totals.paid),
+    );
     if (done && mounted) {
       await showResult(
         context,
@@ -814,10 +789,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           '${line.unitLabel ?? ''} not taken yet',
       confirmLabel: 'Cancel quantity',
       onConfirm: (milli) async {
+        final value = BulkOrderMath.cancelValue(line, milli);
         final done = await _cancelWithRefund(
           orderId: order.id,
           quantitiesMilliunits: {line.id: milli},
-          allowRest: ((milli * line.unitPriceMinorUnits + 500) ~/ 1000 + (milli * line.workersPriceMinorUnits + 500) ~/ 1000) <= order.balance,
+          // ቀሪ እቃ goods are sold already: their whole value goes back.
+          moneyBack: BulkOrderMath.isLeftForPickup(line, order.takes)
+              ? value
+              : min(value, order.totals.paid),
+          allowRest: value <= order.balance,
         );
         if (done && mounted) {
           await showResult(

@@ -32,6 +32,7 @@ class _FakeBulk implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
   }) async {
     saved = order;
@@ -148,6 +149,7 @@ class _FakeBulk implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
     String? bankName,
     required String userId,
   }) async {
@@ -520,6 +522,8 @@ void main() {
 
     expect(find.text('Refund needed'), findsOneWidget);
     await tester.tap(find.text('Cash').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('money_back_confirm')));
     await tester.pumpAndSettle();
 
     expect(repo.cancelRefundMethods, [null, 'CASH']);

@@ -287,4 +287,23 @@ Deno.test("the list of a sale keeps its goods; an edit of the sale changes it", 
   tables.set("sale_items", [line("l-1", "flour", 7)]);
   await fitPicklistsToSale(db as any, ctx, "s-1");
   assertEquals(waiting(), ["3/3 bag", "0/4 bag"]);
+
+  // 3.5 cartons are asked as 175 kg; with some given it goes on in kg.
+  tables.get("pos_products")!.push({
+    id: "sugar",
+    customer_id: CID,
+    unit: "carton",
+    pack_units_json: '[{"unit":"kg","factor_milliunits":50000}]',
+  });
+  const sugar = (qty: number) => ({
+    ...line("l-3", "sugar", qty),
+    unit_factor_milliunits: 50000,
+  });
+  tables.set("sale_items", [line("l-1", "flour", 7), sugar(3.5)]);
+  await fitPicklistsToSale(db as any, ctx, "s-1");
+  assertEquals(waiting()[2], "0/175 kg");
+  tables.get("picklist_items")!.at(-1)!.taken_qty = 149;
+  tables.set("sale_items", [line("l-1", "flour", 7), sugar(5)]);
+  await fitPicklistsToSale(db as any, ctx, "s-1");
+  assertEquals(waiting()[2], "149/250 kg");
 });
