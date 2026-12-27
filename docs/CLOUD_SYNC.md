@@ -60,7 +60,8 @@ online.
 - **The server's row wins** on a device that has nothing unsent for it. Dates
   are not compared: a device with a fast clock would keep its own row for good.
 - **Every answer brings the server's row back**, also after a refusal
-  (`send_again`).
+  (`send_again`). A refused entry that arrives a second time, because its answer
+  got lost, brings them once more.
 - **A refused action is undone on its device** (`SyncPullApplier.undoRefused`):
   a sale or purchase edit, goods given or cancelled, a warehouse line, a
   faktur's goods. The entry stays in the refused list.

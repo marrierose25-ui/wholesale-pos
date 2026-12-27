@@ -617,6 +617,27 @@ BEGIN
       AND pos_customer_id = 'r4-replay' AND product_id = 'r4-prod'
       AND deleted_at IS NULL));
 END $$;
+-- A refused edit whose answer got lost comes a second time: the purchase must
+-- go out to the devices once more, though nothing changed.
+DO $$
+DECLARE p record; v_new timestamptz;
+BEGIN
+  SELECT * INTO p FROM public.direct_purchases LIMIT 1;
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     apply_status, received_at)
+  VALUES (p.customer_id, 'purchase_edit', 'lost-answer', 'UPSERT', 'fp-r4',
+    jsonb_build_object('purchase_id', p.id, 'lines', '[]'::jsonb),
+    'REJECTED', now() - interval '1 hour');
+  UPDATE public.sync_mirror SET received_at = now()
+   WHERE customer_id = p.customer_id AND entity_id = 'lost-answer';
+  SELECT received_at INTO v_new FROM public.direct_purchases
+   WHERE customer_id = p.customer_id AND id = p.id;
+  IF v_new <> now() OR v_new = p.received_at THEN
+    RAISE EXCEPTION 'the refused edit did not bring the purchase again';
+  END IF;
+END $$;
+
 -- Clean up this suite's tenant so later suites that truncate shared tables
 -- (void_invariants deletes all sales) start from a clean slate.
 DO $$

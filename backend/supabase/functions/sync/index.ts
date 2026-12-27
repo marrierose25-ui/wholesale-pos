@@ -623,6 +623,15 @@ async function push(
   // for any row whose staged device does not match it.
   async function applyStaged() {
     if (staged.length === 0) return;
+    // Refused before, but the answer got lost: while the device waited for it,
+    // the pull passed over the cloud's own rows, so they are sent once more.
+    const again = await db.from("sync_mirror")
+      .update({ received_at: new Date().toISOString() })
+      .eq("customer_id", auth.customerId)
+      .eq("apply_status", "REJECTED")
+      .in("entity_type", staged.map((s) => s.entityType))
+      .in("entity_id", staged.map((s) => s.entityId));
+    if (again.error) throw new Error(again.error.message);
     const { data, error } = await db.rpc("pos_sync_apply", {
       p_customer: auth.customerId,
       p_limit: Math.max(staged.length, 200),

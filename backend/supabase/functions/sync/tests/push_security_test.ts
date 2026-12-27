@@ -398,6 +398,40 @@ Deno.test("push: ordinary sale creation still flows through pos_sync_apply", asy
   }
 });
 
+Deno.test("push: a refused entry sent again brings the cloud's rows again", async () => {
+  const db = seededDb();
+  const row = (id: string, status: string) => ({
+    customer_id: "cust-1",
+    entity_type: "purchase_edit",
+    entity_id: id,
+    device_id: "fp-1",
+    apply_status: status,
+    apply_error: status === "REJECTED" ? "changed" : null,
+    received_at: "2026-01-01T00:00:00Z",
+  });
+  db.mirrorRows = [row("no", "REJECTED"), row("yes", "APPLIED")];
+  const res = await handleSyncRequest(
+    post({
+      action: "push",
+      license: await makeLicense(),
+      entries: ["no", "yes"].map((id) => ({
+        entryId: id,
+        entityType: "purchase_edit",
+        entityId: id,
+        operation: "upsert",
+        payload: {},
+      })),
+    }),
+    db,
+  );
+  await res.json();
+  const [no, yes] = db.mirrorRows;
+  if (
+    no.received_at === "2026-01-01T00:00:00Z" || // sends the rows again
+    yes.received_at !== "2026-01-01T00:00:00Z"
+  ) throw new Error(JSON.stringify({ no, yes }));
+});
+
 Deno.test("push: inventory conflict remains deferred, never applied", async () => {
   const db = seededDb();
   db.applyVerdicts.set("sale-conflict", {

@@ -15517,7 +15517,7 @@ CREATE TRIGGER salesman_items_name_batch BEFORE INSERT ON public.salesman_items 
 
 CREATE TRIGGER salesman_sales_assign_no BEFORE INSERT OR UPDATE ON public.salesman_sales FOR EACH ROW EXECUTE FUNCTION public.pos_assign_salesman_sale_no();
 
-CREATE TRIGGER send_again AFTER UPDATE ON public.sync_mirror FOR EACH ROW WHEN (((new.apply_status <> 'PENDING'::text) AND (old.apply_status = 'PENDING'::text))) EXECUTE FUNCTION public.pos_send_again();
+CREATE TRIGGER send_again AFTER UPDATE ON public.sync_mirror FOR EACH ROW WHEN (((new.apply_status <> 'PENDING'::text) AND ((old.apply_status = 'PENDING'::text) OR ((new.apply_status = 'REJECTED'::text) AND (new.received_at <> old.received_at))))) EXECUTE FUNCTION public.pos_send_again();
 
 CREATE CONSTRAINT TRIGGER settle_short_fakturs AFTER UPDATE ON public.store_inventory DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.on_hand_milliunits > old.on_hand_milliunits)) EXECUTE FUNCTION public.pos_settle_short_fakturs();
 

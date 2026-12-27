@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/widgets.dart';
 
 /// Room to type in: a sideways phone with its keyboard open leaves about
@@ -31,7 +33,7 @@ class TypingRoom extends StatelessWidget {
           // was turned. It has room for that until it is done.
           child: TweenAnimationBuilder<double>(
             tween: Tween(end: tight ? 0 : keyboard),
-            duration: Duration(milliseconds: tight ? 100 : 0),
+            duration: Duration(milliseconds: tight || keyboard == 0 ? 100 : 0),
             child: ScrollConfiguration(
               behavior: scrolling,
               child: child ?? const SizedBox.shrink(),
@@ -39,7 +41,7 @@ class TypingRoom extends StatelessWidget {
             builder: (_, extra, app) {
               final height = tight
                   ? TypingRoom.lowest + extra
-                  : media.size.height;
+                  : max(media.size.height, TypingRoom.lowest + extra);
               return SizedBox(
                 height: height,
                 child: MediaQuery(

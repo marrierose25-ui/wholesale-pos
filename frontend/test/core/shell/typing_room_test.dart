@@ -71,6 +71,17 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+
+    // The turn may close the keyboard as well.
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(640, 340);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('a copy and paste menu survives turning the phone', (

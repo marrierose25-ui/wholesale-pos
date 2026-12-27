@@ -377,4 +377,55 @@ void main() {
     expect((await state()).stock, 20000);
     expect((await state()).pay, 0);
   });
+
+  test('a void made here follows an edit of the workers\' price elsewhere',
+      () async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    Future<void> edited(int no, int delta) => SyncPullApplier(db).apply(
+      SyncPullResult(
+        changes: {
+          'purchase_revisions': [
+            {
+              'id': 'rev-$no',
+              'purchase_id': bought.id,
+              'revision_no': no,
+              'old_lines_json': '[]',
+              'new_lines_json': '[]',
+              'old_store_id': 'st1',
+              'new_store_id': 'st1',
+              'edited_by': 'owner',
+              'created_at': now,
+            },
+          ],
+          'workers_pay_entries': [
+            {
+              'id': 'wp:pedit:rev-$no',
+              'kind': 'PURCHASE_EDIT',
+              'source_id': 'rev-$no',
+              'amount_minor_units': delta,
+              'created_by': 'owner',
+              'created_at': now,
+            },
+          ],
+        },
+      ),
+    );
+    Future<List<Object?>> voidRow() async => [
+      for (final r in await db.query(
+        'workers_pay_entries',
+        where: 'id = ?',
+        whereArgs: ['wp:pvoid:${bought.id}'],
+      ))
+        r['amount_minor_units'],
+    ];
+    await purchases.voidPurchase(bought.id, reason: 'x', userId: 'owner');
+    expect(await voidRow(), [-800]);
+    await edited(1, -300);
+    expect(await voidRow(), [-500]);
+    // No workers' price is left: the cloud writes no row for its void, so
+    // there is nothing that would correct the one of this device.
+    await edited(2, -500);
+    expect(await voidRow(), isEmpty);
+    expect((await state()).pay, 0);
+  });
 }

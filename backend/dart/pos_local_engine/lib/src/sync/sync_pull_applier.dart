@@ -3710,9 +3710,42 @@ class SyncPullApplier {
       await _save(txn, 'workers_pay_entries', incoming, (old) => {
         'amount_minor_units': incoming['amount_minor_units'],
       });
+      if (id.startsWith('wp:pedit:')) {
+        await _fitPurchaseVoidPay(txn, incoming['source_id'] as String?);
+      }
       count++;
     }
     return count;
+  }
+
+  /// A void made here did not know of edit [revisionId] of another device. When
+  /// that edit left no workers' pay, the cloud has no row for the void at all,
+  /// so this device works its own row out again.
+  Future<void> _fitPurchaseVoidPay(Transaction txn, String? revisionId) async {
+    final edit = await txn.query(
+      'purchase_revisions',
+      columns: ['purchase_id'],
+      where: 'id = ?',
+      whereArgs: [revisionId],
+    );
+    if (edit.isEmpty) return;
+    final purchaseId = edit.single['purchase_id'];
+    final own = ['wp:pvoid:$purchaseId'];
+    await txn.rawUpdate(
+      'UPDATE workers_pay_entries SET amount_minor_units = '
+      '(SELECT -COALESCE(SUM(w.amount_minor_units), 0) '
+      'FROM workers_pay_entries w '
+      "WHERE (w.kind = 'PURCHASE' AND w.source_id = ?1) "
+      "OR (w.kind = 'PURCHASE_EDIT' AND w.source_id IN "
+      '(SELECT id FROM purchase_revisions WHERE purchase_id = ?1))) '
+      'WHERE id = ?2',
+      [purchaseId, ...own],
+    );
+    await txn.delete(
+      'workers_pay_entries',
+      where: 'id = ? AND amount_minor_units = 0',
+      whereArgs: own,
+    );
   }
 
   /// Stock operation headers. DRAFT -> POSTED/CANCELLED is the only legal
