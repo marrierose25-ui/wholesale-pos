@@ -104,7 +104,9 @@ One Google client serves Windows and Android. Make it once:
 1. https://console.cloud.google.com : new project, then enable "Google Drive
    API".
 2. "Google Auth Platform": app name, support e-mail, audience External. Under
-   Data access add the scope `.../auth/drive.file`. Then Audience > **Publish
+   Branding give a public home page, privacy page and terms page, with their
+   domain under Authorized domains: without them Google keeps "Publish app"
+   grey. Under Data access add the scope `.../auth/drive.file`. Then Audience > **Publish
    app** (In production). In "Testing" every connection dies after 7 days.
 3. Clients > Create client > type **TVs and Limited Input devices**. Press
    Download JSON.

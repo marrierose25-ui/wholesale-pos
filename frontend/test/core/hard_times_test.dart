@@ -1,3 +1,7 @@
+// Whole weeks of real saves: a busy Windows runner's disk needs more than 30 s.
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
