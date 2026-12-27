@@ -224,7 +224,7 @@ class OwnerActionReconciler {
         continue; // stays pending; retried on the next pass
       }
       if (verdict == Verdict.confirmed) {
-        if (await _sendAgain(action.targetId)) confirmed.add(action.dedupeKey);
+        if (await _sendAgain(action)) confirmed.add(action.dedupeKey);
         continue;
       }
       if (verdict == Verdict.conflict) {
@@ -249,7 +249,7 @@ class OwnerActionReconciler {
         // authoritative state rather than trusting the error.
         verdict = await _assess(action);
         if (verdict == Verdict.confirmed) {
-          if (await _sendAgain(action.targetId)) {
+          if (await _sendAgain(action)) {
             confirmed.add(action.dedupeKey);
           }
         } else if (verdict == Verdict.conflict ||
@@ -278,13 +278,23 @@ class OwnerActionReconciler {
 
   /// Done in the cloud already, its answer got lost: while the entry waited, the
   /// pull passed over the cloud's row (its time, its name), so it comes again.
-  Future<bool> _sendAgain(String target) async {
+  Future<bool> _sendAgain(PendingOwnerAction action) async {
     try {
-      await api.call('send_again', {'id': target});
+      await api.call('send_again', {'id': await _rowToSend(action)});
       return true;
     } on CloudApiException {
       return false;
     }
+  }
+
+  /// A purchase by its own id: the cloud does not know this device's request
+  /// when somebody voided the purchase before it came.
+  Future<String> _rowToSend(PendingOwnerAction action) async {
+    if (!PendingOwnerActions.purchaseKinds.contains(action.kind)) {
+      return action.targetId;
+    }
+    final purchase = await _localPurchase(db, action);
+    return purchase?['id'] as String? ?? action.targetId;
   }
 
   /// The cloud decided otherwise. Every device must show the same, so what
@@ -292,7 +302,7 @@ class OwnerActionReconciler {
   /// False when that did not work out; the entry then waits.
   Future<bool> _settle(PendingOwnerAction action, String why) async {
     try {
-      var target = action.targetId;
+      final target = await _rowToSend(action);
       if (action.kind == PendingOwnerActions.approveVoid) {
         // Turned down on one device, approved on another: the goods and the
         // money went back, so the sale is voided.
@@ -309,7 +319,6 @@ class OwnerActionReconciler {
       if (action.kind == PendingOwnerActions.voidPurchase ||
           action.kind == PendingOwnerActions.approvePurchaseVoid) {
         undo = (await _localPurchase(db, action))?['id'] as String?;
-        target = undo ?? target;
       }
       await api.call('send_again', {'id': target});
       if (undo != null) {

@@ -5208,8 +5208,6 @@ DECLARE
   v_at_warehouse bigint;
   v_free        bigint;
   v_extra       bigint;
-  v_pi          record;
-  v_take        bigint;
 BEGIN
   IF v_method NOT IN ('CASH', 'BANK', 'LOAN') THEN
     RAISE EXCEPTION 'Invalid refund method.';
@@ -5451,31 +5449,7 @@ BEGIN
     -- same transaction. A line that reaches zero is tombstoned.
     v_extra := COALESCE((v_sel.value->>'from_warehouse')::bigint, 0);
     IF v_extra > 0 THEN
-      FOR v_pi IN
-        SELECT pi.id, pi.picklist_id, pi.pickup_milliunits
-        FROM public.picklist_items pi
-        JOIN public.picklists p ON p.id = pi.picklist_id
-        WHERE pi.customer_id = p_customer AND pi.sale_item_id = v_item_id
-          AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
-          AND pi.taken_qty = 0 AND pi.pickup_milliunits IS NOT NULL
-          AND pi.pickup_milliunits > 0
-        ORDER BY pi.updated_at ASC, pi.id ASC
-        FOR UPDATE OF pi
-      LOOP
-        EXIT WHEN v_extra <= 0;
-        v_take := LEAST(v_pi.pickup_milliunits, v_extra);
-        UPDATE public.picklist_items
-           SET pickup_milliunits = v_pi.pickup_milliunits - v_take,
-               deleted_at = CASE
-                 WHEN v_pi.pickup_milliunits - v_take = 0
-                   THEN v_now ELSE deleted_at END,
-               updated_at = v_now
-         WHERE customer_id = p_customer AND id = v_pi.id;
-        UPDATE public.picklists
-           SET updated_at = v_now
-         WHERE customer_id = p_customer AND id = v_pi.picklist_id;
-        v_extra := v_extra - v_take;
-      END LOOP;
+      v_extra := public.pos_take_off_warehouse(p_customer, v_item_id, v_extra);
       IF v_extra > 0 THEN
         RAISE EXCEPTION 'Cancellation exceeds the waiting quantity.';
       END IF;
@@ -5485,6 +5459,23 @@ BEGIN
     WHERE m.customer_id = p_customer AND m.sale_item_id = v_item_id
       AND m.kind = 'SALE_DEDUCTION' AND m.status = 'APPLIED'
     LIMIT 1;
+    -- A line that an edit added has no deduction of its own; the edit took
+    -- its goods.
+    IF NOT FOUND THEN
+      SELECT m.* INTO v_deduction
+      FROM public.sale_items si
+      JOIN public.sale_revisions r
+        ON r.customer_id = p_customer AND r.sale_id = si.sale_id
+      JOIN public.stock_movements m
+        ON m.customer_id = p_customer AND m.operation_id = r.id
+       AND m.product_id = si.product_id AND m.store_id = si.stock_store_id
+       AND m.kind = 'ADJUSTMENT_OUT' AND m.status = 'APPLIED'
+      WHERE si.customer_id = p_customer AND si.id = v_item_id
+        AND NOT EXISTS (SELECT 1 FROM public.stock_movements d
+          WHERE d.customer_id = p_customer AND d.sale_item_id = v_item_id
+            AND d.kind = 'SALE_DEDUCTION')
+      LIMIT 1;
+    END IF;
     IF FOUND THEN
       v_op_store := COALESCE(v_op_store, v_deduction.store_id);
       v_movements := v_movements || jsonb_build_object(
@@ -6868,6 +6859,245 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.pos_merge_sale_list_item(p_customer uuid, p_id text, p_payload jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_new jsonb := p_payload->'picklist_item';
+  v_old public.picklist_items%ROWTYPE;
+  v_sale text;
+  v_at timestamptz := COALESCE((v_new->>'updated_at')::timestamptz, now());
+  v_later boolean;
+  v_line text;
+  v_known boolean;
+  v_edit boolean;
+  v_asked bigint;
+  v_given bigint;
+BEGIN
+  SELECT * INTO v_old FROM public.picklist_items
+  WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
+  SELECT s.id, s.collect_later INTO v_sale, v_later FROM public.picklists l
+  JOIN public.sales s ON s.customer_id = l.customer_id AND s.id = l.sale_id
+  WHERE l.customer_id = p_customer
+    AND l.id = COALESCE(v_old.picklist_id, v_new->>'picklist_id');
+  v_line := COALESCE(NULLIF(v_new->>'sale_item_id', ''), v_old.sale_item_id,
+    CASE WHEN p_id LIKE 'auto:%' THEN substr(p_id, 6) END);
+  v_known := EXISTS (SELECT 1 FROM public.sale_items
+    WHERE customer_id = p_customer AND id = v_line AND sale_id = v_sale);
+  v_given := CASE
+    WHEN v_old.updated_at < v_at AND NOT p_payload ? 'sale_edit_id'
+      THEN COALESCE((v_new->>'taken_qty')::bigint, 0)
+    ELSE GREATEST(v_old.taken_qty, COALESCE((v_new->>'taken_qty')::bigint, 0)) END;
+  IF v_sale IS NOT NULL AND v_line IS NOT NULL AND NOT v_known THEN
+    -- The sale does not hold this item any more: only what was given stays.
+    RETURN v_new || jsonb_build_object(
+      'sale_item_id', NULL, 'taken_qty', v_given,
+      'requested_qty', CASE WHEN v_given > 0 THEN v_given
+        ELSE COALESCE(v_old.requested_qty, (v_new->>'requested_qty')::bigint) END,
+      'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'),
+      'deleted_at', CASE WHEN v_given = 0
+        THEN COALESCE(NULLIF(v_new->>'deleted_at', '')::timestamptz, now()) END);
+  END IF;
+  IF v_sale IS NULL OR v_later OR v_old.id IS NULL
+     OR COALESCE(v_old.pickup_milliunits, 0) > 0 THEN
+    RETURN v_new;
+  END IF;
+  -- The last edit of the sale says how much the list asks for, the warehouse
+  -- how much was given. Each may come from a device that did not know of the
+  -- other, so neither overwrites the other's number.
+  v_edit := EXISTS (
+    SELECT 1 FROM public.sale_revisions r
+    WHERE r.customer_id = p_customer AND r.sale_id = v_sale
+      AND r.id = p_payload->>'sale_edit_id'
+      AND NOT EXISTS (
+        SELECT 1 FROM public.sale_revisions x
+        WHERE x.customer_id = p_customer AND x.sale_id = v_sale
+          AND x.revision_no > r.revision_no AND x.kind <> 'PAYMENTS'));
+  IF v_edit THEN
+    v_asked := COALESCE((v_new->>'requested_qty')::bigint, 0);
+  ELSE
+    -- What a later message of the same device says instead of its edit; the
+    -- sale itself has the last word (pos_fit_sale_lines).
+    v_asked := GREATEST(v_old.requested_qty,
+      CASE WHEN v_known THEN (v_new->>'requested_qty')::bigint END);
+    v_new := v_new || jsonb_build_object(
+      'unit', v_old.unit,
+      'unit_price_minor_units', v_old.unit_price_minor_units,
+      'line_total_minor_units', v_old.line_total_minor_units,
+      'deleted_at', CASE WHEN v_old.updated_at < v_at AND NOT p_payload ? 'sale_edit_id'
+        THEN v_new->>'deleted_at' END);
+  END IF;
+  IF v_known AND p_payload ? 'sale_edit_id' THEN
+    v_new := v_new || jsonb_build_object('deleted_at', NULL);
+  END IF;
+  RETURN v_new || jsonb_build_object(
+    'taken_qty', v_given,
+    'requested_qty', GREATEST(v_asked, v_given),
+    'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'));
+END;
+$$;
+
+CREATE FUNCTION public.pos_fit_sale_list(p_customer uuid, p_list text) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+  -- A list says what its lines say; one without lines left is gone.
+  UPDATE public.picklists l SET
+    status = COALESCE(i.status, l.status),
+    deleted_at = CASE WHEN i.live = 0 THEN now() END,
+    updated_at = GREATEST(now(), l.updated_at + interval '1 microsecond')
+  FROM (SELECT count(*) FILTER (WHERE deleted_at IS NULL) AS live,
+          CASE
+            WHEN bool_and(taken_qty >= requested_qty)
+              FILTER (WHERE deleted_at IS NULL) THEN 'COMPLETED'
+            WHEN bool_or(taken_qty > 0)
+              FILTER (WHERE deleted_at IS NULL) THEN 'PARTIAL'
+            WHEN bool_or(deleted_at IS NULL) THEN 'PENDING' END AS status
+        FROM public.picklist_items
+        WHERE customer_id = p_customer AND picklist_id = p_list
+        HAVING count(*) > 0) i
+  WHERE l.customer_id = p_customer AND l.id = p_list AND l.deleted_at IS NULL
+    AND (l.status IS DISTINCT FROM i.status OR i.live = 0)
+    AND EXISTS (SELECT 1 FROM public.sales s
+      WHERE s.customer_id = p_customer AND s.id = l.sale_id);
+$$;
+
+CREATE FUNCTION public.pos_fit_sale_lines(p_customer uuid, p_sale text, p_line text DEFAULT NULL) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_line record;
+  v_row record;
+  v_left bigint;
+  v_want bigint;
+BEGIN
+  -- The open lists of a sale ask for what the sale holds and was not given yet.
+  -- A ቀሪ እቃ sale keeps its goods in ቀሪ እቃ and guards them there.
+  FOR v_line IN
+    SELECT si.id, si.unit_price_snapshot_minor_units AS price,
+           si.line_total_minor_units AS total, a.qty, a.unit
+    FROM public.sales s
+    JOIN public.sale_items si ON si.customer_id = s.customer_id AND si.sale_id = s.id
+    CROSS JOIN LATERAL public.pos_warehouse_ask(p_customer, si.id,
+      (si.billing_quantity_milliunits * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000) a
+    WHERE s.customer_id = p_customer AND s.id = p_sale AND NOT s.collect_later
+      AND s.status <> 'VOIDED' AND si.billing_quantity_milliunits > 0
+      AND (p_line IS NULL OR si.id = p_line)
+  LOOP
+    v_left := v_line.qty;
+    FOR v_row IN
+      SELECT pi.id, pi.picklist_id, pi.requested_qty, pi.taken_qty, pi.unit, o.open,
+             count(*) FILTER (WHERE o.open) OVER () AS opens,
+             sum(pi.taken_qty) OVER () AS given,
+             -- Goods given in another unit can not be compared: the picker decides.
+             bool_or(pi.taken_qty > 0 AND COALESCE(pi.unit, '')
+               <> COALESCE(v_line.unit, pi.unit, '')) OVER () AS other_unit,
+             row_number() OVER (ORDER BY o.open DESC, l.created_at, pi.id) AS nr
+      FROM public.picklists l
+      JOIN public.picklist_items pi
+        ON pi.customer_id = l.customer_id AND pi.picklist_id = l.id
+      CROSS JOIN LATERAL (SELECT l.status <> 'COMPLETED'
+        OR pi.taken_qty < pi.requested_qty AS open) o
+      WHERE l.customer_id = p_customer AND l.sale_id = p_sale
+        AND l.deleted_at IS NULL AND pi.deleted_at IS NULL
+        AND v_line.id = COALESCE(pi.sale_item_id,
+          CASE WHEN pi.id LIKE 'auto:%' THEN substr(pi.id, 6) END)
+      ORDER BY nr
+    LOOP
+      EXIT WHEN v_row.other_unit OR NOT v_row.open;
+      IF v_row.nr = 1 THEN
+        v_left := GREATEST(v_line.qty - v_row.given, 0);
+      END IF;
+      v_want := CASE WHEN v_row.nr = v_row.opens THEN v_left
+        ELSE LEAST(v_left, GREATEST(v_row.requested_qty - v_row.taken_qty, 0)) END;
+      v_left := v_left - v_want;
+      CONTINUE WHEN v_row.taken_qty + v_want = v_row.requested_qty
+        AND COALESCE(v_row.unit, '') = COALESCE(v_line.unit, v_row.unit, '');
+      UPDATE public.picklist_items SET
+        requested_qty = CASE WHEN v_row.taken_qty + v_want > 0
+          THEN v_row.taken_qty + v_want ELSE requested_qty END,
+        unit = COALESCE(v_line.unit, unit),
+        unit_price_minor_units = v_line.price,
+        line_total_minor_units = v_line.total,
+        deleted_at = CASE WHEN v_row.taken_qty + v_want = 0 THEN now() END,
+        updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+      WHERE customer_id = p_customer AND id = v_row.id;
+      PERFORM public.pos_fit_sale_list(p_customer, v_row.picklist_id);
+    END LOOP;
+  END LOOP;
+END;
+$$;
+
+CREATE FUNCTION public.pos_warehouse_ask(p_customer uuid, p_sale_item_id text, p_qty bigint, OUT qty integer, OUT unit text, OUT total bigint) RETURNS record
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+  -- What a list asks for p_qty of a sale line: the sold unit when it is a whole
+  -- number of them, otherwise the smallest unit. Half a carton is never "1 carton".
+  SELECT GREATEST(1, CASE WHEN x.whole THEN p_qty / x.factor ELSE (p_qty + 999) / 1000 END)::integer,
+         CASE WHEN x.whole THEN NULLIF(btrim(substr(x.quantity_text,
+                NULLIF(strpos(x.quantity_text, ' '), 0))), '')
+              ELSE public.pos_pack_smallest_unit(x.unit, x.pack_units_json) END,
+         round(x.price::numeric * p_qty / x.factor)::bigint
+  FROM (SELECT si.quantity_text, si.unit_price_snapshot_minor_units AS price,
+               p.unit, p.pack_units_json,
+               COALESCE(si.unit_factor_milliunits, 1000) AS factor,
+               p_qty % COALESCE(si.unit_factor_milliunits, 1000) = 0 AS whole
+        FROM public.sale_items si
+        LEFT JOIN public.pos_products p
+          ON p.customer_id = si.customer_id AND p.id = si.product_id
+        WHERE si.customer_id = p_customer AND si.id = p_sale_item_id) x;
+$$;
+
+CREATE FUNCTION public.pos_take_off_warehouse(p_customer uuid, p_sale_item_id text, p_qty bigint) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_row record;
+  v_take bigint;
+BEGIN
+  -- Takes p_qty of a ቀሪ እቃ line off its lists and returns what it could not.
+  -- Goods already given stay on their list.
+  FOR v_row IN
+    SELECT pi.id, pi.picklist_id, pi.taken_qty, pi.pickup_milliunits,
+           pi.pickup_milliunits
+             - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty AS untaken
+    FROM public.picklist_items pi
+    JOIN public.picklists p
+      ON p.customer_id = pi.customer_id AND p.id = pi.picklist_id
+    WHERE pi.customer_id = p_customer AND pi.sale_item_id = p_sale_item_id
+      AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+      AND pi.pickup_milliunits > 0 AND pi.taken_qty < pi.requested_qty
+    ORDER BY pi.taken_qty > 0, pi.updated_at, pi.id
+    FOR UPDATE OF pi
+  LOOP
+    EXIT WHEN p_qty <= 0;
+    v_take := LEAST(v_row.untaken, p_qty);
+    -- A list that was partly given is only closed, never made smaller.
+    CONTINUE WHEN v_row.taken_qty > 0 AND v_take < v_row.untaken;
+    UPDATE public.picklist_items pi SET
+      pickup_milliunits = v_row.pickup_milliunits - v_take,
+      requested_qty = CASE WHEN v_row.taken_qty > 0 THEN v_row.taken_qty
+        WHEN v_take < v_row.untaken THEN a.qty ELSE pi.requested_qty END,
+      unit = CASE WHEN v_row.taken_qty = 0 AND v_take < v_row.untaken
+        THEN a.unit ELSE pi.unit END,
+      line_total_minor_units = a.total,
+      deleted_at = CASE WHEN v_row.taken_qty = 0 AND v_take = v_row.untaken
+        THEN now() END,
+      updated_at = GREATEST(now(), pi.updated_at + interval '1 microsecond')
+    FROM public.pos_warehouse_ask(
+      p_customer, p_sale_item_id, v_row.pickup_milliunits - v_take) a
+    WHERE pi.customer_id = p_customer AND pi.id = v_row.id;
+    PERFORM public.pos_fit_sale_list(p_customer, v_row.picklist_id);
+    p_qty := p_qty - v_take;
+  END LOOP;
+  RETURN p_qty;
+END;
+$$;
+
 CREATE FUNCTION public.pos_refuse_with_sale_edit(p_customer uuid, p_payload jsonb) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
@@ -8129,6 +8359,7 @@ DECLARE
   v_unit_index int;
   v_kept_ids text[] := '{}';
   v_dropped_ids text[];
+  v_lists text[];
   v_used bigint;
   v_at_warehouse bigint;
   v_before jsonb;
@@ -8571,9 +8802,19 @@ BEGIN
          operation_id = v_revision_id
    WHERE customer_id = p_customer AND kind = 'SALE_DEDUCTION'
      AND sale_item_id = ANY (v_dropped_ids);
-  UPDATE public.picklist_items
-     SET sale_item_id = NULL
-   WHERE customer_id = p_customer AND sale_item_id = ANY (v_dropped_ids);
+  -- The warehouse gives nothing more of it; what was given stays on the list.
+  WITH gone AS (
+    UPDATE public.picklist_items
+       SET sale_item_id = NULL,
+           requested_qty = CASE WHEN taken_qty > 0 THEN taken_qty ELSE requested_qty END,
+           deleted_at = CASE WHEN taken_qty = 0 THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
+           updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+     WHERE customer_id = p_customer
+       AND (sale_item_id = ANY (v_dropped_ids)
+         OR id IN (SELECT 'auto:' || d FROM unnest(v_dropped_ids) d))
+    RETURNING picklist_id)
+  SELECT array_agg(DISTINCT picklist_id) INTO v_lists FROM gone;
+  PERFORM public.pos_fit_sale_list(p_customer, l) FROM unnest(v_lists) l;
   DELETE FROM public.sale_items si
    WHERE si.customer_id = p_customer AND si.sale_id = v_sale_id
      AND NOT EXISTS (
@@ -8667,6 +8908,8 @@ BEGIN
     gen_random_uuid(), p_customer, p_user, 'SALE_EDITED',
     'Sale ' || v_sale_id || ' revision ' || v_revision_no || ' (' || v_kind || ').',
     v_change_created);
+
+  PERFORM public.pos_fit_sale_lines(p_customer, v_sale_id);
 
   RETURN jsonb_build_object('ok', true, 'revision_id', v_revision_id);
 END;
@@ -9598,6 +9841,9 @@ DECLARE
     WHEN 'store_inventory' THEN 'store_inventory'
   END;
   v_sale text;
+  -- Refused, or the answer to it got lost: either way the device passed over
+  -- the cloud's own rows while it waited.
+  v_all boolean := NEW.apply_status = 'REJECTED' OR NEW.apply_status = OLD.apply_status;
 BEGIN
   IF v_table IS NOT NULL THEN
     EXECUTE format('UPDATE public.%I SET received_at = now() WHERE customer_id = $1 AND id = $2', v_table)
@@ -9625,7 +9871,11 @@ BEGIN
     PERFORM public.pos_faktur_settle(bo.customer_id, bo.created_by, bo.id)
     FROM public.bulk_orders bo
     WHERE bo.customer_id = NEW.customer_id AND bo.id = NEW.payload->>'order_id';
-  ELSIF NEW.entity_type = 'purchase_edit' AND NEW.apply_status = 'REJECTED' THEN
+  ELSIF NEW.entity_type = 'purchase_void_request' THEN
+    UPDATE public.direct_purchases SET received_at = now()
+    WHERE customer_id = NEW.customer_id
+      AND id = NEW.payload->'purchase_void_request'->>'purchase_id';
+  ELSIF NEW.entity_type = 'purchase_edit' AND v_all THEN
     UPDATE public.pos_products p SET received_at = now()
     FROM public.direct_purchase_lines l
     WHERE l.customer_id = NEW.customer_id AND l.purchase_id = NEW.payload->>'purchase_id'
@@ -9637,8 +9887,7 @@ BEGIN
     WHERE customer_id = NEW.customer_id AND id = NEW.payload->>'purchase_id';
     UPDATE public.direct_purchase_lines SET received_at = now()
     WHERE customer_id = NEW.customer_id AND purchase_id = NEW.payload->>'purchase_id';
-  ELSIF NEW.entity_type IN ('sale_edit', 'sale_pickup', 'picklist_item')
-      AND NEW.apply_status = 'REJECTED' THEN
+  ELSIF NEW.entity_type IN ('sale_edit', 'sale_pickup', 'picklist_item') AND v_all THEN
     v_sale := CASE NEW.entity_type
       WHEN 'sale_edit' THEN NEW.payload->>'sale_id'
       WHEN 'sale_pickup' THEN NEW.payload->'sale_pickup'->>'sale_id'
@@ -9673,7 +9922,7 @@ DECLARE
   v_picklist  text := gen_random_uuid()::text;
   v_count     int := 0;
   v_seen      text[] := '{}';
-  v_req       int;
+  v_ask       record;
 BEGIN
   PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
   IF p_sale_id IS NULL OR btrim(p_sale_id) = ''
@@ -9740,7 +9989,8 @@ BEGIN
     IF v_qty > v_waiting THEN
       RAISE EXCEPTION 'Send exceeds the free waiting quantity.';
     END IF;
-    v_req := GREATEST(1, (v_qty + 999) / 1000);
+    SELECT * INTO v_ask
+    FROM public.pos_warehouse_ask(p_customer, v_item_id, v_qty);
     INSERT INTO public.picklist_items (
       id, customer_id, picklist_id, product_name, requested_qty, taken_qty,
       unit, unit_price_minor_units, line_total_minor_units,
@@ -9748,9 +9998,9 @@ BEGIN
       updated_at, received_at)
     VALUES (
       gen_random_uuid()::text, p_customer, v_picklist,
-      v_item.product_name_snapshot, v_req, 0, NULL,
+      v_item.product_name_snapshot, v_ask.qty, 0, v_ask.unit,
       COALESCE(v_item.unit_price_snapshot_minor_units, 0),
-      COALESCE(v_item.unit_price_snapshot_minor_units, 0) * v_req,
+      COALESCE(v_ask.total, 0),
       v_item_id, v_qty, p_warehouse_store, now(), now());
     v_count := v_count + 1;
   END LOOP;
@@ -10719,6 +10969,7 @@ DECLARE
   v_move_result    jsonb;
   v_loan           bigint := 0;
   v_business_at    timestamptz;
+  v_sent_items     text[] := '{}';
 BEGIN
   FOR rec IN
     SELECT entity_type, entity_id, operation, device_id, payload,
@@ -10980,6 +11231,7 @@ BEGIN
           COALESCE(NULLIF(rec.payload->>'received_at', '')::timestamptz, now()),
           public.pos_bank_name(sp->>'refund_method', sp->>'bank_name'))
         ON CONFLICT (customer_id, id) DO NOTHING;
+        v_sent_items := array_append(v_sent_items, sp->>'sale_item_id');
 
       ELSIF rec.entity_type = 'bulk_order' THEN
         -- Mutable order + lines. Parents (pos customer, store) must have
@@ -11749,7 +12001,8 @@ BEGIN
              p_customer, v_actor_id, ARRAY['warehouse', 'warehouse_fill'])
            AND NOT public.pos_edited_the_sale_of_list(
              p_customer, v_actor_id, rec.entity_id, NULLIF(pk->>'sale_id', '')) THEN
-          IF NOT public.pos_user_has_feature(p_customer, v_actor_id, 'pos')
+          IF NOT public.pos_user_has_any_feature(
+               p_customer, v_actor_id, ARRAY['pos', 'pickups'])
              OR NULLIF(pk->>'sale_id', '') IS NULL
              OR upper(COALESCE(NULLIF(pk->>'status', ''), 'PENDING')) <> 'PENDING'
              OR NULLIF(pk->>'deleted_at', '') IS NOT NULL
@@ -11800,18 +12053,22 @@ BEGIN
           deleted_at    = COALESCE(EXCLUDED.deleted_at, public.picklists.deleted_at)
         WHERE public.picklists.updated_at IS NULL
            OR public.picklists.updated_at < EXCLUDED.updated_at;
+        PERFORM public.pos_fit_sale_list(p_customer, rec.entity_id);
 
       ELSIF rec.entity_type = 'picklist_item' THEN
-        -- PK-03: a pos-only actor may add untouched lines to a sale-linked
-        -- PENDING list (checked once the header is known, below).
-        IF NOT public.pos_user_has_any_feature(
-             p_customer, v_actor_id, ARRAY['warehouse', 'warehouse_fill'])
-           AND NOT public.pos_user_has_feature(p_customer, v_actor_id, 'pos') THEN
+        -- PK-03: who sells or sends ቀሪ እቃ may add untouched lines to a
+        -- sale-linked PENDING list (checked once the header is known, below).
+        IF NOT public.pos_user_has_any_feature(p_customer, v_actor_id,
+             ARRAY['warehouse', 'warehouse_fill', 'pos', 'pickups']) THEN
           PERFORM public.pos_require_any_feature(
             p_customer, v_actor_id, ARRAY['warehouse', 'warehouse_fill']);
         END IF;
         pi := rec.payload->'picklist_item';
-        PERFORM public.pos_refuse_with_sale_edit(p_customer, rec.payload);
+        -- A list that was there before the refused edit may say what was given.
+        IF NOT EXISTS (SELECT 1 FROM public.picklist_items
+            WHERE customer_id = p_customer AND id = rec.entity_id) THEN
+          PERFORM public.pos_refuse_with_sale_edit(p_customer, rec.payload);
+        END IF;
         IF pi IS NULL OR jsonb_typeof(pi) <> 'object' THEN
           RAISE EXCEPTION 'Picklist item payload is missing.';
         END IF;
@@ -11852,12 +12109,38 @@ BEGIN
              JOIN public.sale_items si ON si.customer_id = s.customer_id AND si.sale_id = s.id
              WHERE si.customer_id = p_customer AND si.id = pi->>'sale_item_id'
                AND s.collect_later) THEN
+          -- The most this list can have given of what was handed over and is
+          -- not on another list.
           pi := pi || jsonb_build_object('taken_qty', LEAST(
             COALESCE((pi->>'taken_qty')::bigint, 0),
-            CEIL((SELECT COALESCE(SUM(k.quantity_milliunits), 0) FROM public.sale_pickups k
-              WHERE k.customer_id = p_customer AND k.sale_item_id = pi->>'sale_item_id'
-                AND k.kind = 'PICKUP') * COALESCE((pi->>'requested_qty')::numeric, 0)
-              / (pi->>'pickup_milliunits')::bigint)::bigint));
+            CEIL((GREATEST(0, (SELECT COALESCE(SUM(k.quantity_milliunits), 0)
+                FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = pi->>'sale_item_id'
+                  AND k.kind = 'PICKUP')
+              - (SELECT COALESCE(SUM(o.pickup_milliunits * o.taken_qty / o.requested_qty), 0)
+                FROM public.picklist_items o
+                WHERE o.customer_id = p_customer AND o.sale_item_id = pi->>'sale_item_id'
+                  AND o.id <> rec.entity_id AND o.deleted_at IS NULL
+                  AND o.pickup_milliunits > 0 AND o.requested_qty > 0)) + 1)
+              * COALESCE((pi->>'requested_qty')::numeric, 0)
+              / (pi->>'pickup_milliunits')::bigint)::bigint - 1));
+          v_sent_items := array_append(v_sent_items, pi->>'sale_item_id');
+        END IF;
+        pi := public.pos_merge_sale_list_item(
+          p_customer, rec.entity_id, rec.payload || jsonb_build_object('picklist_item', pi));
+        -- Goods were given from a list that was taken off meanwhile.
+        IF (pi->>'taken_qty')::bigint > 0 AND NULLIF(pi->>'deleted_at', '') IS NULL
+           AND EXISTS (SELECT 1 FROM public.picklists l
+             JOIN public.sales s ON s.customer_id = l.customer_id AND s.id = l.sale_id
+             WHERE l.customer_id = p_customer AND l.id = pl_row AND s.status <> 'VOIDED') THEN
+          UPDATE public.picklist_items SET deleted_at = NULL
+          WHERE customer_id = p_customer AND id = rec.entity_id AND deleted_at IS NOT NULL
+            AND ((pi->>'pickup_milliunits')::bigint > 0
+              OR taken_qty < (pi->>'taken_qty')::bigint);
+          IF FOUND THEN
+            UPDATE public.picklists SET deleted_at = NULL
+            WHERE customer_id = p_customer AND id = pl_row AND deleted_at IS NOT NULL;
+          END IF;
         END IF;
         INSERT INTO public.picklist_items (
           id, customer_id, picklist_id, product_name, requested_qty,
@@ -11892,6 +12175,11 @@ BEGIN
           deleted_at    = COALESCE(EXCLUDED.deleted_at, public.picklist_items.deleted_at)
         WHERE public.picklist_items.updated_at IS NULL
            OR public.picklist_items.updated_at < EXCLUDED.updated_at;
+        PERFORM public.pos_fit_sale_list(p_customer, pl_row);
+        PERFORM public.pos_fit_sale_lines(p_customer, l.sale_id, COALESCE(
+            NULLIF(pi->>'sale_item_id', ''), regexp_replace(rec.entity_id, '^auto:', '')))
+          FROM public.picklists l
+          WHERE l.customer_id = p_customer AND l.id = pl_row AND l.sale_id IS NOT NULL;
 
       -- =====================================================================
       -- Inventory foundation: stores, per-store stock, product images
@@ -12534,6 +12822,22 @@ BEGIN
       END IF;
     END;
   END LOOP;
+
+  -- Two devices may have handed over, refunded or sent the same ቀሪ እቃ goods.
+  -- The lists never ask for more than still waits; the rest is in ቀሪ እቃ.
+  PERFORM public.pos_take_off_warehouse(p_customer, w.id, w.too_much::bigint)
+  FROM (SELECT si.id, public.pos_pickup_at_warehouse(p_customer, si.id)
+          - GREATEST(0, public.pos_billed_to_smallest(
+              si.billing_quantity_milliunits, si.unit_factor_milliunits)
+            - (SELECT COALESCE(SUM(k.quantity_milliunits), 0) FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = si.id)) AS too_much
+        FROM public.sale_items si
+        WHERE si.customer_id = p_customer AND si.id = ANY (v_sent_items)
+          AND NOT EXISTS (SELECT 1 FROM public.sync_mirror m
+            WHERE m.customer_id = p_customer AND m.apply_status = 'PENDING'
+              AND m.entity_type = 'picklist_item'
+              AND m.payload->'picklist_item'->>'sale_item_id' = si.id)) w
+  WHERE w.too_much > 0;
 
   SELECT count(*) INTO left_over FROM public.sync_mirror
   WHERE customer_id = p_customer AND apply_status = 'PENDING';
@@ -13222,20 +13526,42 @@ BEGIN
   END IF;
   FOR v_row IN
     SELECT m.store_id, m.product_id,
-           SUM(CASE WHEN m.kind = 'ADJUSTMENT_IN' THEN -m.quantity_milliunits
-                    ELSE m.quantity_milliunits END)::bigint AS net,
+           SUM(m.qty)::bigint AS net,
            (SELECT si.unit_cost_mm FROM public.sale_items si
              WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
                AND si.product_id = m.product_id
              ORDER BY si.id LIMIT 1) AS cost_mm
-      FROM public.stock_movements m
-      JOIN public.stock_operations o
-        ON o.customer_id = m.customer_id AND o.id = m.operation_id
-      JOIN public.sale_revisions r
-        ON r.customer_id = o.customer_id AND r.id = o.source_id
-     WHERE m.customer_id = p_customer AND o.source_kind = 'SALE_EDIT'
-       AND r.sale_id = p_sale_id AND m.status = 'APPLIED'
+      FROM (
+        SELECT mv.store_id, mv.product_id,
+               CASE WHEN mv.kind = 'ADJUSTMENT_IN' THEN -mv.quantity_milliunits
+                    ELSE mv.quantity_milliunits END AS qty,
+               true AS of_edit
+          FROM public.stock_movements mv
+          JOIN public.stock_operations o
+            ON o.customer_id = mv.customer_id AND o.id = mv.operation_id
+          JOIN public.sale_revisions r
+            ON r.customer_id = o.customer_id AND r.id = o.source_id
+         WHERE mv.customer_id = p_customer AND o.source_kind = 'SALE_EDIT'
+           AND r.sale_id = p_sale_id AND mv.status = 'APPLIED'
+        UNION ALL
+        -- Goods an edit added and ቀሪ እቃ then refunded came back already.
+        SELECT COALESCE(d.store_id, si.stock_store_id), si.product_id,
+               COALESCE(d.quantity_milliunits, 0) - k.qty, false
+          FROM public.sale_items si
+          JOIN (SELECT sale_item_id, SUM(quantity_milliunits) AS qty
+                  FROM public.sale_pickups
+                 WHERE customer_id = p_customer AND sale_id = p_sale_id
+                   AND kind = 'CANCEL'
+                 GROUP BY sale_item_id) k ON k.sale_item_id = si.id
+          LEFT JOIN public.stock_movements d
+            ON d.customer_id = p_customer AND d.sale_item_id = si.id
+           AND d.kind = 'SALE_DEDUCTION'
+         WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+           AND si.stock_store_id IS NOT NULL
+           AND COALESCE(d.status, 'APPLIED') = 'APPLIED'
+           AND k.qty > COALESCE(d.quantity_milliunits, 0)) m
      GROUP BY m.store_id, m.product_id
+    HAVING bool_or(m.of_edit)
      ORDER BY m.product_id, m.store_id
   LOOP
     IF v_row.net = 0 THEN
@@ -15517,7 +15843,7 @@ CREATE TRIGGER salesman_items_name_batch BEFORE INSERT ON public.salesman_items 
 
 CREATE TRIGGER salesman_sales_assign_no BEFORE INSERT OR UPDATE ON public.salesman_sales FOR EACH ROW EXECUTE FUNCTION public.pos_assign_salesman_sale_no();
 
-CREATE TRIGGER send_again AFTER UPDATE ON public.sync_mirror FOR EACH ROW WHEN (((new.apply_status <> 'PENDING'::text) AND ((old.apply_status = 'PENDING'::text) OR ((new.apply_status = 'REJECTED'::text) AND (new.received_at <> old.received_at))))) EXECUTE FUNCTION public.pos_send_again();
+CREATE TRIGGER send_again AFTER UPDATE ON public.sync_mirror FOR EACH ROW WHEN (((new.apply_status <> 'PENDING'::text) AND ((old.apply_status = 'PENDING'::text) OR (new.received_at <> old.received_at)))) EXECUTE FUNCTION public.pos_send_again();
 
 CREATE CONSTRAINT TRIGGER settle_short_fakturs AFTER UPDATE ON public.store_inventory DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((new.on_hand_milliunits > old.on_hand_milliunits)) EXECUTE FUNCTION public.pos_settle_short_fakturs();
 

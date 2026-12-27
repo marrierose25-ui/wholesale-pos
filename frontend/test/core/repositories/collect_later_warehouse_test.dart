@@ -276,6 +276,93 @@ void main() {
     expect(line.freeMilliunits, 10000);
   });
 
+  test('half a carton is sent in kg, and a refund ends the list', () async {
+    await db.update('products', {
+      'unit': 'carton',
+      'pack_units_json': '[{"unit":"kg","factor_milliunits":50000}]',
+    });
+    await db.update('store_inventory', {'on_hand_milliunits': 100000});
+    await sales.saveSale(
+      Sale(
+        id: 'half',
+        receiptNumber: 'R-half',
+        cashierId: 'owner-1',
+        deviceId: 'd-1',
+        shiftId: 'shift-1',
+        customerId: 'c-1',
+        customerName: 'Walk-in Customer',
+        collectLater: true,
+        subtotalMinorUnits: 20000,
+        discountMinorUnits: 0,
+        totalMinorUnits: 20000,
+        amountPaidMinorUnits: 20000,
+        changeMinorUnits: 0,
+        createdAt: DateTime.now(),
+        items: [
+          SaleItem(
+            id: 'line',
+            saleId: 'half',
+            productId: 'prod-1',
+            stockStoreId: 'counter',
+            productNameSnapshot: 'Flour',
+            unitPriceSnapshotMinorUnits: 10000,
+            quantityText: '2 carton',
+            billingQuantityMilliunits: 2000,
+            unitFactorMilliunits: 50000,
+            lineTotalMinorUnits: 20000,
+            takeNowBillingMilliunits: 0,
+          ),
+        ],
+      ),
+    );
+    Future<List<String>> lists() async => [
+      for (final list in await picklists.getPicklists())
+        for (final i in await picklists.getItems(list.id))
+          '${i.takenQty}/${i.requestedQty} ${i.unit} ${i.lineTotalMinorUnits} '
+              '${list.status}',
+    ];
+    Future<void> send(int qty) => pickups.sendToWarehouse(
+      saleId: 'half',
+      quantitiesMilliunits: {'line': qty},
+      warehouseStoreId: 'wh',
+      userId: 'owner-1',
+    );
+    Future<void> refund(int qty) => pickups.cancelRemainder(
+      saleId: 'half',
+      cancelMilliunits: {'line': qty},
+      refundMethod: 'CASH',
+      userId: 'owner-1',
+    );
+    await send(50000);
+    expect(await lists(), ['0/1 carton 10000 PENDING']);
+    await refund(75000);
+    expect(await lists(), ['0/25 kg 5000 PENDING']);
+    // The rest of a list that was partly given can be refunded too.
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 10)]);
+    await refund(15000);
+    expect(await lists(), ['10/10 kg 2000 COMPLETED']);
+    expect(await pickups.listWaiting(), isEmpty);
+  });
+
+  test('a list whose goods were all refunded is gone', () async {
+    await saveSale(id: 'all', storeId: 'counter', qtyBilling: 4, takeNowBilling: 0);
+    await pickups.sendToWarehouse(
+      saleId: 'all',
+      quantitiesMilliunits: {'item-all': 4000},
+      warehouseStoreId: 'wh',
+      userId: 'owner-1',
+    );
+    await pickups.cancelRemainder(
+      saleId: 'all',
+      cancelMilliunits: {'item-all': 4000},
+      refundMethod: 'CASH',
+      userId: 'owner-1',
+    );
+    expect(await picklists.getPicklists(), isEmpty);
+  });
+
   test('a sale without ቀሪ እቃ gets a list of the whole sale',
       () async {
     await saveSale(

@@ -1591,6 +1591,12 @@ class SqfliteSaleRepository implements SaleRepository {
     });
   }
 
+  /// The stock rows of a sale's edits: this device's own name the sale, those
+  /// that came from the cloud name the edit. Takes the sale id twice.
+  static const editMovementsWhere =
+      'sale_item_id IS NULL AND (sale_id = ? OR operation_id IN '
+      '(SELECT id FROM sale_revisions WHERE sale_id = ?))';
+
   /// Restores only movements that were actually deducted. This is deliberately
   /// driven by the ledger's original store/product/quantity, not by mutable
   /// catalogue or store-selection state. Missing deductions (for example a
@@ -1614,13 +1620,30 @@ class SqfliteSaleRepository implements SaleRepository {
       'SELECT store_id, product_id, SUM(CASE '
       "WHEN kind = 'ADJUSTMENT_IN' THEN -quantity_milliunits "
       'ELSE quantity_milliunits END) AS qty '
-      'FROM stock_movements WHERE sale_id = ? AND sale_item_id IS NULL '
+      'FROM stock_movements WHERE $editMovementsWhere '
       "AND kind IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT') "
       "AND status <> 'REJECTED' GROUP BY store_id, product_id",
-      [saleId],
+      [saleId, saleId],
     )) {
       editNet[(row['store_id'] as String, row['product_id'] as String)] =
           (row['qty'] as num).toInt();
+    }
+    // Goods an edit added and ቀሪ እቃ then refunded came back already.
+    for (final row in await txn.rawQuery(
+      'SELECT store_id, product_id, SUM(cancelled - deducted) AS qty FROM ('
+      'SELECT COALESCE(m.store_id, i.stock_store_id) AS store_id, '
+      'i.product_id, COALESCE(m.quantity_milliunits, 0) AS deducted, '
+      '(SELECT COALESCE(SUM(p.quantity_milliunits), 0) FROM sale_pickups p '
+      "WHERE p.sale_item_id = i.id AND p.kind = 'CANCEL') AS cancelled "
+      'FROM sale_items i LEFT JOIN stock_movements m '
+      "ON m.sale_item_id = i.id AND m.kind = 'SALE_DEDUCTION' "
+      'WHERE i.sale_id = ?) WHERE cancelled > deducted '
+      'AND store_id IS NOT NULL GROUP BY store_id, product_id',
+      [saleId],
+    )) {
+      final key = (row['store_id'] as String, row['product_id'] as String);
+      final net = editNet[key];
+      if (net != null) editNet[key] = net - (row['qty'] as num).toInt();
     }
     Future<void> postEditReversal(
       (String, String) key,

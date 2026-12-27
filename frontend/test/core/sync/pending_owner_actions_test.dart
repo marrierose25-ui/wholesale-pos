@@ -188,6 +188,7 @@ void main() {
         String target, {
         required Map<String, Object?>? Function() cloud,
         http.Response Function()? decide,
+        void Function(String id)? sentAgain,
       }) async {
         final now = DateTime.now().toIso8601String();
         await db.insert('users', {
@@ -229,6 +230,7 @@ void main() {
         );
         final client = MockClient((req) async {
           final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['action'] == 'send_again') sentAgain?.call('${body['id']}');
           return switch (body['action']) {
             'login' => http.Response('{"ok":true,"token":"jwt"}', 200),
             'get_direct_purchase' => http.Response(
@@ -284,6 +286,19 @@ void main() {
         final refused = await SqfliteSyncOutboxRepository(db).quarantined();
         expect(refused.single.entityType, 'purchase_void');
         expect(refused.single.lastError, contains("can't be voided"));
+      });
+
+      test('voided by somebody else before the request came: its row comes again', () async {
+        final again = <String>[];
+        final result = await run(
+          'approve_purchase_void',
+          'req-1',
+          cloud: () => {...posted(), 'status': 'VOIDED', 'void_request_id': null},
+          sentAgain: again.add,
+        );
+        expect(result.confirmed, 1);
+        // The cloud never kept the request, so its id would find nothing.
+        expect(again, ['p1']);
       });
 
       test('a lost answer is confirmed from the cloud state', () async {

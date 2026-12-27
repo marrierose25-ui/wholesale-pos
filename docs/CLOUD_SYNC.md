@@ -60,11 +60,11 @@ online.
 - **The server's row wins** on a device that has nothing unsent for it. Dates
   are not compared: a device with a fast clock would keep its own row for good.
 - **Every answer brings the server's row back**, also after a refusal
-  (`send_again`). A refused entry that arrives a second time, because its answer
-  got lost, brings them once more.
+  (`send_again`). An entry that arrives a second time, because its answer got
+  lost, brings them once more, whether it was applied or refused.
 - **A refused action is undone on its device** (`SyncPullApplier.undoRefused`):
   a sale or purchase edit, goods given or cancelled, a warehouse line, a
-  faktur's goods. The entry stays in the refused list.
+  faktur's goods or payment. The entry stays in the refused list.
 - **Two people change the same sale or purchase offline:** the first to arrive
   stays. **The same faktur:** both changes are kept, but goods are given once.
   The second device that gives them is refused, and an edit or a cancel that
@@ -119,8 +119,15 @@ online.
 - **Customer numbers** are given by the server and never used again.
 - **Void of a loan sale that was partly paid back:** the server writes a refund
   (`refund:<sale id>`) and asks for a yes first.
-- **A sale's warehouse list follows the sale.** Goods come off it only by a void
-  or a return.
+- **A sale's warehouse list follows the sale.** The sale decides the amount
+  (`pos_fit_sale_lines`, after every edit and every list message), the warehouse
+  what was given; neither overwrites the other. An item that left the sale keeps
+  only what was given. Goods come off the list only by a void or a return.
+- **Warehouse lists of a ቀሪ እቃ sale never ask for more than still waits.** When
+  two devices sent, gave or refunded the same goods, the server takes the rest
+  off the lists (`pos_take_off_warehouse`). A list without goods left is gone.
+- **Refunded goods go back to the store they came from**, also goods that an edit
+  added to the sale. A void after it returns only what was still out.
 - **Salesman bought prices** are sent only to a device with an owner's live
   grant.
 - **Practice sales** of the `demo` account stay out of the reports and the

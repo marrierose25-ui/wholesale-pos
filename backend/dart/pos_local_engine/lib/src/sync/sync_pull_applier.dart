@@ -2144,6 +2144,9 @@ class SyncPullApplier {
         await txn.delete('stock_operations', where: 'id = ?', whereArgs: [id]);
       case SyncEntities.salePickup:
         await _deleteFromLedger(txn, 'sale_pickups', id);
+      case SyncEntities.bulkOrderPayment:
+        // Another device had given this money back already.
+        await _deleteFromLedger(txn, 'bulk_order_payments', id);
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
         await _deleteFromLedger(txn, 'bulk_order_takes', id);

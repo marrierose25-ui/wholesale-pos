@@ -95,6 +95,44 @@ class SqflitePickupRepository implements PickupRepository {
     return _int(rows.first['qty']);
   }
 
+  /// What a list asks for [qty] of a sale line: the sold unit when it is a
+  /// whole number of them, otherwise the smallest unit. Half a carton is never
+  /// "1 carton". Same rule as the server's `pos_warehouse_ask`.
+  Future<({int qty, String? unit, int total})> _warehouseAsk(
+    DatabaseExecutor txn,
+    Map<String, Object?> saleItem,
+    int qty,
+  ) async {
+    final item = SaleItem.fromMap(saleItem);
+    final factor = item.unitFactorMilliunits ?? 1000;
+    final total =
+        (item.unitPriceSnapshotMinorUnits * qty + factor ~/ 2) ~/ factor;
+    if (qty % factor == 0) {
+      final space = item.quantityText.indexOf(' ');
+      return (
+        qty: qty ~/ factor,
+        unit: space < 0 ? null : item.quantityText.substring(space + 1).trim(),
+        total: total,
+      );
+    }
+    final products = await txn.query(
+      'products',
+      columns: ['unit', 'pack_units_json'],
+      where: 'id = ?',
+      whereArgs: [item.productId],
+      limit: 1,
+    );
+    final packUnits = Product.packUnitsFromJson(
+      products.firstOrNull?['pack_units_json'],
+    );
+    return (
+      qty: (qty + 999) ~/ 1000,
+      unit: packUnits.lastOrNull?.unit ??
+          products.firstOrNull?['unit'] as String?,
+      total: total,
+    );
+  }
+
   /// Takes [extra] milliunits out of the untaken warehouse picklist
   /// lines for [saleItemId] inside the caller's transaction, so cancelling
   /// (or swapping) quantity already sent to the warehouse reduces that
@@ -109,30 +147,50 @@ class SqflitePickupRepository implements PickupRepository {
     if (extra <= 0) return;
     final rows = await txn.rawQuery(
       '''
-      SELECT pi.id, pi.picklist_id, pi.pickup_milliunits
+      SELECT pi.id, pi.picklist_id, pi.pickup_milliunits, pi.taken_qty,
+             pi.pickup_milliunits
+               - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty
+               AS untaken
       FROM picklist_items pi
       JOIN picklists p ON p.id = pi.picklist_id
       WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL
-        AND p.deleted_at IS NULL AND pi.taken_qty = 0
-        AND pi.pickup_milliunits IS NOT NULL AND pi.pickup_milliunits > 0
-      ORDER BY pi.updated_at ASC, pi.id ASC
+        AND p.deleted_at IS NULL AND pi.taken_qty < pi.requested_qty
+        AND pi.pickup_milliunits > 0
+      ORDER BY pi.taken_qty > 0, pi.updated_at ASC, pi.id ASC
       ''',
       [saleItemId],
     );
+    final saleItem = (await txn.query(
+      'sale_items',
+      where: 'id = ?',
+      whereArgs: [saleItemId],
+      limit: 1,
+    )).single;
     var left = extra;
     final nowText = now.toIso8601String();
     for (final row in rows) {
       if (left <= 0) break;
       final id = row['id'] as String;
       final picklistId = row['picklist_id'] as String;
-      final have = _int(row['pickup_milliunits']);
-      final take = have < left ? have : left;
-      final remain = have - take;
+      final untaken = _int(row['untaken']);
+      final given = _int(row['taken_qty']);
+      final take = untaken < left ? untaken : left;
+      // A list that was partly given is only closed, never made smaller.
+      if (given > 0 && take < untaken) continue;
+      final remain = _int(row['pickup_milliunits']) - take;
+      final ask = await _warehouseAsk(txn, saleItem, remain);
       await txn.update(
         'picklist_items',
         {
           'pickup_milliunits': remain,
-          if (remain == 0) 'deleted_at': nowText,
+          'line_total_minor_units': ask.total,
+          if (given > 0)
+            'requested_qty': given
+          else if (remain > 0) ...{
+            'requested_qty': ask.qty,
+            'unit': ask.unit,
+          } else
+            'deleted_at': nowText,
           'updated_at': nowText,
         },
         where: 'id = ?',
@@ -152,9 +210,23 @@ class SqflitePickupRepository implements PickupRepository {
           row: updated.first,
         );
       }
+      final live = await txn.query(
+        'picklist_items',
+        columns: ['requested_qty', 'taken_qty'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [picklistId],
+      );
       await txn.update(
         'picklists',
-        {'updated_at': nowText},
+        {
+          'updated_at': nowText,
+          if (live.isEmpty)
+            'deleted_at': nowText
+          else if (live.every(
+            (i) => _int(i['taken_qty']) >= _int(i['requested_qty']),
+          ))
+            'status': Picklist.statusCompleted,
+        },
         where: 'id = ?',
         whereArgs: [picklistId],
       );
@@ -626,19 +698,38 @@ class SqflitePickupRepository implements PickupRepository {
     final operationId = _uuid.v4();
     final firstCancelId = _uuid.v4();
     var seq = 0;
-    String? operationStoreId;
+    // The store each line's goods came from. A line that an edit added has no
+    // deduction of its own; the edit took its goods.
+    final storeByItem = <String, String?>{};
+    for (final row in selected) {
+      final itemId = row['itemId'] as String;
+      final deductions = await txn.query(
+        'stock_movements',
+        columns: ['store_id'],
+        where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
+        whereArgs: [saleId, itemId],
+        limit: 1,
+      );
+      final item = row['item'] as Map<String, Object?>;
+      storeByItem[itemId] = (deductions.firstOrNull ??
+          (await txn.query(
+            'stock_movements',
+            columns: ['store_id'],
+            where: '${SqfliteSaleRepository.editMovementsWhere} '
+                "AND kind = 'ADJUSTMENT_OUT' AND product_id = ? "
+                'AND store_id = ?',
+            whereArgs: [
+              saleId,
+              saleId,
+              item['product_id'],
+              item['stock_store_id'],
+            ],
+            limit: 1,
+          )).firstOrNull)?['store_id'] as String?;
+    }
+    final operationStoreId = storeByItem.values.nonNulls.firstOrNull;
     // The operation header must exist before its movements (foreign key).
-    final firstDeduction = await txn.query(
-      'stock_movements',
-      columns: ['store_id'],
-      where:
-          "sale_id = ? AND kind = 'SALE_DEDUCTION' "
-          'AND sale_item_id IN (${List.filled(selected.length, '?').join(',')})',
-      whereArgs: [saleId, for (final r in selected) r['itemId']],
-      limit: 1,
-    );
-    if (firstDeduction.isNotEmpty) {
-      operationStoreId = firstDeduction.first['store_id'] as String;
+    if (operationStoreId != null) {
       await txn.insert('stock_operations', {
         'id': operationId,
         'kind': 'ADJUSTMENT',
@@ -692,16 +783,8 @@ class SqflitePickupRepository implements PickupRepository {
       // Only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
       // frozen cost. PICKUP_CANCEL is never stock loss in the
       // reports.
-      final deductions = await txn.query(
-        'stock_movements',
-        columns: ['store_id'],
-        where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
-        whereArgs: [saleId, itemId],
-        limit: 1,
-      );
-      if (deductions.isEmpty) continue;
-      final storeId = deductions.first['store_id'] as String;
-      operationStoreId ??= storeId;
+      final storeId = storeByItem[itemId];
+      if (storeId == null) continue;
       final productId = item['product_id'] as String;
       final stock = await _posting.stockRow(txn, storeId, productId);
       await _posting.applyBalanceDelta(
@@ -884,27 +967,17 @@ class SqflitePickupRepository implements PickupRepository {
         if (qty > (free > 0 ? free : 0)) {
           throw Exception('Send exceeds the free waiting quantity.');
         }
-        final billing = (item['billing_quantity_milliunits'] as num?)?.toInt();
-        var requested = qty;
-        if (billing != null && billing > 0 && ordered > 0) {
-          requested = ((billing * qty + ordered - 1) ~/ ordered + 999) ~/ 1000;
-          if (requested < 1) requested = 1;
-        }
-        final quantityText = item['quantity_text'] as String? ?? '';
-        final unit = quantityText.contains(' ')
-            ? quantityText.substring(quantityText.indexOf(' ') + 1).trim()
-            : null;
-        final price = _int(item['unit_price_snapshot_minor_units']);
+        final ask = await _warehouseAsk(txn, item, qty);
         pending.add({
           'id': _uuid.v4(),
           'picklist_id': picklistId,
           'sale_item_id': entry.key,
           'product_name': item['product_name_snapshot'] as String,
-          'requested_qty': requested,
+          'requested_qty': ask.qty,
           'taken_qty': 0,
-          'unit': unit,
-          'unit_price_minor_units': price,
-          'line_total_minor_units': price * requested,
+          'unit': ask.unit,
+          'unit_price_minor_units': item['unit_price_snapshot_minor_units'],
+          'line_total_minor_units': ask.total,
           'pickup_milliunits': qty,
           'pickup_store_id': warehouseStoreId,
           'updated_at': nowText,

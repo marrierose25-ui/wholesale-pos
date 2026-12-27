@@ -691,4 +691,143 @@ SELECT pg_temp.expect_true('final expected cash nets every leg',
 SELECT pg_temp.expect_true('final stock equals uncollected remainder',
   pg_temp.stock() = 98500, pg_temp.stock()::text);
 
+-- ============== goods an edit added, refunded, then voided ==============
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, selling_price_minor_units, is_active,
+   created_at, updated_at)
+VALUES ('cl-prod2', '99999999-9999-9999-9999-999999999999', 'CL Prod 2', 'CL2',
+        'Piece', 500, 1, now(), now());
+INSERT INTO public.store_inventory
+  (id, customer_id, store_id, product_id, on_hand_milliunits,
+   reorder_milliunits, created_at, updated_at)
+VALUES ('si-cl2', '99999999-9999-9999-9999-999999999999', 'cl-store',
+        'cl-prod2', 9000, 0, now(), now());
+CREATE OR REPLACE FUNCTION pg_temp.stock2() RETURNS bigint
+LANGUAGE sql AS $$
+  SELECT on_hand_milliunits FROM public.store_inventory
+  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+    AND id = 'si-cl2'
+$$;
+-- One more of the first item, and an item the sale did not have before.
+SELECT public.pos_sale_edit_apply_core(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', jsonb_build_object(
+    'revision_id', 'cl-edit-b2', 'sale_id', 'cl-sale-b2', 'revision_no', 1,
+    'kind', 'ITEMS',
+    'lines', jsonb_build_array(
+      jsonb_build_object('id', 'cl-li-b2', 'product_id', 'cl-prod',
+        'unit_index', 0, 'quantity_milliunits', 2000,
+        'unit_price_minor_units', 450),
+      jsonb_build_object('product_id', 'cl-prod2',
+        'unit_index', 0, 'quantity_milliunits', 6000,
+        'unit_price_minor_units', 100)),
+    'payments', jsonb_build_array(jsonb_build_object(
+      'method', 'CASH', 'amount_minor_units', 1500))));
+SELECT pg_temp.expect_true('the edit took both from the stock',
+  pg_temp.stock() = 97500 AND pg_temp.stock2() = 3000,
+  pg_temp.stock() || ' / ' || pg_temp.stock2());
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-b2',
+  (SELECT jsonb_agg(jsonb_build_object('sale_item_id', id,
+      'quantity_milliunits',
+      CASE WHEN product_id = 'cl-prod2' THEN 4000 ELSE 1500 END))
+     FROM public.sale_items
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_id = 'cl-sale-b2'),
+  'CASH');
+SELECT pg_temp.expect_true('a refund returns goods the edit added',
+  pg_temp.stock() = 99000 AND pg_temp.stock2() = 7000,
+  pg_temp.stock() || ' / ' || pg_temp.stock2());
+SELECT public.pos_void_sale(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-b2', 'wrong');
+SELECT pg_temp.expect_true('a void returns only what was still out',
+  pg_temp.stock() = 99500 AND pg_temp.stock2() = 9000,
+  pg_temp.stock() || ' / ' || pg_temp.stock2());
+
+-- ============ warehouse lists never ask for more than still waits ========
+UPDATE public.pos_products SET unit = 'carton',
+  pack_units_json = '[{"unit":"kg","factor_milliunits":50000}]'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-prod2';
+UPDATE public.store_inventory SET on_hand_milliunits = 90000
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'si-cl2' AND movement_sync_seq = 0;
+UPDATE public.stores SET auto_picklist = true
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-store';
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-k', 'CL-R-K', 'cl-owner', 'fp-cl1', 'cl-shift',
+   10000, 0, 10000, 'CASH', 10000, 0, 'COMPLETED', 'CL Walkin', true, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-li-k', 'cl-sale-k', 'cl-prod2', 'CL Prod 2', 10000, '1 carton',
+   1000, 50000, 0, 10000);
+CREATE OR REPLACE FUNCTION pg_temp.lists() RETURNS text
+LANGUAGE sql AS $$
+  SELECT COALESCE(string_agg(i.taken_qty || '/' || i.requested_qty || ' '
+      || COALESCE(i.unit, '?') || ' ' || i.line_total_minor_units || ' '
+      || p.status, ', ' ORDER BY i.requested_qty DESC), 'none')
+  FROM public.picklists p
+  JOIN public.picklist_items i
+    ON i.customer_id = p.customer_id AND i.picklist_id = p.id
+  WHERE p.customer_id = '99999999-9999-9999-9999-999999999999' AND p.sale_id = 'cl-sale-k'
+    AND p.deleted_at IS NULL AND i.deleted_at IS NULL
+$$;
+SELECT public.pos_send_pickup_to_warehouse('99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-k',
+  '[{"sale_item_id":"cl-li-k","quantity_milliunits":25000}]'::jsonb, 'cl-store');
+SELECT pg_temp.expect_true('half a carton is asked in kg',
+  pg_temp.lists() = '0/25 kg 5000 PENDING', pg_temp.lists());
+
+-- A tablet that did not know of it sent the whole carton.
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'picklist', 'cl-pl-k', jsonb_build_object('picklist',
+  jsonb_build_object('id', 'cl-pl-k', 'customer_name', 'CL Walkin',
+    'status', 'PENDING', 'sale_id', 'cl-sale-k', 'created_at', now(),
+    'updated_at', now())), pg_temp.grant('cash'));
+CREATE OR REPLACE FUNCTION pg_temp.stage_line(p_taken int) RETURNS void
+LANGUAGE sql AS $$
+  SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'picklist_item', 'cl-pi-k', jsonb_build_object(
+    'picklist_item', jsonb_build_object('id', 'cl-pi-k',
+      'picklist_id', 'cl-pl-k', 'product_name', 'CL Prod 2',
+      'requested_qty', 1, 'taken_qty', p_taken, 'unit', 'carton',
+      'unit_price_minor_units', 10000, 'line_total_minor_units', 10000,
+      'sale_item_id', 'cl-li-k', 'pickup_milliunits', 50000,
+      'pickup_store_id', 'cl-store',
+      'updated_at', now() + interval '1 second' * (1 + p_taken))),
+    pg_temp.grant(CASE WHEN p_taken = 0 THEN 'cash' ELSE 'owner' END))
+$$;
+CREATE OR REPLACE FUNCTION pg_temp.stage_give(p_id text, p_qty bigint) RETURNS void
+LANGUAGE sql AS $$
+  SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'sale_pickup', p_id, jsonb_build_object('sale_pickup',
+    jsonb_build_object('id', p_id, 'sale_id', 'cl-sale-k',
+      'sale_item_id', 'cl-li-k', 'kind', 'PICKUP', 'quantity_milliunits', p_qty,
+      'refund_minor_units', 0, 'created_at', now())), pg_temp.grant('cash'))
+$$;
+SELECT pg_temp.stage_line(0);
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('two lists together ask for one carton',
+  public.pos_pickup_at_warehouse('99999999-9999-9999-9999-999999999999', 'cl-li-k') = 50000, pg_temp.lists());
+-- 40 kg handed over at the counter by a tablet that knew of no list.
+SELECT pg_temp.stage_give('cl-gv-1', 40000);
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('10 kg are left to ask for',
+  pg_temp.lists() = '0/10 kg 2000 PENDING', pg_temp.lists());
+SELECT public.pos_cancel_pickup_remainder('99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-k',
+  '[{"sale_item_id":"cl-li-k","quantity_milliunits":10000}]'::jsonb, 'CASH');
+SELECT pg_temp.expect_true('a refund of the rest ends the list',
+  pg_temp.lists() = 'none' AND NOT EXISTS (SELECT 1 FROM public.picklists
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND sale_id = 'cl-sale-k' AND deleted_at IS NULL),
+  pg_temp.lists());
+-- A phone gave the whole carton from the list before it knew.
+SELECT pg_temp.stage_give('cl-gv-2', 50000);
+SELECT pg_temp.stage_line(1);
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('a refused giving does not bring the list back',
+  pg_temp.verdict('sale_pickup', 'cl-gv-2') LIKE 'REJECTED:%'
+  AND pg_temp.verdict('picklist_item', 'cl-pi-k') LIKE 'APPLIED:%'
+  AND pg_temp.lists() = 'none',
+  pg_temp.verdict('picklist_item', 'cl-pi-k') || ' ' || pg_temp.lists());
+
 COMMIT;

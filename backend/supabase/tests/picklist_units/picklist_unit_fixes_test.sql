@@ -256,6 +256,13 @@ SELECT pg_temp.expect_true('4.3e warehouse actor still ticks quantities',
 -- 4.3f The cashier who edited a sale may change that sale's own list only.
 SELECT pg_temp.expect_true('4.3f no edit, no right',
   NOT public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'pu-pl-1', 'pu-sale-1'));
+CREATE OR REPLACE FUNCTION pg_temp.list_is(p_label text, p_want text) RETURNS text
+LANGUAGE sql AS $$
+  SELECT pg_temp.expect_true(p_label, x.got = p_want, x.got) FROM (
+    SELECT i.requested_qty || ' ' || i.taken_qty || ' ' || l.status AS got
+    FROM picklist_items i JOIN picklists l ON l.customer_id = i.customer_id AND l.id = i.picklist_id
+    WHERE i.customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND i.id = 'pu-pi-1') x;
+$$;
 SAVEPOINT edited;
 INSERT INTO sale_revisions (id, customer_id, sale_id, revision_no, edited_by,
                             edited_at, kind, before_json, after_json)
@@ -273,6 +280,80 @@ SELECT pg_temp.apply();
 SELECT pg_temp.expect_true('4.3h the edit of that cashier reaches the list',
   pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
   pg_temp.verdict('picklist_item', 'pu-pi-1'));
+ROLLBACK TO edited;
+
+-- 4.3i An edit of the sale and the giving of its goods, made apart: the list
+-- asks for what the sale says and keeps what was given, in either order.
+CREATE OR REPLACE FUNCTION pg_temp.send(p_asked int, p_given int, p_edit text, p_at interval) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_edit jsonb := CASE WHEN p_edit IS NULL THEN '{}' ELSE jsonb_build_object('sale_edit_id', p_edit) END;
+BEGIN
+  PERFORM pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1', v_edit || jsonb_set(
+    pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', p_given, now() + p_at),
+    '{picklist_item,requested_qty}', to_jsonb(p_asked)), pg_temp.grant('owner'));
+  PERFORM pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist', 'pu-pl-1', v_edit || pg_temp.picklist('pu-pl-1', 'pu-sale-1',
+    CASE WHEN p_given >= p_asked THEN 'COMPLETED' WHEN p_given > 0 THEN 'PARTIAL' ELSE 'PENDING' END,
+    now() + p_at), pg_temp.grant('owner'));
+  PERFORM pg_temp.apply();
+END $$;
+INSERT INTO sale_revisions (id, customer_id, sale_id, revision_no, edited_by,
+                            edited_at, kind, before_json, after_json)
+VALUES ('pu-rev-1', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-sale-1', 1, 'pu-owner', now(), 'ITEMS', '{}', '{}');
+SELECT pg_temp.list_is('4.3i before', '2 1 PARTIAL');
+SELECT pg_temp.send(2, 2, NULL, '5 minutes');
+SELECT pg_temp.list_is('4.3i all given', '2 2 COMPLETED');
+SELECT pg_temp.send(5, 0, 'pu-rev-1', '4 minutes');
+SELECT pg_temp.list_is('4.3j an older edit that did not know of it', '5 2 PARTIAL');
+SELECT pg_temp.send(2, 3, NULL, '6 minutes');
+SELECT pg_temp.list_is('4.3k goods given without knowing the edit', '5 3 PARTIAL');
+INSERT INTO sale_revisions (id, customer_id, sale_id, revision_no, edited_by,
+                            edited_at, kind, before_json, after_json)
+VALUES ('pu-rev-2', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-sale-1', 2, 'pu-owner', now(), 'ITEMS', '{}', '{}');
+SELECT pg_temp.send(1, 0, 'pu-rev-2', '7 minutes');
+SELECT pg_temp.list_is('4.3l never asks for less than was given', '3 3 COMPLETED');
+SELECT pg_temp.send(5, 0, 'pu-rev-1', '8 minutes');
+SELECT pg_temp.list_is('4.3m an edit that is not the last one', '3 3 COMPLETED');
+ROLLBACK TO edited;
+
+-- 4.3n The sale has the last word: a device's later "given" message replaces
+-- its own edit message on the way, so it says how much without saying why.
+CREATE OR REPLACE FUNCTION pg_temp.give(p_line text, p_asked int, p_given int, p_at interval) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+    jsonb_build_object('picklist_item',
+      (pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', p_given, now() + p_at)->'picklist_item')
+      || jsonb_build_object('sale_item_id', p_line, 'requested_qty', p_asked)),
+    pg_temp.grant('owner'));
+  PERFORM pg_temp.apply();
+  PERFORM pg_temp.expect_true('4.3n applied', pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
+    pg_temp.verdict('picklist_item', 'pu-pi-1'));
+END $$;
+UPDATE sale_items SET billing_quantity_milliunits = 2000
+WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-li-1';
+SELECT pg_temp.give('pu-li-1', 2, 1, '5 minutes');
+SELECT pg_temp.list_is('4.3n two sold, one given', '2 1 PARTIAL');
+UPDATE sale_items SET billing_quantity_milliunits = 1000
+WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-li-1';
+SELECT pg_temp.give('pu-li-1', 2, 1, '6 minutes');
+SELECT pg_temp.list_is('4.3n one was returned', '1 1 COMPLETED');
+UPDATE sale_items SET billing_quantity_milliunits = 5000
+WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-li-1';
+SELECT pg_temp.give('pu-li-1', 5, 2, '7 minutes');
+SELECT pg_temp.list_is('4.3n a finished list opens for more', '5 2 PARTIAL');
+SAVEPOINT given;
+-- 4.3o The item left the sale: only what was given stays on the list.
+SELECT pg_temp.give('pu-li-gone', 5, 2, '8 minutes');
+SELECT pg_temp.list_is('4.3o a returned item that was partly given', '2 2 COMPLETED');
+ROLLBACK TO given;
+SELECT pg_temp.give('pu-li-1', 5, 0, '8 minutes');
+SELECT pg_temp.give('pu-li-gone', 5, 0, '9 minutes');
+SELECT pg_temp.expect_true('4.3o a returned item leaves the list',
+  (SELECT i.deleted_at IS NOT NULL AND l.deleted_at IS NOT NULL
+   FROM picklist_items i JOIN picklists l ON l.customer_id = i.customer_id AND l.id = i.picklist_id
+   WHERE i.customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND i.id = 'pu-pi-1'));
+SELECT pg_temp.give('pu-li-gone', 5, 1, '10 minutes');
+SELECT pg_temp.list_is('4.3o but it was given before anyone knew', '1 1 COMPLETED');
 ROLLBACK TO edited;
 
 -- ================================================================= 4.2 ====

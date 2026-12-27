@@ -398,7 +398,7 @@ Deno.test("push: ordinary sale creation still flows through pos_sync_apply", asy
   }
 });
 
-Deno.test("push: a refused entry sent again brings the cloud's rows again", async () => {
+Deno.test("push: a decided entry sent again brings the cloud's rows again", async () => {
   const db = seededDb();
   const row = (id: string, status: string) => ({
     customer_id: "cust-1",
@@ -409,7 +409,11 @@ Deno.test("push: a refused entry sent again brings the cloud's rows again", asyn
     apply_error: status === "REJECTED" ? "changed" : null,
     received_at: "2026-01-01T00:00:00Z",
   });
-  db.mirrorRows = [row("no", "REJECTED"), row("yes", "APPLIED")];
+  db.mirrorRows = [
+    row("no", "REJECTED"),
+    row("yes", "APPLIED"),
+    row("other", "APPLIED"),
+  ];
   const res = await handleSyncRequest(
     post({
       action: "push",
@@ -425,11 +429,11 @@ Deno.test("push: a refused entry sent again brings the cloud's rows again", asyn
     db,
   );
   await res.json();
-  const [no, yes] = db.mirrorRows;
-  if (
-    no.received_at === "2026-01-01T00:00:00Z" || // sends the rows again
-    yes.received_at !== "2026-01-01T00:00:00Z"
-  ) throw new Error(JSON.stringify({ no, yes }));
+  // A new received_at is what sends the rows again.
+  const old = db.mirrorRows.filter((r: any) =>
+    r.received_at === "2026-01-01T00:00:00Z"
+  ).map((r: any) => r.entity_id);
+  if (old.join() !== "other") throw new Error(JSON.stringify(db.mirrorRows));
 });
 
 Deno.test("push: inventory conflict remains deferred, never applied", async () => {

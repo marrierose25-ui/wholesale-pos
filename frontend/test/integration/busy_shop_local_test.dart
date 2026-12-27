@@ -2149,7 +2149,10 @@ class _BusyShop {
          AND s.status <> 'VOIDED' AND s.collect_later = 0
          AND i.billing_quantity_milliunits % 1000 = 0
        GROUP BY i.id
-       HAVING asked <> sold AND NOT (asked > sold AND given = asked)''');
+       HAVING asked <> sold AND NOT (given = asked AND (asked > sold
+              -- The store stopped using lists before the sale grew.
+              OR (SELECT auto_picklist FROM stores
+                   WHERE id = i.stock_store_id) = 0))''');
     await none('goods given from a list still wait in ቀሪ እቃ', '''
       SELECT s.receipt_number, p.sale_item_id,
              SUM(p.pickup_milliunits * p.taken_qty / p.requested_qty) AS given,
@@ -2162,6 +2165,35 @@ class _BusyShop {
        WHERE p.deleted_at IS NULL AND p.pickup_milliunits > 0
          AND s.collect_later = 1
        GROUP BY p.sale_item_id HAVING given > handed_over''');
+    await none('a warehouse list asks for goods that do not wait any more', '''
+      SELECT s.receipt_number, i.id, SUM(p.pickup_milliunits
+               - p.pickup_milliunits * p.taken_qty / p.requested_qty) AS asked,
+             (i.billing_quantity_milliunits
+               * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+             - (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM sale_pickups k
+                 WHERE k.sale_item_id = i.id) AS waiting
+        FROM picklist_items p
+        JOIN picklists l ON l.id = p.picklist_id
+        JOIN sale_items i ON i.id = p.sale_item_id
+        JOIN sales s ON s.id = i.sale_id
+       WHERE p.deleted_at IS NULL AND l.deleted_at IS NULL
+         AND p.pickup_milliunits > 0 AND s.collect_later = 1
+         AND s.status <> 'VOIDED'
+       GROUP BY i.id HAVING asked > waiting''');
+    await none('a warehouse list asks for an item that left its sale', '''
+      SELECT s.receipt_number, p.id, p.requested_qty, p.taken_qty
+        FROM picklist_items p
+        JOIN picklists l ON l.id = p.picklist_id
+        JOIN sales s ON s.id = l.sale_id
+       WHERE p.deleted_at IS NULL AND l.deleted_at IS NULL
+         AND s.status <> 'VOIDED' AND p.taken_qty < p.requested_qty
+         AND NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id
+           AND i.id IN (p.sale_item_id, REPLACE(p.id, 'auto:', '')))''');
+    await none('a warehouse list without goods', '''
+      SELECT l.id, l.customer_name FROM picklists l
+       WHERE l.deleted_at IS NULL AND NOT EXISTS (
+         SELECT 1 FROM picklist_items p
+          WHERE p.picklist_id = l.id AND p.deleted_at IS NULL)''');
     await none('more was handed over or refunded than was sold', '''
       SELECT s.receipt_number, i.id, i.billing_quantity_milliunits,
              SUM(k.quantity_milliunits) AS out

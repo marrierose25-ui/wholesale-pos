@@ -231,6 +231,72 @@ void main() {
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });
 
+  test('refund of goods an edit added returns them, a void not twice', () async {
+    final now = DateTime.now().toIso8601String();
+    await db.insert('products', {
+      'id': 'prod-2',
+      'name': 'Sugar',
+      'code': 'SU',
+      'unit': 'piece',
+      'selling_price_minor_units': 5000,
+      'is_active': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock-2',
+      'store_id': 'store-1',
+      'product_id': 'prod-2',
+      'on_hand_milliunits': 9000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
+    Future<List<Object?>> stock() async => [
+      for (final row in await db.query('store_inventory', orderBy: 'id'))
+        row['on_hand_milliunits'],
+    ];
+    await saveCollectLaterSale();
+    // One more Flour, and Sugar that the sale did not have before.
+    await sales.editSale(
+      const SaleEdit(
+        saleId: 'sale-1',
+        expectedRevision: 0,
+        kind: 'ITEMS',
+        newLines: [
+          SaleEditLine(
+            productId: 'prod-1',
+            unitIndex: 0,
+            quantityMilliunits: 2000,
+            unitPriceMinorUnits: 10000,
+          ),
+          SaleEditLine(
+            productId: 'prod-2',
+            unitIndex: 0,
+            quantityMilliunits: 6000,
+            unitPriceMinorUnits: 5000,
+          ),
+        ],
+        newPayments: SalePaymentSplit(cash: 50000, bank: 0, loan: 0),
+      ),
+      userId: 'owner-1',
+    );
+    expect(await stock(), [0, 3000]);
+    final sugar = (await db.query(
+      'sale_items',
+      where: "product_id = 'prod-2'",
+    )).single['id'] as String;
+    await pickups.cancelRemainder(
+      saleId: 'sale-1',
+      cancelMilliunits: {'item-1': 1500, sugar: 4000},
+      refundMethod: 'CASH',
+      userId: 'owner-1',
+    );
+    expect(await stock(), [1500, 7000]);
+    await sales.voidSale('sale-1', 'owner-1', 'wrong', refundConfirmed: true);
+    expect(await stock(), [2000, 9000]);
+  });
+
   test('cash cancel without an open shift is refused', () async {
     await saveCollectLaterSale();
     await db.update('shifts', {'status': 'CLOSED'}, where: 'id = ?', whereArgs: ['shift-1']);

@@ -124,6 +124,41 @@ void main() {
     );
   });
 
+  test('a refund that another device gave already goes away again', () async {
+    Map<String, Object?> pay(String id, String kind) => {
+      'id': id,
+      'order_id': 'bo-1',
+      'kind': kind,
+      'method': 'CASH',
+      'amount_minor_units': 9000,
+      'items_part_minor_units': 9000,
+      'workers_part_minor_units': 0,
+      'created_by': 'owner-1',
+      'created_at': '2026-12-12T09:00:00+00:00',
+    };
+    await SyncPullApplier(db).apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [orderRow()],
+        'bulk_order_payments': [pay('pay-1', 'PAYMENT'), pay('back-1', 'REFUND')],
+      }),
+    );
+    await SyncOutbox.upsert(
+      db,
+      entityType: SyncEntities.bulkOrderPayment,
+      entityId: 'back-1',
+      payload: {'bulk_order_payment': pay('back-1', 'REFUND')},
+    );
+    final outbox = SqfliteSyncOutboxRepository(db);
+    final entry = (await outbox.pending()).singleWhere(
+      (e) => e.entityType == SyncEntities.bulkOrderPayment,
+    );
+    await outbox.markQuarantined({entry.id: 'Refund exceeds the amount paid.'});
+    expect(
+      [for (final p in await db.query('bulk_order_payments')) p['id']],
+      ['pay-1'],
+    );
+  });
+
   test('pull applies all four bulk tables in one page', () async {
     final applier = SyncPullApplier(db);
     final report = await applier.apply(

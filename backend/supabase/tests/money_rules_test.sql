@@ -955,6 +955,29 @@ BEGIN
   -- Reject keeps every number; an old copy of the request cannot reopen it.
   PERFORM public.pos_purchase_void_decide(t, 'h-owner', 'h-req1', false);
   PERFORM public.pos_purchase_void_request(t, 'h-sara', 'h-req1', 'h-buy', 'entered twice', now());
+  -- A device that asked too late skipped the row while it waited to ask, and
+  -- again while it waited for a lost answer: it gets the row both times.
+  INSERT INTO public.sync_mirror (customer_id, entity_type, entity_id, operation,
+      device_id, payload, actor_grant_hash, apply_status)
+    VALUES (t, 'purchase_void_request', 'h-req2', 'UPSERT', 'h-dev', jsonb_build_object(
+      'purchase_void_request', jsonb_build_object('purchase_id', 'h-buy',
+        'reason', 'twice', 'requested_by', 'h-owner', 'void_status', 'PENDING',
+        'requested_at', now() - interval '20 minutes')), g, 'PENDING');
+  FOR i IN 1..2 LOOP
+    SET LOCAL session_replication_role = replica;
+    UPDATE public.direct_purchases SET received_at = '2020-01-01' WHERE customer_id = t;
+    SET LOCAL session_replication_role = origin;
+    IF i = 1 THEN
+      PERFORM public.pos_sync_apply(t, 500, 'h-dev');
+    ELSE
+      UPDATE public.sync_mirror SET received_at = now() + interval '1 second'
+        WHERE customer_id = t AND entity_id = 'h-req2';
+    END IF;
+    IF (SELECT received_at FROM public.direct_purchases WHERE customer_id = t
+        AND id = 'h-buy') <> now() THEN
+      RAISE EXCEPTION 'H: a late request must send the purchase again (%)', i;
+    END IF;
+  END LOOP;
   IF NOT EXISTS (SELECT 1 FROM public.direct_purchases WHERE customer_id = t
       AND id = 'h-buy' AND status = 'POSTED' AND void_status = 'REJECTED')
      OR (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t) <> 100000
