@@ -13,7 +13,7 @@ class DataBarPoint {
   const DataBarPoint({required this.day, required this.valueMinor});
 }
 
-/// Compact bar chart drawn with a [CustomPainter] (Task 3.2) — no chart
+/// Compact bar chart drawn with a [CustomPainter] — no chart
 /// dependency. Primary bars use [AppDesign.primary]; the optional [overlay]
 /// (profit per day) is drawn as a second series line in [AppDesign.blue].
 /// Tapping a bar reports its day through [onBarTap].

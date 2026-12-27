@@ -8,6 +8,9 @@ import { createMockDb, type MockDb, type Row } from "./mock_db.ts";
 import { signJwt } from "../shared/auth.ts";
 
 const { handleRequest } = await import("../index.ts");
+const { withStockUnits } = await import(
+  "../modules/pickups/pickup_actions.ts"
+);
 
 const CID = "cust-stock";
 const OTHER_CID = "cust-stock-other";
@@ -423,4 +426,66 @@ Deno.test("ledger reads are tenant scoped and low stock lists below reorder", as
   assertEquals(low.json.items[0].product.id, "soap");
   assertEquals(low.json.items[0].stocks[0].store_name, "MAIN");
   assertEquals(low.json.items[0].stocks[0].on_hand_milliunits, 10500);
+});
+
+Deno.test("a faktur's stock movement names its customer and price", async () => {
+  const db = freshDb();
+  const own = { customer_id: CID };
+  db.table("stock_operations").push({
+    ...own,
+    id: "op-f",
+    source_kind: "BULK_ORDER_RESERVE",
+    source_id: "f-1",
+  });
+  db.table("stock_movements").push({
+    ...own,
+    id: "op-f:mv:0",
+    operation_id: "op-f",
+    kind: "ADJUSTMENT_OUT",
+    store_id: "main",
+    product_id: "soap",
+    quantity_milliunits: 24000,
+    created_by: OWNER_ID,
+    occurred_at: NOW,
+    created_at: NOW,
+  });
+  db.table("bulk_orders").push(
+    { ...own, id: "f-1", pos_customer_id: "c-1" },
+    { customer_id: OTHER_CID, id: "f-1", pos_customer_id: "theirs" },
+  );
+  db.table("bulk_order_lines").push({
+    ...own,
+    id: "l-1",
+    order_id: "f-1",
+    product_id: "soap",
+    unit_price_minor_units: 5000,
+    unit_factor_milliunits: 12000,
+    deleted_at: null,
+  });
+  db.table("pos_customers").push({ ...own, id: "c-1", name: "Aymen" });
+  const { json } = await call(db, "list_stock_movements", {});
+  assertEquals(json.movements[0].partner_name, "Aymen");
+  assertEquals(json.movements[0].unit_price_minor_units, 5000);
+  assertEquals(json.movements[0].line_total_minor_units, 10000);
+  assertEquals(json.movements[0].created_by_name, OWNER_ID);
+});
+
+Deno.test("waiting goods carry the item's smallest unit", async () => {
+  const db = freshDb();
+  const own = { customer_id: CID };
+  db.table("sale_items").push({
+    ...own,
+    id: "si-1",
+    sale_id: "s-1",
+    product_id: "soap",
+  });
+  Object.assign(db.table("pos_products")[0], {
+    pack_units_json: '[{"unit":"Carton"},{"unit":"Pcs"}]',
+  });
+  const orders = [{ sale_id: "s-1", lines: [{ sale_item_id: "si-1" }] }];
+  await withStockUnits(db, { customerId: CID } as never, orders);
+  assertEquals(orders[0].lines[0], {
+    sale_item_id: "si-1",
+    stock_unit: "Pcs",
+  } as never);
 });

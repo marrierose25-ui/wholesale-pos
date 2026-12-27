@@ -31,6 +31,11 @@ void main() {
     expect(find.textContaining('nothing was changed or deleted'), findsOneWidget);
     expect(find.textContaining('Install the newer version'), findsOneWidget);
     expect(find.textContaining('Do NOT uninstall'), findsOneWidget);
+    expect(find.textContaining('trial (demo) app'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Detected schema: v26'),
+      100,
+    );
     expect(find.textContaining('Detected schema: v26'), findsOneWidget);
     expect(find.textContaining('Supported: v23'), findsOneWidget);
   });

@@ -10,6 +10,8 @@ import 'package:pos_core/inventory.dart';
 import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'pending_direct_purchases.dart';
+import '../sync/pending_owner_actions.dart';
+import 'rows_by_parent.dart';
 import 'stock_posting.dart';
 
 /// SQLite [DirectPurchaseRepository].
@@ -183,7 +185,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
 
       var seq = 0;
-      // H1: the workers' pay ledger accumulates per line — snapshot the
+      // The workers' pay ledger accumulates per line — snapshot the
       // product's biggest-unit workers' price scaled to the billed unit,
       // store it on the line and total one PURCHASE entry for the whole
       // purchase.
@@ -251,7 +253,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         );
       }
 
-      // H1: one PURCHASE entry per purchase (deterministic id so the
+      // One PURCHASE entry per purchase (deterministic id so the
       // device row and the server row converge); none when the sum is 0.
       if (workersSum > 0) {
         final payEntry = {
@@ -282,15 +284,15 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         'Recorded direct purchase #${postedShort.toUpperCase()} '
         'by $method (${lines.length} items).',
       );
-      await _enqueue(txn, purchaseDbId);
+      await enqueueAggregate(txn, purchaseDbId);
       return _requirePurchase(txn, purchaseDbId);
     });
   }
 
-  /// Round 4 G1: corrects a mis-entered purchase. One transaction: stock
+  /// Corrects a mis-entered purchase. One transaction: stock
   /// deltas (H-d), explicit average-cost recompute, replaced lines, the
   /// revision row, the workers' pay adjustment and the outbox entry — all
-  /// or nothing. Hardenings H-a..H-f per the Round 4 spec.
+  /// or nothing. Hardenings H-a..H-f.
   @override
   Future<DirectPurchase> editPurchase({
     required String purchaseId,
@@ -317,6 +319,9 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       );
       if (headers.isEmpty) throw Exception('Purchase not found.');
       final header = headers.first;
+      if (header['void_status'] == 'PENDING') {
+        throw Exception('A void is waiting for this purchase.');
+      }
       if (header['status'] != 'POSTED') {
         throw Exception('This purchase cannot be edited.');
       }
@@ -510,7 +515,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
             (productRows.firstOrNull?['avg_cost_mm'] as num?)?.toInt();
       }
 
-      // Steps 3 + old/new aggregates for the step-4 formula and H1.
+      // Steps 3 + old/new aggregates for the step-4 formula and the workers pay.
       final revisionId = _uuid.v4();
       final now = DateTime.now().toUtc();
       final nowIso = now.toIso8601String();
@@ -529,7 +534,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
       var seq = 0;
       final appliedKeys = <String>[];
-      // Round 5 A4: read every touched store+product's on-hand before the
+      // Read every touched store+product's on-hand before the
       // edit posts, so the self-check only verifies what this edit did.
       final onHandBeforeByKey = <String, int>{};
       for (final k in deltas.keys) {
@@ -643,7 +648,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       for (var i = 0; i < newRows.length; i++) {
         final newR = newRows[i];
         final biggestFactor = biggestFactorOf(newR.input.productId) ?? 1000;
-        // H1: workers' price per billed unit, scaled from the product's
+        // Workers' price per billed unit, scaled from the product's
         // CURRENT biggest-unit price — the product's current price wins
         // over the caller's hint only when the hint is absent.
         final workersSnapshot = newR.input.workersPriceMinorUnits ??
@@ -697,7 +702,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         whereArgs: [purchaseId],
       );
 
-      // H1 (via G1): the workers' pay adjustment. New lines take the
+      // The workers' pay adjustment. New lines take the
       // product's CURRENT workers' price (snapshotted above); old lines
       // keep their snapshot (NULL = 0). amount = newSum - oldSum.
       final newSum = [
@@ -733,7 +738,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         );
       }
 
-      // H-e self-check (Round 5 A4): only verify what this edit did —
+      // H-e self-check: only verify what this edit did —
       // on-hand after must equal on-hand before + delta and stay >= 0.
       // Older drift in stock_movements no longer fails a valid edit.
       for (final k in appliedKeys) {
@@ -832,6 +837,442 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     });
   }
 
+  // ------------------------------------------------------------------
+  // Void
+  // ------------------------------------------------------------------
+
+  @override
+  Future<PurchaseVoidCheck> purchaseVoidCheck(String purchaseId) =>
+      _db.transaction((txn) async {
+        final header = await _headerOf(txn, purchaseId);
+        return _voidCheck(txn, header);
+      });
+
+  @override
+  Future<List<DirectPurchase>> pendingPurchaseVoids() async {
+    final rows = await _db.query(
+      'direct_purchases',
+      where: "status = 'POSTED' AND void_status = 'PENDING'",
+      orderBy: 'void_requested_at ASC, id ASC',
+    );
+    return _hydrateAll(_db, rows);
+  }
+
+  @override
+  Future<void> requestPurchaseVoid(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  }) async {
+    final why = _voidReason(reason);
+    await _db.transaction((txn) async {
+      await requireFeature(txn, userId, feature: 'inventory');
+      final header = await _headerOf(txn, purchaseId);
+      _requireNotVoided(header);
+      if (header['void_status'] == 'PENDING') {
+        throw Exception('A void is already waiting for this purchase.');
+      }
+      final check = await _voidCheck(txn, header);
+      if (check.isBlocked) throw PurchaseVoidBlocked(check);
+      final requestId = _uuid.v4();
+      final now = DateTime.now().toUtc().toIso8601String();
+      await txn.update(
+        'direct_purchases',
+        {
+          'void_status': 'PENDING',
+          'void_request_id': requestId,
+          'void_reason': why,
+          'void_requested_by': userId,
+          'void_requested_at': now,
+          'void_decided_by': null,
+          'void_decided_at': null,
+        },
+        where: 'id = ?',
+        whereArgs: [purchaseId],
+      );
+      await _posting.audit(
+        txn,
+        userId,
+        'PURCHASE_VOID_REQUESTED',
+        'Asked to void purchase ${_purchaseRef(purchaseId)}. Reason: $why',
+      );
+      await enqueueVoidRequest(txn, await _headerOf(txn, purchaseId));
+    });
+  }
+
+  /// Queues the waiting request on [purchase] (a `direct_purchases` row).
+  static Future<void> enqueueVoidRequest(
+    DatabaseExecutor txn,
+    Map<String, Object?> purchase,
+  ) => SyncOutbox.upsert(
+    txn,
+    entityType: SyncEntities.purchaseVoidRequest,
+    entityId: purchase['void_request_id'] as String,
+    payload: {
+      'purchase_void_request': {
+        'id': purchase['void_request_id'],
+        'purchase_id': purchase['id'],
+        'reason': purchase['void_reason'],
+        'requested_by': purchase['void_requested_by'],
+        'requested_at': purchase['void_requested_at'],
+      },
+    },
+  );
+
+  @override
+  Future<void> voidPurchase(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  }) async {
+    final why = _voidReason(reason);
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final header = await _headerOf(txn, purchaseId);
+      _requireNotVoided(header);
+      await _applyVoid(txn, header, reason: why, userId: userId);
+      await PendingOwnerActions.record(
+        txn,
+        kind: PendingOwnerActions.voidPurchase,
+        targetId: purchaseId,
+        localUserId: userId,
+        reason: why,
+      );
+    });
+  }
+
+  @override
+  Future<void> approvePurchaseVoid(
+    String requestId, {
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final header = await _waitingRequest(txn, requestId);
+      await _applyVoid(
+        txn,
+        header,
+        reason: header['void_reason'] as String? ?? '',
+        userId: userId,
+      );
+      await PendingOwnerActions.record(
+        txn,
+        kind: PendingOwnerActions.approvePurchaseVoid,
+        targetId: requestId,
+        localUserId: userId,
+      );
+    });
+  }
+
+  @override
+  Future<void> rejectPurchaseVoid(
+    String requestId, {
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final header = await _waitingRequest(txn, requestId);
+      final purchaseId = header['id'] as String;
+      await txn.update(
+        'direct_purchases',
+        {
+          'void_status': 'REJECTED',
+          'void_decided_by': userId,
+          'void_decided_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [purchaseId],
+      );
+      await _posting.audit(
+        txn,
+        userId,
+        'PURCHASE_VOID_REJECTED',
+        'Kept purchase ${_purchaseRef(purchaseId)}. '
+        'Reason given: ${header['void_reason']}',
+      );
+      await PendingOwnerActions.record(
+        txn,
+        kind: PendingOwnerActions.rejectPurchaseVoid,
+        targetId: requestId,
+        localUserId: userId,
+      );
+    });
+  }
+
+  /// Stock out, average cost, workers' pay, header and audit in the caller's
+  /// transaction. The stock and pay rows are not queued: the server writes
+  /// the same ids when it confirms the owner, and the pull matches them.
+  Future<void> _applyVoid(
+    Transaction txn,
+    Map<String, Object?> header, {
+    required String reason,
+    required String userId,
+  }) async {
+    final purchaseId = header['id'] as String;
+    final storeId = header['store_id'] as String;
+    final check = await _voidCheck(txn, header);
+    if (check.isBlocked) throw PurchaseVoidBlocked(check);
+    final now = DateTime.now().toUtc();
+    final nowIso = now.toIso8601String();
+    final operationId = 'pv-$purchaseId';
+    await txn.insert('stock_operations', {
+      'id': operationId,
+      'kind': 'ADJUSTMENT',
+      'status': 'POSTED',
+      'store_id': storeId,
+      'to_store_id': null,
+      'notes': 'Purchase void ${_purchaseRef(purchaseId)}',
+      'created_by': userId,
+      'created_at': nowIso,
+      'posted_at': nowIso,
+      'source_kind': 'PURCHASE_VOID',
+      'source_id': purchaseId,
+    });
+    final lineRows = await txn.query(
+      'direct_purchase_lines',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+    );
+    var seq = 1;
+    // Sorted by product id: the server numbers its movements the same way.
+    final products = [...check.lines]
+      ..sort((a, b) => a.productId.compareTo(b.productId));
+    for (final line in products) {
+      final totals = await txn.rawQuery(
+        'SELECT (SELECT avg_cost_mm FROM products WHERE id = ?1) AS avg, '
+        'COALESCE(SUM(on_hand_milliunits), 0) AS total FROM store_inventory '
+        'WHERE product_id = ?1 AND deleted_at IS NULL',
+        [line.productId],
+      );
+      final average = (totals.first['avg'] as num?)?.toInt();
+      final onHand = (totals.first['total'] as num).toInt();
+      await _posting.applyBalanceDelta(
+        txn,
+        stock: await _posting.stockRow(txn, storeId, line.productId),
+        deltaMilliunits: -line.boughtMilliunits,
+        kind: 'ADJUSTMENT_OUT',
+        quantityMilliunits: line.boughtMilliunits,
+        operationId: operationId,
+        seq: seq++,
+        userId: userId,
+        occurredAt: now,
+      );
+      final left = onHand - line.boughtMilliunits;
+      if (average == null || left <= 0) continue;
+      var boughtValue = 0;
+      for (final row in lineRows) {
+        if (row['product_id'] != line.productId) continue;
+        final factor =
+            (row['unit_factor_milliunits'] as num?)?.toInt() ??
+            line.unitFactorMilliunits;
+        boughtValue +=
+            CostMath.costMmFromBilled(
+              (row['unit_cost_minor_units'] as num).toInt(),
+              factor,
+            ) *
+            _toSmallest((row['quantity_milliunits'] as num).toInt(), factor);
+      }
+      final value = average * onHand - boughtValue;
+      if (value <= 0) continue;
+      final newAverage = CostMath.scaleByRatio(value, 1, left);
+      if (newAverage > 0) {
+        await txn.update(
+          'products',
+          {'avg_cost_mm': newAverage},
+          where: 'id = ?',
+          whereArgs: [line.productId],
+        );
+      }
+    }
+    final pay = await txn.rawQuery(
+      'SELECT COALESCE(SUM(amount_minor_units), 0) AS total '
+      'FROM workers_pay_entries '
+      "WHERE (kind = 'PURCHASE' AND source_id = ?1) "
+      "OR (kind = 'PURCHASE_EDIT' AND source_id IN "
+      '(SELECT id FROM purchase_revisions WHERE purchase_id = ?1))',
+      [purchaseId],
+    );
+    final paid = (pay.first['total'] as num).toInt();
+    if (paid != 0) {
+      await txn.insert('workers_pay_entries', {
+        'id': 'wp:pvoid:$purchaseId',
+        'kind': 'PURCHASE_EDIT',
+        'source_id': purchaseId,
+        'amount_minor_units': -paid,
+        'note': 'Purchase void ${_purchaseRef(purchaseId)}',
+        'created_by': userId,
+        'created_at': nowIso,
+      });
+    }
+    await txn.update(
+      'direct_purchases',
+      {
+        'status': 'VOIDED',
+        'void_status': 'APPROVED',
+        'void_reason': reason,
+        'void_requested_by': header['void_status'] == 'PENDING'
+            ? header['void_requested_by']
+            : userId,
+        'void_requested_at': header['void_status'] == 'PENDING'
+            ? header['void_requested_at']
+            : nowIso,
+        'void_decided_by': userId,
+        'void_decided_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: [purchaseId],
+    );
+    final total = lineRows.fold<int>(
+      0,
+      (sum, r) => sum + DirectPurchaseLine.fromMap(r).lineTotalMinorUnits,
+    );
+    await _posting.audit(
+      txn,
+      userId,
+      'PURCHASE_VOIDED',
+      'Purchase ${_purchaseRef(purchaseId)} of ${MoneyUtils.formatBr(total)} '
+      'voided. Reason: $reason',
+    );
+  }
+
+  Future<PurchaseVoidCheck> _voidCheck(
+    DatabaseExecutor txn,
+    Map<String, Object?> header,
+  ) async {
+    final storeId = header['store_id'] as String;
+    final rows = await txn.rawQuery(
+      'SELECT l.*, p.pack_units_json, COALESCE((SELECT s.on_hand_milliunits '
+      'FROM store_inventory s WHERE s.store_id = ?1 '
+      'AND s.product_id = l.product_id AND s.deleted_at IS NULL), 0) AS on_hand '
+      'FROM direct_purchase_lines l LEFT JOIN products p ON p.id = l.product_id '
+      'WHERE l.purchase_id = ?2 ORDER BY l.line_no',
+      [storeId, header['id']],
+    );
+    final byProduct = <String, PurchaseVoidLine>{};
+    for (final r in rows) {
+      final productId = r['product_id'] as String;
+      final factor =
+          (r['unit_factor_milliunits'] as num?)?.toInt() ?? _biggestFactor(r);
+      final first = byProduct[productId];
+      byProduct[productId] = PurchaseVoidLine(
+        productId: productId,
+        productName: r['product_name'] as String,
+        unit: first?.unit ?? r['unit'] as String,
+        unitFactorMilliunits: first?.unitFactorMilliunits ?? factor,
+        boughtMilliunits:
+            (first?.boughtMilliunits ?? 0) +
+            _toSmallest((r['quantity_milliunits'] as num).toInt(), factor),
+        onHandMilliunits: (r['on_hand'] as num).toInt(),
+      );
+    }
+    final lines = byProduct.values.toList();
+    final short = [
+      for (final l in lines)
+        if (l.shortMilliunits > 0) l.productId,
+    ];
+    if (short.isEmpty) return PurchaseVoidCheck(lines: lines);
+    final marks = List.filled(short.length, '?').join(',');
+    final taken = await txn.rawQuery(
+      "SELECT 'SALE' AS kind, s.id AS id, s.receipt_number AS reference, "
+      "COALESCE(c.name, 'Berari') AS customer_name, "
+      's.created_at AS created_at, i.product_id AS product_id, '
+      'i.product_name_snapshot AS product_name, '
+      '(COALESCE(i.billing_quantity_milliunits, 0) - COALESCE((SELECT '
+      "SUM(k.quantity_milliunits) FROM sale_pickups k WHERE k.kind = 'CANCEL' "
+      'AND k.sale_item_id = i.id), 0)) * COALESCE(i.unit_factor_milliunits, '
+      '1000) / 1000 AS quantity_milliunits '
+      'FROM sale_items i JOIN sales s ON s.id = i.sale_id '
+      'LEFT JOIN pos_customers c ON c.id = s.customer_id '
+      "WHERE s.status = 'COMPLETED' AND i.stock_store_id = ? "
+      'AND i.product_id IN ($marks) '
+      'UNION ALL '
+      "SELECT 'FAKTUR', o.id, CASE WHEN o.order_no IS NULL "
+      "THEN 'F-' || upper(substr(o.id, 1, 6)) "
+      "ELSE printf('F-%05d', o.order_no) END, c.name, o.created_at, "
+      'l.product_id, '
+      'l.product_name_snapshot, (l.quantity_milliunits - '
+      'l.cancelled_milliunits) * l.unit_factor_milliunits / 1000 '
+      'FROM bulk_order_lines l JOIN bulk_orders o ON o.id = l.order_id '
+      'JOIN pos_customers c ON c.id = o.customer_id '
+      "WHERE o.status = 'OPEN' AND l.deleted_at IS NULL AND o.store_id = ? "
+      'AND l.product_id IN ($marks)',
+      [storeId, ...short, storeId, ...short],
+    );
+    // Local and UTC texts are mixed in these columns, so compare instants.
+    final since = _instant(header['purchased_at'] as String?);
+    final takers =
+        [
+            for (final r in taken)
+              if ((r['quantity_milliunits'] as num) > 0 &&
+                  !_instant(r['created_at'] as String?).isBefore(since))
+                PurchaseVoidTaker.fromMap(r),
+          ]
+          ..sort(
+            (a, b) => b.createdAt.toUtc().compareTo(a.createdAt.toUtc()),
+          );
+    return PurchaseVoidCheck(lines: lines, takers: takers.take(20).toList());
+  }
+
+  Future<Map<String, Object?>> _headerOf(
+    DatabaseExecutor txn,
+    String purchaseId,
+  ) async {
+    final rows = await txn.query(
+      'direct_purchases',
+      where: 'id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw Exception('Purchase not found.');
+    return rows.first;
+  }
+
+  Future<Map<String, Object?>> _waitingRequest(
+    DatabaseExecutor txn,
+    String requestId,
+  ) async {
+    final rows = await txn.query(
+      'direct_purchases',
+      where: 'void_request_id = ?',
+      whereArgs: [requestId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw Exception('Void request not found.');
+    if (rows.first['status'] == 'VOIDED' ||
+        rows.first['void_status'] != 'PENDING') {
+      throw Exception('This void request has already been decided.');
+    }
+    return rows.first;
+  }
+
+  static void _requireNotVoided(Map<String, Object?> header) {
+    if (header['status'] == 'VOIDED') {
+      throw Exception('This purchase is already voided.');
+    }
+  }
+
+  static Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
+    final users = await txn.query(
+      'users',
+      columns: ['id'],
+      where:
+          "id = ? AND role = 'OWNER' AND is_active = 1 AND deleted_at IS NULL",
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (users.isEmpty) {
+      throw Exception('Only an active owner can void a purchase.');
+    }
+  }
+
+  static String _voidReason(String reason) {
+    final why = reason.trim();
+    if (why.isEmpty || why.length > 240) {
+      throw Exception('A void reason of 1 to 240 characters is required.');
+    }
+    return why;
+  }
+
   @override
   Future<DirectPurchaseRecovery> recoverPendingPurchases() async {
     // Read-only classification: committed intents are RETURNED but their
@@ -871,7 +1312,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       limit: limit,
       offset: offset,
     );
-    return [for (final r in rows) await _hydrate(_db, r)];
+    return _hydrateAll(_db, rows);
   }
 
   @override
@@ -938,7 +1379,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       'p.purchased_at AS occurred_at, p.created_at AS created_at '
       'FROM direct_purchase_lines l '
       'JOIN direct_purchases p ON p.id = l.purchase_id '
-      'WHERE l.product_id = ? '
+      "WHERE l.product_id = ? AND p.status <> 'VOIDED' "
       'ORDER BY p.purchased_at DESC, p.created_at DESC, l.line_no DESC '
       'LIMIT 1',
       [productId],
@@ -1076,7 +1517,12 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   /// the payload carries the purchase, its lines, the stock-operation
   /// header and the movements it produced — never a second
   /// stock_operation event.
-  Future<void> _enqueue(DatabaseExecutor txn, String purchaseId) async {
+  /// Public for the owner-action reconciler, which re-queues a purchase after
+  /// a restore emptied the outbox.
+  static Future<void> enqueueAggregate(
+    DatabaseExecutor txn,
+    String purchaseId,
+  ) async {
     final purchases = await txn.query(
       'direct_purchases',
       where: 'id = ?',
@@ -1108,7 +1554,12 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       entityType: SyncEntities.directPurchase,
       entityId: purchaseId,
       payload: {
-        'direct_purchase': purchases.first,
+        // A void never travels as purchase data: the server only
+        // takes it from the owner through pos-api.
+        'direct_purchase': {
+          ...purchases.first,
+          'status': 'POSTED',
+        }..removeWhere((column, _) => column.startsWith('void_')),
         'direct_purchase_lines': lines,
         'stock_operation': ops.isEmpty ? null : ops.first,
         'stock_movements': movements,
@@ -1119,27 +1570,46 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   Future<DirectPurchase> _hydrate(
     DatabaseExecutor executor,
     Map<String, Object?> row,
+  ) async => (await _hydrateAll(executor, [row])).single;
+
+  Future<List<DirectPurchase>> _hydrateAll(
+    DatabaseExecutor executor,
+    List<Map<String, Object?>> rows,
   ) async {
-    final purchase = DirectPurchase.fromMap(row);
-    final lineRows = await executor.query(
-      'direct_purchase_lines',
-      where: 'purchase_id = ?',
-      whereArgs: [purchase.id],
-      orderBy: 'line_no ASC',
+    if (rows.isEmpty) return const [];
+    final names = {
+      for (final u in await executor.query(
+        'users',
+        columns: ['id', 'username'],
+      ))
+        u['id']: u['username'],
+    };
+    final lines = await rowsByParent(
+      executor,
+      rows.map((r) => r['id']),
+      column: 'purchase_id',
+      sql: (marks) =>
+          'SELECT * FROM direct_purchase_lines WHERE purchase_id IN ($marks) '
+          'ORDER BY line_no ASC',
     );
-    return DirectPurchase(
-      id: purchase.id,
-      storeId: purchase.storeId,
-      paymentMethod: purchase.paymentMethod,
-      notes: purchase.notes,
-      status: purchase.status,
-      purchasedBy: purchase.purchasedBy,
-      purchasedAt: purchase.purchasedAt,
-      createdAt: purchase.createdAt,
-      editedAt: purchase.editedAt,
-      editCount: purchase.editCount,
-      lines: [for (final l in lineRows) DirectPurchaseLine.fromMap(l)],
-    );
+    return [
+      for (final row in rows)
+        DirectPurchase.fromMap(
+          {
+            ...row,
+            for (final by in const [
+              'purchased_by',
+              'void_requested_by',
+              'void_decided_by',
+            ])
+              '${by}_name': names[row[by]],
+          },
+          lines: [
+            for (final r in lines[row['id']] ?? const [])
+              DirectPurchaseLine.fromMap(r),
+          ],
+        ),
+    ];
   }
 
   /// Complete purchase-identity check for idempotent replay. Purchase
@@ -1194,7 +1664,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   static int _toSmallest(int qtyMilli, int factorMilli) =>
       (qtyMilli * factorMilli + 500) ~/ 1000;
 
-  /// Round 5 A7: the readable purchase reference used in notes and audits.
+  /// The readable purchase reference used in notes and audits.
   static String _purchaseRef(String id) =>
       'DP-${(id.length <= 8 ? id : id.substring(0, 8)).toUpperCase()}';
 

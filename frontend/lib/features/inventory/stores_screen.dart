@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -51,11 +52,14 @@ class StoresScreenState extends State<StoresScreen> {
     );
   }
 
-  void refresh() {
+  Future<void> refresh() async {
+    if (!mounted) return;
     final future = _load();
     setState(() {
       _future = future;
     });
+    // A failure is shown in the page.
+    await future.then<void>((_) {}, onError: (_) {});
   }
 
   void _snack(String message, {bool isError = false}) {
@@ -213,31 +217,34 @@ class StoresScreenState extends State<StoresScreen> {
   /// deletion rule matches the repository's check.
   bool _hasNonZeroStock(_StoresData data, String storeId) {
     for (final item in data.items) {
-      final stock = item.stocks.firstWhere(
-        (s) => s.storeId == storeId,
-        orElse: () => item.stocks.first,
-      );
-      if (stock.onHandMilliunits != 0) return true;
+      if (item.stocks.any(
+        (s) => s.storeId == storeId && s.onHandMilliunits != 0,
+      )) {
+        return true;
+      }
     }
     return false;
   }
 
   @override
   Widget build(BuildContext context) {
+    final mainButton = TopBarPill(
+      key: const ValueKey('stores_new'),
+      icon: CupertinoIcons.add,
+      label: 'New store',
+      onTap: _createStore,
+    );
     return Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppTopBar(
         title: 'Stores',
         backTooltip: 'Back to Inventory',
         actions: [
-          TopBarPill(
-            key: const ValueKey('stores_new'),
-            icon: CupertinoIcons.add,
-            label: 'New store',
-            onTap: _createStore,
-          ),
+          if (!isPhone(context)) mainButton,
+          RefreshButton(onRefresh: refresh),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: SafeArea(
         child: FutureBuilder<_StoresData>(
           future: _future,
@@ -275,14 +282,15 @@ class StoresScreenState extends State<StoresScreen> {
                   padding: EdgeInsets.fromLTRB(pad, 16, pad, 28),
                   child: Wrap(
                     spacing: 14,
-                    runSpacing: 14,
+                    runSpacing: width < 600 ? 0 : 14,
                     children: [
                       for (final store in stores)
                         SizedBox(
                           width: cardWidth,
                           child: _storeCard(data, store),
                         ),
-                      SizedBox(width: cardWidth, child: _newStoreCard()),
+                      if (width >= 600)
+                        SizedBox(width: cardWidth, child: _newStoreCard()),
                     ],
                   ),
                 );
@@ -300,8 +308,8 @@ class StoresScreenState extends State<StoresScreen> {
     final kind = store.autoPicklist ? 'Warehouse' : 'Shop counter';
     final initial = store.name.trim().isEmpty
         ? 'S'
-        : store.name.trim()[0].toUpperCase();
-    return Container(
+        : store.name.trim().characters.first.toUpperCase();
+    return CardBox(
       key: ValueKey('store_card_${store.id}'),
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       decoration: BoxDecoration(
@@ -536,6 +544,7 @@ class _NewStoreDialogState extends State<_NewStoreDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       backgroundColor: AppDesign.card,
       title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
       content: Column(

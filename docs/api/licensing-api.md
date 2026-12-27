@@ -2,7 +2,7 @@
 
 The POS licensing subsystem binds software licenses to devices using Ed25519
 signatures. **Policy: one activation code = one business with UNLIMITED
-devices.** There are no seats and no seat vouchers.
+devices.**
 
 ## Surfaces
 
@@ -11,10 +11,9 @@ devices.** There are no seats and no seat vouchers.
 | `licensing` Edge Function | activation code + device fingerprint (enrollment credential — NOT owner identity) | `activate_device` only |
 | `pos-api` Edge Function | verified OWNER JWT (token-version checked) | `list_devices`, `deactivate_device`, `reactivate_device` |
 
-The licensing function's `list_devices`, `deactivate_device`, and
-`redeem_voucher` actions are **deprecated and return HTTP 410**. Device
-management moved behind owner authentication because a bare activation code
-plus a fingerprint is not proof of ownership.
+The licensing function answers `list_devices`, `deactivate_device` and
+`redeem_voucher` with HTTP 410: a code and a fingerprint do not prove who the
+owner is.
 
 ## Activation Flow
 
@@ -52,7 +51,7 @@ year.
   the caller's tenant. Every deactivation is written to `license_audit`
   and `pos_audit_logs`.
 - `reactivate_device` → `{ registration_id }`. The only way a deactivated
-  device gets back in (migration 20270105): 404 for unknown or foreign ids,
+  device gets back in: 404 for unknown or foreign ids,
   409 if the device is already active, 403 if the shop licence itself is
   revoked. Audited as `reactivate` / `DEVICE_REACTIVATED`.
 - `activate_device` on a deactivated fingerprint → 403
@@ -66,10 +65,7 @@ fixed-window counters keyed by HMAC-SHA256 digests (no raw activation codes,
 usernames, or IPs stored). Refusals return HTTP 429 with
 `retry_after_seconds`.
 
-## Legacy notes
+## After a revoke
 
-- `licenses.seat_limit` and the `seat_vouchers`/`apply_seat_voucher`
-  machinery are retained for historical records only; nothing enforces or
-  redeems them.
-- Offline signed licenses keep their own expiry semantics; revocation
-  blocks future activation/sync per the sync gateway's enforcement.
+A signed license keeps its own end date on a device that stays offline. The next
+activation or sync is refused.

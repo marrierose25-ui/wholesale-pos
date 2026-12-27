@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/history/history.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -10,7 +11,7 @@ import '../../core/utils/plural.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-/// Audit history on the shared day layout (Round 5 G1): the days on the left,
+/// Audit history on the shared day layout: the days on the left,
 /// the chosen day's entries on the right, category pills and search inside it.
 class AuditLogScreen extends StatefulWidget {
   final SaleRepository saleRepository;
@@ -42,20 +43,25 @@ const _auditLimit = 5000;
 _AuditCategory _categoryFor(String action) {
   if (action.startsWith('VOID_CASH')) return _AuditCategory.money;
   if (action.startsWith('SALE_') ||
+      action.startsWith('SALESMAN_') ||
       action.startsWith('VOID') ||
       action.startsWith('BULK_ORDER') ||
+      action.startsWith('FAKTUR_') ||
       action.startsWith('PICKUP') ||
       action == 'VOIDED_SALE_PICKLIST_RETURN') {
     return _AuditCategory.sales;
   }
   if (action.startsWith('STOCK') ||
       action.startsWith('DIRECT_PURCHASE') ||
+      action.startsWith('PURCHASE') ||
+      action.startsWith('PRODUCT') ||
       action.startsWith('PO_') ||
       action.startsWith('SUPPLIER_') ||
       action.startsWith('PICKLIST')) {
     return _AuditCategory.stock;
   }
   if (action.startsWith('CASH_') ||
+      action.startsWith('WORKERS_') ||
       action.startsWith('CREDIT_') ||
       action.startsWith('SHIFT_') ||
       action.startsWith('SHIFT_')) {
@@ -71,16 +77,42 @@ _AuditCategory _categoryFor(String action) {
   return _AuditCategory.settings;
 }
 
-/// J1: old rows carry raw ids; show `#` + the first 6 characters upper-case.
+/// old rows carry raw ids; show `#` + the first 6 characters upper-case.
 final _auditUuid = RegExp(
   '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
   caseSensitive: false,
 );
 
-String _scrubAuditIds(String text) => text.replaceAllMapped(
-  _auditUuid,
-  (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
-);
+String _scrubAuditIds(String text) => text
+    .replaceAllMapped(
+      _auditUuid,
+      (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
+    )
+    // Some records carry money as plain cents.
+    .replaceAllMapped(
+      RegExp(r'(\d+) \(?minor units\)?'),
+      (m) => _auditMoney(m[1]!),
+    )
+    .replaceAllMapped(
+      RegExp(r'cash movement (DEPOSIT|WITHDRAWAL|EXPENSE) (\d+)'),
+      (m) => 'cash ${m[1] == 'DEPOSIT' ? 'in' : 'out'} ${_auditMoney(m[2]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r'(Purchase edited: total) (\d+) -> (\d+)'),
+      (m) => '${m[1]} ${_auditMoney(m[2]!)} to ${_auditMoney(m[3]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r'(Expected|Counted|Difference): (-?\d+)'),
+      (m) => '${m[1]}: ${_auditMoney(m[2]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r' revision \d+ \((ITEMS|PAYMENTS|RETURN|STORE)\)'),
+      (m) =>
+          ' changed: ${const {'ITEMS': 'items', 'PAYMENTS': 'payment', 'RETURN': 'goods given back', 'STORE': 'store'}[m[1]]}',
+    )
+    .replaceAll(' (offline sync)', '');
+
+String _auditMoney(String minor) => MoneyUtils.formatBr(int.parse(minor));
 
 /// Plain-language description of an existing audit action code plus its
 /// recorded details. No new logging, only a readable presentation. When the
@@ -119,6 +151,14 @@ String _plainActionLegacy(String action, String details) {
       return 'Marked faktur paid$suffix';
     case 'BULK_ORDER_CANCELLED':
       return 'Cancelled faktur lines$suffix';
+    case 'FAKTUR_PAYMENT':
+      return 'Faktur payment$suffix';
+    case 'FAKTUR_ARCHIVED':
+      return 'Saved faktur to history$suffix';
+    case 'FAKTUR_REST_MOVED':
+      return 'Moved faktur rest$suffix';
+    case 'FAKTUR_REST_UNDONE':
+      return 'Undid moved faktur rest$suffix';
     case 'PICKUP_RECORDED':
       return 'Handed over goods$suffix';
     case 'PICKUP_CANCEL':
@@ -309,7 +349,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
         showBack: Navigator.of(context).canPop(),
         actions: [
           PeriodButton(controller: _period),
-          MoreMenu(items: [MoreMenuItem(label: 'Refresh', onTap: _loadLogs)]),
+          RefreshButton(onRefresh: _loadLogs),
         ],
       ),
       body: AppBackground(
@@ -364,9 +404,11 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     return ('SALE EDITED', StatusTone.amber);
   }
   if (a.startsWith('SALE_')) return ('SALE', StatusTone.green);
-  if (a.startsWith('BULK_ORDER')) return ('FAKTUR', StatusTone.blue);
+  if (a.startsWith('BULK_ORDER') || a.startsWith('FAKTUR_')) {
+    return ('FAKTUR', StatusTone.blue);
+  }
   if (a.startsWith('PICKUP') || a.startsWith('COLLECT')) {
-    return ('PICKUP', StatusTone.blue);
+    return ('ቀሪ እቃ', StatusTone.blue);
   }
   if (a.startsWith('CASH_')) {
     final debit = a.contains('OUT') || a.contains('DEBIT') ||
@@ -374,11 +416,13 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     return debit ? ('DEBIT', StatusTone.red) : ('CREDIT', StatusTone.green);
   }
   if (a.startsWith('CREDIT_')) return ('CREDIT', StatusTone.green);
+  if (a.startsWith('WORKERS_')) return ('DEBIT', StatusTone.red);
   if (a.startsWith('SHIFT_')) {
     return ('MONEY', StatusTone.green);
   }
   if (a.startsWith('STOCK') ||
       a.startsWith('DIRECT_PURCHASE') ||
+      a.startsWith('PURCHASE') ||
       a.startsWith('PICKLIST') ||
       a.startsWith('PRODUCT')) {
     return ('STOCK', StatusTone.grey);
@@ -386,6 +430,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   if (_categoryFor(a) == _AuditCategory.users) {
     return ('USER', StatusTone.purple);
   }
+  if (a.startsWith('SALESMAN_')) return ('SALESMAN', StatusTone.green);
   return ('SETTINGS', StatusTone.grey);
 }
 

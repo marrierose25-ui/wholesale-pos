@@ -4,9 +4,9 @@
 // bound `requireFeature` gate lives in the implementation package
 // (`pos_local_engine`) next to the database it queries.
 //
-// The key order, defaults and normalisation are extracted verbatim from the
-// pre-Stage-6 `app/lib/core/auth/features.dart` so stored permission lists and
-// navigation order do not change.
+// The keys and their order must equal `kFeatures` in
+// `frontend/lib/core/auth/features.dart` (features_test.dart checks it): a key
+// missing here is silently dropped when the owner saves a worker's rights.
 
 /// All grantable feature keys, in the order the navigation renders them.
 ///
@@ -15,16 +15,22 @@
 const List<String> kFeatureOrder = [
   'dashboard',
   'pos',
+  'purchased',
+  'salesman',
   'register',
   'warehouse',
   'warehouse_fill',
+  'inventory',
+  // Cost/profit visibility inside inventory surfaces — a tick, never a tab.
+  'cost_profit',
   'reports',
   'users',
   'audit',
   'register_history',
   'history',
-  // Cost/profit visibility inside inventory surfaces — a tick, never a tab.
-  'cost_profit',
+  'pickups',
+  'bulk_orders',
+  'bulk_orders_take',
 ];
 
 /// The features a brand-new staff account receives when the owner adds it

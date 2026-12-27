@@ -10,11 +10,11 @@ class MonthlyReportSummary {
   final int bankMinor;
   final int creditMinor;
   final int? grossProfitMinor;
+  final int giveawayCostMinor;
   final int stockLossMinor;
   final int? netProfitMinor;
   final int? marginBasisPoints;
   final int purchasesTotalMinorUnits;
-  final int creditOutstandingMinorUnits;
   final int bulkOrdersCount;
   final int bulkOrdersItemsTotalMinorUnits;
   final int bulkOrdersWorkersPaidMinorUnits;
@@ -27,11 +27,11 @@ class MonthlyReportSummary {
     required this.bankMinor,
     required this.creditMinor,
     required this.grossProfitMinor,
+    this.giveawayCostMinor = 0,
     required this.stockLossMinor,
     required this.netProfitMinor,
     required this.marginBasisPoints,
     required this.purchasesTotalMinorUnits,
-    required this.creditOutstandingMinorUnits,
     required this.bulkOrdersCount,
     required this.bulkOrdersItemsTotalMinorUnits,
     required this.bulkOrdersWorkersPaidMinorUnits,
@@ -49,7 +49,6 @@ class MonthlyReportSummary {
     netProfitMinor: null,
     marginBasisPoints: null,
     purchasesTotalMinorUnits: 0,
-    creditOutstandingMinorUnits: 0,
     bulkOrdersCount: 0,
     bulkOrdersItemsTotalMinorUnits: 0,
     bulkOrdersWorkersPaidMinorUnits: 0,
@@ -123,20 +122,6 @@ class MonthlyLossRow {
   });
 }
 
-class MonthlyCustomerRow {
-  final String customer;
-  final String number;
-  final String phone;
-  final String outstanding;
-
-  const MonthlyCustomerRow({
-    required this.customer,
-    required this.number,
-    required this.phone,
-    required this.outstanding,
-  });
-}
-
 class MonthlyBulkOrderRow {
   final String number;
   final String customer;
@@ -182,7 +167,6 @@ class MonthlyReportModel {
   final List<MonthlyPurchaseRow> purchasesByItem;
   final List<MonthlyInventoryRow> inventoryAtMonthEnd;
   final List<MonthlyLossRow> stockLosses;
-  final List<MonthlyCustomerRow> customersOwing;
   final List<MonthlyBulkOrderRow> bulkOrders;
   final List<MonthlyShiftRow> shifts;
 
@@ -196,7 +180,6 @@ class MonthlyReportModel {
     this.purchasesByItem = const [],
     this.inventoryAtMonthEnd = const [],
     this.stockLosses = const [],
-    this.customersOwing = const [],
     this.bulkOrders = const [],
     this.shifts = const [],
   });
@@ -249,16 +232,13 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
           ['Sales count', '${s.salesCount}'],
           ['Cash sales', MoneyUtils.formatBr(s.cashMinor)],
           ['Bank sales', MoneyUtils.formatBr(s.bankMinor)],
-          ['Credit sales', MoneyUtils.formatBr(s.creditMinor)],
+          ['Loan sales', MoneyUtils.formatBr(s.creditMinor)],
           ['Gross profit', _moneyOrDash(s.grossProfitMinor)],
+          ['Given away', MoneyUtils.formatBr(s.giveawayCostMinor)],
           ['Stock loss', MoneyUtils.formatBr(s.stockLossMinor)],
           ['Net profit', _moneyOrDash(s.netProfitMinor)],
           ['Margin', _margin(s.marginBasisPoints)],
           ['Purchases total', MoneyUtils.formatBr(s.purchasesTotalMinorUnits)],
-          [
-            'Credit outstanding (on ${formatPrintDate(model.generatedAt)})',
-            MoneyUtils.formatBr(s.creditOutstandingMinorUnits),
-          ],
           ['Faktur count', '${s.bulkOrdersCount}'],
           [
             'Faktur items total',
@@ -328,16 +308,6 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
         const ['Item', 'Qty', 'Loss'],
         [
           for (final row in model.stockLosses) [row.item, row.qty, row.loss],
-        ],
-      ),
-    ),
-    PrintSection(
-      heading: 'Customers owing',
-      table: _table(
-        const ['Customer', 'Number', 'Phone', 'Outstanding'],
-        [
-          for (final row in model.customersOwing)
-            [row.customer, row.number, row.phone, row.outstanding],
         ],
       ),
     ),

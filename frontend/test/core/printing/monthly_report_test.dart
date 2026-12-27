@@ -142,7 +142,7 @@ void main() {
     );
 
     final credit = SqfliteCreditRepository(db);
-    await credit.recordRepayment(
+    await insertLegacyRepayment(db,
       id: 'rep-1',
       customerId: 'cust-1',
       cashMinorUnits: 5000,
@@ -173,7 +173,7 @@ void main() {
       userId: 'u-owner',
     );
     final bulk = SqfliteBulkOrderRepository(db);
-    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    // Bulk orders need a customer on the bulk-order list.
     await db.insert('bulk_customers', {
       'id': 'bc-1',
       'customer_id': 'cust-1',
@@ -207,7 +207,15 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.markPaidStep('bo-1', userId: 'u-owner');
+
+    // 100 cash and 200 bank of the 500 for the goods; 200 still owed.
+    await bulk.payFaktur(
+      orderId: 'bo-1',
+      cashMinor: 10000,
+      bankMinor: 20000,
+      full: false,
+      userId: 'u-owner',
+    );
 
     final reporting = SqfliteReportingRepository(db);
     final model = await loadMonthlyReport(
@@ -236,8 +244,16 @@ void main() {
     expect(model.summary.netProfitMinor, summary.netProfitMinor);
     expect(model.summary.marginBasisPoints, summary.marginBasisPoints);
 
-    expect(model.summary.cashMinor, 20000);
-    expect(model.summary.creditMinor, 10000);
+    // Sales and fakturs together, and nothing left out of the split.
+    expect(model.summary.cashMinor, 20000 + 10000);
+    expect(model.summary.bankMinor, 20000);
+    expect(model.summary.creditMinor, 10000 + 20000);
+    expect(
+      model.summary.cashMinor +
+          model.summary.bankMinor +
+          model.summary.creditMinor,
+      model.summary.revenueMinor,
+    );
     expect(model.summary.purchasesTotalMinorUnits, 20000);
     expect(model.summary.bulkOrdersCount, 1);
     expect(model.summary.bulkOrdersItemsTotalMinorUnits, 50000);
@@ -248,7 +264,6 @@ void main() {
     expect(model.purchasesByItem, isNotEmpty);
     expect(model.inventoryAtMonthEnd, isNotEmpty);
     expect(model.stockLosses, isNotEmpty);
-    expect(model.customersOwing, isNotEmpty);
     expect(model.bulkOrders, isNotEmpty);
     expect(model.shifts, isNotEmpty);
 
@@ -289,7 +304,6 @@ void main() {
     expect(model.purchasesByItem, isEmpty);
     expect(model.inventoryAtMonthEnd, isEmpty);
     expect(model.stockLosses, isEmpty);
-    expect(model.customersOwing, isEmpty);
     expect(model.bulkOrders, isEmpty);
     expect(model.shifts, isEmpty);
 

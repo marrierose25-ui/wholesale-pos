@@ -9,7 +9,7 @@ import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 
-// Layout and behaviour guard for the Round 4 Warehouse flow (F1 "Give"): the
+// Layout and behaviour guard for the Warehouse flow: the
 // To give list with history-style cards, the Give quantity sheet starting at
 // zero, the item table with Ordered | Given | Left | [Give] plus the row ⋮
 // (Give/Edit/Delete) and the detail ⋮ (Give all / Print list / Delete list),
@@ -25,7 +25,6 @@ class _FakeRepo implements PicklistRepository {
   List<PicklistItem>? lastQuantityUpdate;
   Picklist? createdHeader;
   List<PicklistItem>? createdItems;
-  PicklistItem? updatedItem;
   String? deletedItemId;
   String? deletedPicklistId;
 
@@ -57,37 +56,14 @@ class _FakeRepo implements PicklistRepository {
   @override
   Future<void> updateItemQuantities(
     String picklistId,
-    List<PicklistItem> updatedItems,
-  ) async {
+    List<PicklistItem> updatedItems, {
+    String? userId,
+  }) async {
     quantityUpdates++;
     lastQuantityUpdate = updatedItems;
     items = [
       for (final old in items)
         updatedItems.firstWhere((n) => n.id == old.id, orElse: () => old),
-    ];
-  }
-
-  @override
-  Future<void> toggleItemTaken(
-    String picklistId,
-    String itemId,
-    bool isTaken,
-  ) async {
-    items = [
-      for (final i in items)
-        if (i.id == itemId)
-          i.copyWith(takenQty: isTaken ? i.requestedQty : 0)
-        else
-          i,
-    ];
-  }
-
-  @override
-  Future<void> updatePicklistItem(PicklistItem item) async {
-    updatedItem = item;
-    items = [
-      for (final i in items)
-        if (i.id == item.id) item else i,
     ];
   }
 
@@ -246,12 +222,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Manual creation is gone: no + button, no mode switch — just the queue.
-    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
-    expect(find.text('Faktur'), findsOneWidget); // Round 5: E1
+    expect(find.text('Orders'), findsOneWidget);
+    expect(find.text('Faktur'), findsOneWidget);
     expect(find.text('Open Order'), findsOneWidget);
-    expect(find.text('Sugar'), findsOneWidget);
-    expect(find.text('5 Karton'), findsOneWidget);
-    expect(find.text('1 item left'), findsOneWidget); // Round 5: A11
+    expect(find.textContaining('Sugar'), findsOneWidget);
+    expect(find.textContaining('5 Karton'), findsOneWidget);
+    expect(find.text('1 item left'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -306,16 +282,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
+    expect(find.text('Orders'), findsOneWidget);
     expect(find.text('Open Order'), findsOneWidget);
-    expect(find.text('Sugar'), findsOneWidget);
+    expect(find.textContaining('Sugar'), findsOneWidget);
     expect(find.text('Finished Order'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     // History lives in the app-bar overflow menu now.
-    expect(find.text('History'), findsNothing);
+    expect(find.text('Warehouse history'), findsNothing);
     await tester.tap(find.byTooltip('Warehouse options'));
     await tester.pumpAndSettle();
-    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Warehouse history'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -349,15 +325,15 @@ void main() {
     // History is opened with money on for a fill-only worker too.
     await tester.tap(find.byTooltip('Warehouse options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('History'));
+    await tester.tap(find.text('Warehouse history'));
     await tester.pumpAndSettle();
-      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last month'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('6 Nov').first); // Round 5: G0
+      await tester.tap(find.textContaining('6 Nov').first);
     await tester.pumpAndSettle();
-    expect(find.text('227.50 Br'), findsWidgets);
+    expect(find.textContaining('227.50'), findsWidgets);
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Br'), findsNothing);
@@ -376,7 +352,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
+    expect(find.text('Orders'), findsOneWidget);
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('New List'), findsNothing);
@@ -408,15 +384,15 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
-      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last month'));
       await tester.pumpAndSettle();
 
     // Day headers group the cards; tapping a customer card opens the list.
-      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
+      expect(find.textContaining('6 Nov'), findsOneWidget);
       expect(find.textContaining('5 Nov'), findsOneWidget);
-      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      await tester.tap(find.textContaining('6 Nov'));
       await tester.pumpAndSettle();
     expect(find.text('Aymen'), findsOneWidget);
     expect(find.text('Semir'), findsOneWidget);
@@ -448,27 +424,29 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
-      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last month'));
       await tester.pumpAndSettle();
 
     // The customer card carries the list total.
-      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
+      expect(find.textContaining('6 Nov'), findsOneWidget);
     // The source totals requested lines: 45.50 × (50 + 30).
-      expect(find.textContaining('3,640.00 Br'), findsWidgets); // Round 5: G0
-      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      expect(find.textContaining('3,640 Br'), findsWidgets);
+      await tester.tap(find.textContaining('6 Nov'));
       await tester.pumpAndSettle();
 
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
     // The detail stays quantities-only even when history has money on.
-    expect(find.text('3,640.00 Br'), findsNothing);
+    expect(find.text('3,640 Br'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('per-item menu edits a line and saves it', (tester) async {
+  testWidgets('a list has no amounts to edit; its sale opens instead', (
+    tester,
+  ) async {
     final repo = _FakeRepo(items: [_item()]);
     await _pump(
       tester,
@@ -476,28 +454,35 @@ void main() {
       const Size(1280, 800),
     );
     await tester.pumpAndSettle();
-
     await tester.tap(find.byTooltip('Row options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit entry'));
+    expect(find.text('Edit entry'), findsNothing);
+    expect(find.text('Edit the sale'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
-    expect(find.text('Edit entry'), findsWidgets);
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'Salt');
-    await tester.enterText(fields.at(1), '3');
-    await tester.enterText(fields.at(2), '10.00');
-    await tester.tap(find.text('Save'));
+    var opened = 0;
+    await _pump(
+      tester,
+      PicklistDetailScreen(
+        key: UniqueKey(),
+        repository: repo,
+        picklist: _picklist(),
+        onEditSale: (_) async {
+          opened++;
+          repo.items = [_item(requested: 9)];
+          return true;
+        },
+      ),
+      const Size(1280, 800),
+    );
     await tester.pumpAndSettle();
-    await _closeResult(tester);
-
-    expect(repo.updatedItem, isNotNull);
-    expect(repo.updatedItem!.productName, 'Salt');
-    expect(repo.updatedItem!.requestedQty, 3);
-    expect(repo.updatedItem!.unitPriceMinorUnits, 1000);
-    expect(repo.updatedItem!.lineTotalMinorUnits, 3000);
-    expect(find.text('Salt'), findsOneWidget);
-    expect(find.text('3 Karton'), findsOneWidget);
+    await tester.tap(find.byTooltip('Row options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit the sale'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(find.text('9 Karton'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

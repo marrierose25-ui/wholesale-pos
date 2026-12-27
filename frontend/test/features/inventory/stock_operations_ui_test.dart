@@ -443,8 +443,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('adjustment entered in Carton posts converted stock milliunits',
-      (tester) async {
+  testWidgets('adjustment entered in Carton posts converted stock milliunits', (
+    tester,
+  ) async {
     bigScreen(tester);
     final now = DateTime(2026, 1, 1);
     final oil = Product(
@@ -452,9 +453,7 @@ void main() {
       name: 'Cooking Oil',
       code: '',
       unit: 'Carton',
-      packUnits: const [
-        ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
-      ],
+      packUnits: const [ProductPackUnit(unit: 'Piece', factorMilliunits: 6000)],
       sellingPriceMinorUnits: 120000,
       boughtPriceMinorUnits: 90000,
       createdAt: now,
@@ -485,13 +484,8 @@ void main() {
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Cooking Oil');
 
-    // The entry-unit picker defaults to the smallest unit (Piece); switch
-    // to Carton and enter 2 — the repository must receive 12 pieces of
-    // stock milliunits (2 × 6000), not 2.
-    await tester.tap(find.byType(AppDropdownField<int>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Carton').last);
-    await tester.pumpAndSettle();
+    // Carton is selected by default.
+    expect(find.text('Carton'), findsWidgets);
 
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');
     await tester.enterText(
@@ -707,6 +701,59 @@ void main() {
 
     expect(find.text('No stock movements yet.'), findsOneWidget);
   });
+  testWidgets('transfer defaults to cartons', (tester) async {
+    bigScreen(tester);
+    final now = DateTime(2026);
+    final oil = Product(
+      id: 'oil',
+      name: 'Cooking Oil',
+      code: '',
+      unit: 'Carton',
+      packUnits: const [
+        ProductPackUnit(unit: 'Piece', factorMilliunits: 12000),
+      ],
+      sellingPriceMinorUnits: 100,
+      boughtPriceMinorUnits: 60,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final inventory = FakeInventoryRepo(
+      stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
+      items: [
+        InventoryItem(
+          product: oil,
+          stocks: [
+            StoreStock(
+              storeId: 's1',
+              storeName: 'Main',
+              onHandMilliunits: 300000,
+              reorderMilliunits: 0,
+            ),
+          ],
+        ),
+      ],
+    );
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inventory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer'));
+    await tester.pumpAndSettle();
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Branch');
+    await _pickDropdown(tester, 2, 'Cooking Oil');
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '20');
+    await tester.scrollUntilVisible(
+      find.text('Post'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(ops.lastTransferQty, 240000);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('successful transfer posts source, destination and quantity', (
     tester,
   ) async {
@@ -871,7 +918,14 @@ void main() {
     // Jump straight to the bottom of the 200-row first page so the
     // load-more footer is built, then tap it.
     tester
-        .state<ScrollableState>(find.byType(Scrollable).last)
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(RefreshIndicator),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
         .position
         .jumpTo(1e9);
     await tester.pumpAndSettle();

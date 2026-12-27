@@ -39,7 +39,7 @@ const List<String> _shortMonths = [
   'Dec',
 ];
 
-/// '21 Dec 2026' — the one date style used across the app (Round 5 A13).
+/// '21 Dec 2026' — the one date style used across the app.
 String formatDayShortCore(DateTime day) =>
     '${day.day} ${_shortMonths[day.month - 1]} ${day.year}';
 

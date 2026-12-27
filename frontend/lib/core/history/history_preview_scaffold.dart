@@ -23,7 +23,7 @@ class HistoryTab {
   const HistoryTab(this.label, this.builder);
 }
 
-/// Shared preview scaffold (mockup 02): top bar with doc number, status
+/// Shared preview scaffold: top bar with doc number, status
 /// chips, print round button and ⋮ menu; a details card laid out as a
 /// 4-column key/value grid (2 columns on phone); a segmented tab control and
 /// the selected tab body.
@@ -36,6 +36,9 @@ class HistoryPreviewScaffold extends StatefulWidget {
   final List<HistoryTab> tabs;
   final String? detailsTitle;
 
+  /// Shown under the details, e.g. a void button.
+  final Widget? below;
+
   const HistoryPreviewScaffold({
     super.key,
     required this.title,
@@ -45,6 +48,7 @@ class HistoryPreviewScaffold extends StatefulWidget {
     required this.details,
     required this.tabs,
     this.detailsTitle,
+    this.below,
   });
 
   @override
@@ -85,6 +89,10 @@ class _HistoryPreviewScaffoldState extends State<HistoryPreviewScaffold> {
                     title: widget.detailsTitle,
                     details: widget.details,
                   ),
+                  if (widget.below != null) ...[
+                    const SizedBox(height: 14),
+                    widget.below!,
+                  ],
                   if (tabs.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     SingleChildScrollView(
@@ -119,7 +127,7 @@ class _DetailsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppDesign.card,
@@ -208,7 +216,7 @@ class HistoryItemRow {
   });
 }
 
-/// Items table used inside previews (mockup 02): No. | Item + SKU | Qty |
+/// Items table used inside previews: No. | Item + SKU | Qty |
 /// Unit price | Total with a green total footer. On phone (< 600 px) the
 /// rows become stacked cards.
 class HistoryItemsTable extends StatelessWidget {
@@ -219,7 +227,7 @@ class HistoryItemsTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       decoration: BoxDecoration(
         color: AppDesign.card,
         borderRadius: BorderRadius.circular(AppDesign.cardRadius),

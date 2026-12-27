@@ -17,6 +17,7 @@ export 'src/repositories/sqflite_pickup_repository.dart';
 export 'src/repositories/sqflite_shop_profile_repository.dart';
 export 'src/repositories/sqflite_bulk_order_repository.dart';
 export 'src/repositories/sqflite_shift_repository.dart';
+export 'src/repositories/sqflite_salesman_repository.dart';
 export 'src/repositories/sqflite_workers_pay_repository.dart';
 export 'src/repositories/sqflite_user_repository.dart';
 export 'src/repositories/sqflite_product_repository.dart';

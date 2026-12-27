@@ -163,7 +163,7 @@ void main() {
         last.keys.toSet(),
       );
 
-      await sales.voidSale('s', owner, 'mistake', refundConfirmed: true);
+      await sales.voidSale('s', owner, 'mistake', refund: RefundWay.cash);
       expect(await stock(), {'a': 100, 'b': 100, 'c': 100});
       expect((await ledgerOut()).values, everyElement(0));
       expect(
@@ -183,7 +183,7 @@ void main() {
       where: 'id = ?',
       whereArgs: ['a'],
     );
-    await sales.voidSale('s', owner, 'mistake', refundConfirmed: true);
+    await sales.voidSale('s', owner, 'mistake', refund: RefundWay.cash);
     final a = (await db.query('products', where: "id = 'a'")).single;
     // (98 x 1400 + 2 x 700) / 100, not the 10 of the first deduction.
     expect(a['avg_cost_mm'], 1386);
@@ -243,6 +243,56 @@ void main() {
     expect(await stock(), {'a': 90, 'b': 95, 'c': 100});
     await edit({'a': 10, 'b': 4});
     expect(await stock(), {'a': 90, 'b': 96, 'c': 100});
+  });
+
+  test('a list partly given in the smallest unit follows a sale in cartons',
+      () async {
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      'products',
+      {
+        'unit': 'carton',
+        'pack_units_json': '[{"unit":"kg","factor_milliunits":50000}]',
+      },
+      where: "id = 'a'",
+    );
+    await db.update(
+      'store_inventory',
+      {'on_hand_milliunits': 1000000},
+      where: "product_id = 'a'",
+    );
+    // 3.5 cartons are 175 kg on the list; 149 kg are given.
+    await db.update(
+      'sale_items',
+      {'billing_quantity_milliunits': 3500, 'unit_factor_milliunits': 50000},
+      where: "id = 'i-a'",
+    );
+    await db.insert('picklists', {
+      'id': 'pl-1',
+      'customer_name': 'x',
+      'status': 'PARTIAL',
+      'sale_id': 's',
+      'created_by': owner,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('picklist_items', {
+      'id': 'pi-1',
+      'picklist_id': 'pl-1',
+      'product_name': 'Pa',
+      'requested_qty': 175,
+      'taken_qty': 149,
+      'unit': 'kg',
+      'sale_item_id': 'i-a',
+      'updated_at': now,
+    });
+    await edit({'a': 5, 'b': 5});
+    final row = (await db.query('picklist_items', where: "id = 'pi-1'")).single;
+    expect((row['requested_qty'], row['taken_qty'], row['unit']), (
+      250,
+      149,
+      'kg',
+    ));
   });
 
   test('another device\'s removal reaches a till that sold the item', () async {

@@ -171,7 +171,7 @@ void main() {
     await repository.ensureDemoUser();
     final demo = (await repository.getAllUsers()).firstWhere((u) => u.isDemo);
 
-    // Money Tracking is an ordinary tick now (Phase 28), so asking for it
+    // Money Tracking is an ordinary tick now, so asking for it
     // stores it; an unknown key is still dropped at the repository boundary
     // rather than written into the tick list.
     await repository.setUserPermissions(demo.id, const [

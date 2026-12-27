@@ -59,7 +59,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     clock = DateTime.utc(2026, 1, 1, 12);
   });

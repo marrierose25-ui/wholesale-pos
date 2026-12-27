@@ -35,7 +35,7 @@ class SyncPullResult {
   bool get isEmpty => rowCount == 0;
 }
 
-/// The actor grants to attach to one outbox entry (Request 3 acceptance).
+/// The actor grants to attach to one outbox entry.
 ///
 /// [primary] is the single grant sent as `actorGrant` — the entry's main
 /// actor. [byActor] maps every actor id the payload references (a money
@@ -72,7 +72,7 @@ class SyncPushRejection {
   });
 }
 
-/// Per-entry verdicts from one push batch (Request 3 acceptance).
+/// Per-entry verdicts from one push batch.
 ///
 /// Only [acked] rows may be marked synced: the server confirmed the record
 /// landed. [rejected] rows are PERMANENT refusals — they must be quarantined
@@ -104,7 +104,7 @@ class SyncPushOutcome {
   static const SyncPushOutcome empty = SyncPushOutcome();
 }
 
-/// Per-entry verdicts from a quarantine-recovery pass (Request 3 P1).
+/// Per-entry verdicts from a quarantine-recovery pass.
 ///
 /// [applied] rows are confirmed landed — mark the outbox row synced.
 /// [rejected] rows were refused AGAIN — they stay quarantined with the new
@@ -181,6 +181,29 @@ abstract class SyncBackend {
     Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
+  });
+}
+
+/// The answer to [SyncBatchPullBackend.pullMany].
+class SyncBatchPullResult {
+  /// One page per table that has rows, in the order asked. A table that is
+  /// missing before [next] has nothing new.
+  final List<(String table, SyncPullResult page)> pages;
+
+  /// The first table the cloud did not look at, or null when all were.
+  final String? next;
+
+  const SyncBatchPullResult({required this.pages, this.next});
+}
+
+/// A [SyncBackend] that answers for every table with one request, so a quiet
+/// round costs one server call instead of one per table.
+abstract class SyncBatchPullBackend {
+  /// [cursors] holds every table to ask for, parents before children, each
+  /// with its stored cursor or null.
+  Future<SyncBatchPullResult> pullMany(
+    Map<String, Map<String, dynamic>?> cursors, {
+    int limit = 1000,
   });
 }
 

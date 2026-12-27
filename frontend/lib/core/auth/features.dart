@@ -48,6 +48,8 @@ const List<FeatureDef> kFeatures = [
   // Purchased: the Purchase History tab (formerly Sales History). One tickable
   // feature — appears in nav when granted; name matches server FEATURE_KEYS.
   FeatureDef('purchased', 'Purchased', CupertinoIcons.bag),
+  // Loads sold outside the shop's own stock. Never a default tick.
+  FeatureDef('salesman', 'Salesman', CupertinoIcons.briefcase),
   FeatureDef('register', 'Register', CupertinoIcons.creditcard),
   // Tickable, but deliberately absent from [kDefaultStaffPermissions]: the
   // owner hands out this area one account at a time, never as a default.
@@ -78,8 +80,8 @@ const List<FeatureDef> kFeatures = [
     CupertinoIcons.arrow_branch,
   ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
-  FeatureDef('pickups', 'Pickups', CupertinoIcons.cube_box),
-  FeatureDef('bulk_orders', 'Faktur sale', CupertinoIcons.doc_text),
+  FeatureDef('pickups', 'ቀሪ እቃ', CupertinoIcons.cube_box),
+  FeatureDef('bulk_orders', 'Faktur', CupertinoIcons.doc_text),
   FeatureDef(
     'bulk_orders_take',
     'Faktur: give goods',

@@ -9,5 +9,6 @@ export {
   requestVoid,
   searchSales,
   shopDay,
+  voidRefundAmount,
   voidSale,
 } from "./sale_actions.ts";

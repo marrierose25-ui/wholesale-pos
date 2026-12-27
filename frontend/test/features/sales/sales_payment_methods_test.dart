@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/pickers/pickers.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
@@ -138,7 +139,12 @@ void main() {
       '2',
     );
     await tester.pump();
-    // Pick Walk-in customer so the form is complete (Round 4: no default).
+    // Phone redesign (Dec 2026): the picked line is filled in a sheet.
+    if (find.text('Done').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Done'));
+      await pumpFrames(tester, 10);
+    }
+    // Pick Walk-in customer so the form is complete (no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       'Berari',
@@ -216,7 +222,7 @@ void main() {
       // inputs plus the computed credit remainder.
       expect(find.byKey(const Key('pos_cash')), findsOneWidget);
       expect(find.byKey(const Key('pos_bank')), findsOneWidget);
-      expect(find.text('On credit'), findsWidgets);
+      expect(find.text('On loan'), findsWidgets);
     });
 
     expect(tester.takeException(), isNull);
@@ -237,7 +243,7 @@ void main() {
       await openFilledForm(tester);
       await nextStep(tester);
 
-      // Round 3: Note is optional, so posting is blocked when leaving money
+      // Note is optional, so posting is blocked when leaving money
       // on credit for a walk-in customer (no saved customer selected).
       await tester.enterText(find.byKey(const Key('pos_cash')), '0');
       await tester.pump();
@@ -312,6 +318,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a Bank sale waits for its bank and an edit keeps it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openFilledForm(tester);
+      await nextStep(tester);
+      await tester.enterText(find.byKey(const Key('pos_bank')), '1000');
+      await pumpFrames(tester, 3);
+      await tester.tap(find.text('Complete sale').last);
+      await pumpFrames(tester, 10);
+      final repo = SqfliteSaleRepository(db);
+      expect(await repo.getSales(), isEmpty);
+      await tester.ensureVisible(find.byKey(const Key('bank_picker')));
+      await tester.tap(find.byKey(const Key('bank_picker')));
+      await pumpFrames(tester);
+      await tester.tap(find.text('Awash').last);
+      await pumpFrames(tester);
+      await tester.tap(find.text('Complete sale').last);
+      for (var i = 0; i < 60 && (await repo.getSales()).isEmpty; i++) {
+        await pumpFrames(tester, 1);
+      }
+      final sale = (await repo.getSales()).single;
+      expect(sale.payments.single.bankName, 'Awash');
+
+      Future<String?> edited(String? bank) async {
+        final now = (await repo.getSales()).single;
+        await repo.editSale(
+          SaleEdit(
+            saleId: now.id,
+            expectedRevision: now.editCount,
+            newLines: const [
+              SaleEditLine(
+                productId: 'prod-1',
+                unitIndex: 0,
+                quantityMilliunits: 2000,
+                unitPriceMinorUnits: 50000,
+              ),
+            ],
+            newPayments: SalePaymentSplit(
+              cash: 40000,
+              bank: 60000,
+              loan: 0,
+              bankName: bank,
+            ),
+            kind: 'PAYMENTS',
+          ),
+          userId: 'u-1',
+        );
+        final after = (await repo.getSales()).single;
+        return after.payments.singleWhere((p) => p.method == 'BANK').bankName;
+      }
+
+      expect(await edited(null), 'Awash');
+      expect(await edited('CBE'), 'CBE');
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a Loan sale saves with no change and the reason on the line', (
     tester,
   ) async {
@@ -326,8 +397,31 @@ void main() {
       await openFilledForm(tester);
       // No tenders entered: the whole Br 1,000 becomes customer credit.
       // Tap Change on CustomerTypeAhead to switch to the named debtor.
+      // Phone redesign (Dec 2026): customer and store are one line first.
+      await tester.tap(find.text('Change'));
+      await pumpFrames(tester, 3);
       await tester.tap(find.byKey(const Key('customer_change')));
       await pumpFrames(tester, 3);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CustomerTypeAhead),
+          matching: find.byType(TextField),
+        ),
+        'Almaz',
+      );
+      await pumpFrames(tester, 10);
+      // "+ New customer" starts with the name already typed.
+      await tester.tap(find.text('+ New customer').last);
+      await pumpFrames(tester, 5);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Almaz'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel').last);
+      await pumpFrames(tester, 5);
       await tester.enterText(
         find.descendant(
           of: find.byType(CustomerTypeAhead),

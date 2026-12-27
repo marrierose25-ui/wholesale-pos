@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:pos_local_engine/pos_local_engine.dart';
 
 void main() {
@@ -28,5 +31,22 @@ void main() {
     expect(first, isNot('device-1'));
     expect(second, first);
     await db.close();
+  });
+
+  test('Registers the kept device ID again after a restore', () async {
+    final dir = await Directory.systemTemp.createTemp('device_id_');
+    addTearDown(() => dir.delete(recursive: true));
+    final db = await LocalDatabase.openAt(
+      p.join(dir.path, LocalDatabase.databaseName),
+    );
+    addTearDown(db.close);
+    final id = await LocalDatabase.registerCurrentDevice(db);
+    expect(
+      File(p.join(dir.path, LocalDatabase.deviceIdFileName)).existsSync(),
+      isTrue,
+    );
+    await db.delete('devices');
+    expect(await LocalDatabase.registerCurrentDevice(db), id);
+    expect((await db.query('devices')).single['id'], id);
   });
 }

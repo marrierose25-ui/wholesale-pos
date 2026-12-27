@@ -13,7 +13,7 @@ class CashMovement {
   /// movement was recorded. Mostly used on debits as withdrawal evidence.
   final String? photo;
 
-  /// Round 4 H1: what the movement is FOR. Null on every normal movement;
+  /// What the movement is FOR. Null on every normal movement;
   /// 'WORKERS_PAY' marks a workers' pay payout so the register day's
   /// figures and the Expenses report can treat it separately (it is not a
   /// P&L expense — the buying price already includes it).
@@ -23,7 +23,7 @@ class CashMovement {
   /// table for the ledger view only; never persisted on the movement row.
   final String? userName;
 
-  /// Round 3 owner-approved void state. PENDING rows still move cash until
+  /// owner-approved void state. PENDING rows still move cash until
   /// approved; APPROVED rows are excluded from every balance.
   final String? voidStatus;
   final String? voidReason;

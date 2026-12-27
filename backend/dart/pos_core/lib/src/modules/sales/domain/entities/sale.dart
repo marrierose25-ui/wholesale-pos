@@ -15,7 +15,7 @@ class Sale {
   final String? customerId;
   final String paymentMethod;
 
-  /// F1: the customer will collect part or all of this sale later. The full
+  /// The customer will collect part or all of this sale later. The full
   /// line quantity still leaves stock at sale time; PICKUP rows record what
   /// the customer has actually taken.
   final bool collectLater;
@@ -29,6 +29,11 @@ class Sale {
   final DateTime? voidedAt;
   final String? voidedBy;
   final String? voidedShiftId;
+
+  /// Money given back when the sale was voided, and the bank of the bank part.
+  final int refundCashMinorUnits;
+  final int refundBankMinorUnits;
+  final String? refundBankName;
   final DateTime createdAt;
   final DateTime? syncedAt;
 
@@ -46,11 +51,11 @@ class Sale {
   /// enabled). Null while no linked picklist is COMPLETED.
   final DateTime? warehouseFulfilledAt;
 
-  /// R3: how many times the sale was edited (0 = never). The receipt
+  /// How many times the sale was edited (0 = never). The receipt
   /// number stays; history shows an "Edited" tag when this is > 0.
   final int editCount;
 
-  /// R3: when the latest edit happened (null when never edited).
+  /// When the latest edit happened (null when never edited).
   final DateTime? editedAt;
 
   final List<SaleItem> items;
@@ -59,6 +64,7 @@ class Sale {
   /// the `sale_payments` table existed — those are read through the flat
   /// `paymentMethod`/`amountPaidMinorUnits` header fields instead.
   final List<SalePayment> payments;
+  final Map<String, int> refundsByMethodMinorUnits;
 
   Sale({
     required this.id,
@@ -80,6 +86,9 @@ class Sale {
     this.voidedAt,
     this.voidedBy,
     this.voidedShiftId,
+    this.refundCashMinorUnits = 0,
+    this.refundBankMinorUnits = 0,
+    this.refundBankName,
     required this.createdAt,
     this.syncedAt,
     this.cashierName,
@@ -89,7 +98,13 @@ class Sale {
     this.editedAt,
     required this.items,
     this.payments = const [],
+    this.refundsByMethodMinorUnits = const {},
   });
+
+  int get refundedMinorUnits => refundsByMethodMinorUnits.values.fold(0, (a, b) => a + b);
+  int get revenueAfterRefundsMinorUnits => (totalMinorUnits - refundedMinorUnits).clamp(0, totalMinorUnits);
+  int refundedBy(String method) => refundsByMethodMinorUnits[method] ?? 0;
+  int get loanAfterRefundsMinorUnits => (loanMinorUnits - refundedBy('LOAN')).clamp(0, loanMinorUnits);
 
   Map<String, dynamic> toMap() {
     return {
@@ -112,6 +127,9 @@ class Sale {
       'voided_at': voidedAt?.toIso8601String(),
       'voided_by': voidedBy,
       'voided_shift_id': voidedShiftId,
+      'refund_cash_minor_units': refundCashMinorUnits,
+      'refund_bank_minor_units': refundBankMinorUnits,
+      'refund_bank_name': refundBankName,
       'created_at': createdAt.toIso8601String(),
       'synced_at': syncedAt?.toIso8601String(),
     };

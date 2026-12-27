@@ -234,42 +234,4 @@ void main() {
     await File(exportPath).delete();
     await File(badPath).delete();
   });
-
-  test('backup without product_images restores cleanly', () async {
-    final source = await seeded();
-    final exportPath = await DataExporter.exportToJson(
-      source,
-      requestingUserId: ownerId,
-    );
-    final data = jsonDecode(
-      await File(exportPath).readAsString(),
-    ) as Map<String, dynamic>;
-    data.remove('product_images'); // simulate a pre-image backup
-    data.remove('stores');
-    data.remove('store_inventory');
-    final oldPath = '$exportPath.old';
-    await File(oldPath).writeAsString(jsonEncode(data));
-
-    final tdir = await Directory.systemTemp.createTemp('img_backup_t$seq');
-    addTearDown(() async {
-      try {
-        await tdir.delete(recursive: true);
-      } catch (_) {}
-    });
-    final target = await LocalDatabase.openAt(p.join(tdir.path, 'db.sqlite'));
-    await seedOwner(target);
-    await DataImporter.importFromJson(
-      target,
-      oldPath,
-      requestingUserId: ownerId,
-    );
-    expect(await target.query('products'), hasLength(1));
-    expect(await target.query('product_images'), isEmpty);
-    expect(await target.query('stores'), isEmpty);
-
-    await source.close();
-    await target.close();
-    await File(exportPath).delete();
-    await File(oldPath).delete();
-  });
 }

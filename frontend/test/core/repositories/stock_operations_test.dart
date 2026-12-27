@@ -4,7 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 
-/// Phase 1 stock operations: adjustments, transfers, stocktakes and the
+/// Stock operations: adjustments, transfers, stocktakes and the
 /// movement ledger — atomicity, guards, idempotency and outbox coverage.
 void main() {
   late Database db;

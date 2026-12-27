@@ -74,12 +74,12 @@ void main() {
         // Persistent drawer balance + daily counters + movement action pills.
         expect(find.text('Register'), findsOneWidget);
         expect(find.text('Cash in drawer now'), findsOneWidget);
-        // Round 4: A5 the KPI tiles are Cash in / Cash out.
+        // The KPI tiles are Cash in / Cash out.
         expect(find.text('Cash out'), findsWidgets);
         expect(find.text('Cash in'), findsWidgets);
 
         // Tapping the − Debit pill opens the new debit dialog.
-        await tester.tap(find.text('− Cash out')); // Round 4: A5 the pills are Cash in / Cash out.
+        await tester.tap(find.text('− Cash out')); // the pills are Cash in / Cash out.
         for (var i = 0; i < 6; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
           await tester.pump(const Duration(milliseconds: 40));

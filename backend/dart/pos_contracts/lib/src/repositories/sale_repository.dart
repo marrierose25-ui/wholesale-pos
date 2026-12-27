@@ -1,14 +1,11 @@
-// Extracted verbatim from the pre-Stage-6 application implementation.
-// Signatures and documentation are unchanged; only the SQLite factory
-// line (which belongs to the implementation package) was removed.
 import 'package:pos_core/sales.dart';
 import 'package:pos_contracts/src/utils/date_range.dart';
 
 /// Thrown by [SaleRepository.voidSale] and
-/// [SaleRepository.approveVoidRequest] when the void would refund money the
-/// customer already repaid on a credit sale and the caller has not confirmed
-/// the refund yet (owner decision 2026-12-13). Ask the owner, then call again
-/// with `refundConfirmed: true`.
+/// [SaleRepository.approveVoidRequest] when the void would give back money the
+/// customer repaid on a credit sale and the caller did not say how it goes
+/// back (owner decision 2026-12-13). Ask the owner, then call again with a
+/// `refund`.
 class VoidRefundRequiredException implements Exception {
   /// What would be refunded, in minor units (always > 0).
   final int refundMinorUnits;
@@ -41,20 +38,24 @@ abstract class SaleRepository {
   /// number and appending an immutable revision plus signed payment deltas.
   Future<void> editSale(SaleEdit edit, {String? userId});
 
-  /// R3: the sale's edits, oldest first (empty when never edited).
+  /// The sale's edits, oldest first (empty when never edited).
   Future<List<SaleRevision>> getSaleRevisions(String saleId, {String? userId});
 
   Future<String> nextReceiptNumber({String? userId});
 
-  /// Voids a sale. When the customer already repaid more than the debt that
-  /// survives the void, the excess is refunded from the open shift — but only
-  /// with [refundConfirmed]; otherwise [VoidRefundRequiredException] is
-  /// thrown and nothing changes.
+  /// The money a void of this sale gives back to the customer now: what was
+  /// paid for it and is not refunded yet, with what was repaid on its loan.
+  /// Also with the id of a void request. 0 when no money goes back.
+  Future<int> voidRefundAmount(String saleOrRequestId, {String? userId});
+
+  /// Voids a sale and gives its money back by [refund]. Without one it goes
+  /// back the way it was paid; for a repaid loan [VoidRefundRequiredException]
+  /// is thrown instead and nothing changes.
   Future<void> voidSale(
     String saleId,
     String userId,
     String reason, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   });
 
   Future<List<Sale>> getSales({
@@ -77,7 +78,7 @@ abstract class SaleRepository {
   Future<void> approveVoidRequest(
     String requestId,
     String ownerId, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   });
 
   Future<void> rejectVoidRequest(String requestId, String ownerId);

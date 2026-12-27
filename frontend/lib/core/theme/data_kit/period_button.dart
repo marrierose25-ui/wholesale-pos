@@ -13,7 +13,7 @@ typedef CustomRangePicker = Future<DateTimeRange?> Function(
   DateTime lastDate,
 );
 
-/// Compact calendar-icon button for the app bar's right side (Task 3.1).
+/// Compact calendar-icon button for the app bar's right side.
 ///
 /// Opens a sheet with Today, Yesterday, This week, This month, Last month and
 /// Custom range, and writes the chosen business-day range into [controller].
@@ -39,12 +39,12 @@ class PeriodButton extends StatelessWidget {
             close: close,
           ),
     );
-    if (picked == null) return;
+    // The page can close while its period list is open.
+    if (picked == null || !context.mounted) return;
     if (picked != DataPeriodPreset.custom) {
       controller.selectPreset(picked);
       return;
     }
-    if (!context.mounted) return;
     final now = controller.today;
     final current = controller.range;
     final initial = DateTimeRange(
@@ -57,7 +57,9 @@ class PeriodButton extends StatelessWidget {
       DateTime(2020),
       DateTime(now.year + 1, 12, 31),
     );
-    if (range != null) controller.selectCustom(range.start, range.end);
+    if (range != null && context.mounted) {
+      controller.selectCustom(range.start, range.end);
+    }
   }
 
   static Future<DateTimeRange?> _defaultPicker(

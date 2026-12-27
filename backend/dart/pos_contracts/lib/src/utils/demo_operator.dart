@@ -15,7 +15,7 @@ library;
 /// `sales.cashier_id`, `cm.user_id`, `vr.requested_by`. A `NOT EXISTS` keeps
 /// rows whose operator is NULL (older cash movements carry no user): `NULL NOT
 /// IN (...)` is never true, so those rows used to vanish from expected cash
-/// while the server still counted them (BIZ-02). Pass a qualified column, or
+/// while the server still counted them. Pass a qualified column, or
 /// one that the `users` table does not also have, so it binds to the outer row.
 String notDemoOperator(String column) =>
     'NOT EXISTS (SELECT 1 FROM users demo_u '

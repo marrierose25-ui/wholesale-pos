@@ -404,7 +404,7 @@ void main() {
         'register',
         'warehouse',
         'reports',
-        // Round 4 E3: Users and Audit log moved into Settings — they are no
+        // Users and Audit log moved into Settings — they are no
         // longer nav destinations, so only nav tabs are listed here.
       ];
       final shellFile = File('lib/app_shell.dart');

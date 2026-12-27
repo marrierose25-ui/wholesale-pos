@@ -32,6 +32,8 @@ class CloudPickupRepository implements PickupRepository {
           saleFromWarehouseStore: order['from_warehouse_store'] == true,
           saleDate: DateTime.parse(order['sale_date'] as String),
           waitingItemCount: _int(order['waiting_item_count']),
+          loanMinorUnits: _int(order['loan_minor_units']),
+          loanAvailableMinorUnits: _int(order['loan_available_minor_units']),
           lines: [
             for (final line in (order['lines'] as List? ?? const []))
               WaitingPickupLine(
@@ -45,6 +47,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],
@@ -85,6 +88,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],
@@ -112,11 +116,15 @@ class CloudPickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
+    String? bankName,
     required String userId,
   }) async {
     final json = await _api.call('cancel_pickup_remainder', {
       'sale_id': saleId,
       'refund_method': refundMethod,
+      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
+      'bank_name': ?bankName,
       'lines': [
         for (final entry in cancelMilliunits.entries)
           {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
@@ -215,6 +223,7 @@ class CloudPickupRepository implements PickupRepository {
           quantityMilliunits: _int(row['quantity_milliunits']),
           refundMinorUnits: _int(row['refund_minor_units']),
           refundMethod: row['refund_method'] as String?,
+          bankName: row['bank_name'] as String?,
           createdBy: row['created_by'] as String,
           actorName: row['actor_name'] as String?,
           createdAt: DateTime.parse(row['created_at'] as String),

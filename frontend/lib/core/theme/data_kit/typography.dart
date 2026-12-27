@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
 
-/// Type scale for data screens (Task 3.1).
+/// Type scale for data screens.
 ///
 /// Titles 17–18, section titles 15 semibold, body 13–14. Nothing here is
 /// larger than 22 px — the app bar title is the only larger text on a screen.

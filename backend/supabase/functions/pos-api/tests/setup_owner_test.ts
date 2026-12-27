@@ -1,4 +1,4 @@
-// Request 3 P0 regression tests for the setup_owner bootstrap path.
+// Regression tests for the setup_owner bootstrap path.
 //
 // Covers the acceptance defects:
 //   A. A native bootstrap sends user_id + pw_salt/pw_hash and NO plaintext

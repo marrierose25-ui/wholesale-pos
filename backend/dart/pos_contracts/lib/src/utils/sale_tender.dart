@@ -2,7 +2,7 @@ import 'money_utils.dart';
 
 /// How a sale's tenders are described in lists and detail views.
 ///
-/// A sale stores one header `payment_method` and, from schema v35, the split
+/// A sale stores one header `payment_method` and the split
 /// that produced it in `sale_payments`. The header is enough for a single
 /// tender, but a MIXED sale collects cash and bank at the till and leaves a
 /// remainder on credit — describing that as "Cash" tells the owner the drawer

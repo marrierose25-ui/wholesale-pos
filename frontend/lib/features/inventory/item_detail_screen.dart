@@ -9,6 +9,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/reporting.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -16,9 +17,8 @@ import '../../core/history/history.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
-import '../../core/utils/plural.dart';
 import '../../core/feedback/feedback.dart';
-import 'product_wizard_v2.dart';
+import 'product_wizard.dart';
 import 'stock_operations_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -162,7 +162,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
     setState(() => _isLoadingLedger = true);
 
-    final kind = _filterKind;
     final to = _ledgerTo;
     final end = to == null ? null : DateTime(to.year, to.month, to.day + 1);
     final shownBefore = _shownLedger.length;
@@ -179,7 +178,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         );
         if (!mounted || token != _ledgerToken) return;
         for (final m in page) {
-          if ((kind == null || m.kind == kind) &&
+          if (_passesFilter(m) &&
               (end == null || m.occurredAt.isBefore(end))) {
             _ledger.add(m);
             _ledgerNewer.add(_ledgerScannedDelta);
@@ -208,13 +207,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     for (var i = 0; i < _ledger.length; i++)
       if (!_hasMoreLedger || _ledgerDay(_ledger[i]) != _ledgerOldestDay) i,
   ];
-
-  String? get _filterKind => switch (_transactionFilter) {
-    'Sales' => 'SALE_DEDUCTION',
-    'Purchases' => 'PURCHASE_RECEIPT',
-    'Adjustments' => 'ADJUSTMENT_OUT',
-    _ => null,
-  };
 
   String _kindLabel(String kind) => switch (kind) {
     'SALE_DEDUCTION' => 'Sale',
@@ -266,8 +258,19 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     await _loadProductImages();
   }
 
+  Future<void> _reloadAll() async {
+    if (!mounted) return;
+    await Future.wait([
+      _refreshAfterEdit(),
+      _loadStoreNames(),
+      if (_canSeeCosts) _loadLastPurchaseCost(),
+      if (_profitSummary != null) _loadProfit(),
+      _loadLedger(refresh: true),
+    ]);
+  }
+
   /// Last purchase price = the most recent purchase line's cost per
-  /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
+  /// smallest unit (`lastUnitCostPerSmallestUnitMm`), displayed
   /// per the biggest unit like every other catalog price.
   Future<void> _loadLastPurchaseCost() async {
     final repo = widget.directPurchaseRepository;
@@ -409,7 +412,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       // ledger calls need store rows; without them edit is catalog-only
     }
     if (!wizardContext.mounted) return;
-    final changed = await ProductWizardV2.show(
+    final changed = await ProductWizard.show(
       wizardContext,
       repository: widget.repository,
       stores: stores,
@@ -508,6 +511,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               : const StatusChip('Inactive', tone: StatusTone.grey),
         ],
         actions: [
+          RefreshButton(onRefresh: _reloadAll),
           MoreMenu(
             items: [
               MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
@@ -530,6 +534,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [
+        if (widget.stockOperationsRepository != null &&
+            widget.currentUser != null)
+          BusyButton(
+            label: 'Move stock',
+            style: BusyButtonStyle.outline,
+            big: true,
+            onPressed: () async => _openStockOperations(),
+          ),
+        BusyButton(
+          label: 'Edit item',
+          big: true,
+          onPressed: () async => _openEditWizard(),
+        ),
+      ]),
       body: SafeArea(
         child: Column(
           children: [
@@ -561,13 +580,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
   Widget _buildGeneralTab() {
     return RefreshIndicator(
-      onRefresh: () async {
-        // Refresh product data if needed
-      },
+      onRefresh: () => refreshNow(context, _reloadAll),
       child: ListView(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
         children: [
+          if (isPhone(context)) ...[
+            PhoneStats(
+              hero: PhoneHero(
+                label: 'In stock',
+                value: _product.formatStockBreakdown(_totalOnHand),
+              ),
+              const [],
+            ),
+            const SizedBox(height: 10),
+          ],
           // Item Detail card
           _buildItemDetailCard(),
           const SizedBox(height: 16),
@@ -585,7 +612,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     return _SectionCard(
       title: 'Item Detail',
       children: [
-        if (_productImages.isEmpty)
+        if (_productImages.isEmpty && isPhone(context))
+          const SizedBox.shrink()
+        else if (_productImages.isEmpty)
           Container(
             width: double.infinity,
             height: 96,
@@ -657,6 +686,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           value: _formatPrice(_product.sellingPriceMinorUnits),
           showDivider: _showMarginRows,
         ),
+        if ((_product.discountPriceMinorUnits ?? 0) > 0)
+          _LabelValueRow(label: 'Discount price', value: _formatPrice(_product.discountPriceMinorUnits!)),
         if (_showMarginRows) ..._buildMarginRows(),
       ],
     );
@@ -844,11 +875,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   );
 
   Widget _buildDescriptionBox() {
-    return Container(
-      width: double.infinity,
+    return CardBox(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppDesign.panel,
+        color: AppDesign.card,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppDesign.stroke),
       ),
@@ -921,13 +951,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     String money(int? value) =>
         value == null ? dash : MoneyUtils.formatBr(value);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'Profit And Loss',
+              'Profit and loss',
               style: TextStyle(
                 color: AppDesign.textHi,
                 fontSize: 15,
@@ -967,7 +997,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               label: 'Qty sold',
               value: _itemProfit == null
                   ? dash
-                  : MoneyUtils.milliunitsToString(_itemProfit!.qtyMilliunits),
+                  : _product.formatStockBreakdown(_itemProfit!.qtyMilliunits),
               icon: CupertinoIcons.cube_box,
             ),
           ],
@@ -1048,13 +1078,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   Widget _buildSoldItemsTab() {
     // Spec: a white card titled "Sold Items" with a "Transaction Type"
     // subtitle holding the filter dropdown, then the ledger table.
+    final shown = _shownLedger;
     return RefreshIndicator(
-      onRefresh: () => _loadLedger(refresh: true),
+      onRefresh: () => refreshNow(context, _reloadAll),
       child: ListView(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
         children: [
-          Container(
+          CardBox(
             decoration: BoxDecoration(
               color: AppDesign.card,
               borderRadius: BorderRadius.circular(14),
@@ -1070,7 +1101,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Sold Items',
+                        'Sold items in ${_product.unit}',
                         style: TextStyle(
                           color: AppDesign.textHi,
                           fontSize: 13,
@@ -1153,24 +1184,46 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          // Horizontally scrollable ledger table
+          // The ledger table; scrolls sideways on a phone.
           _isLoadingLedger && _ledger.isEmpty
               ? const SizedBox(
                   height: 200,
                   child: Center(child: CupertinoActivityIndicator()),
                 )
-              : _shownLedger.isEmpty && !_hasMoreLedger
+              : shown.isEmpty && !_hasMoreLedger
               ? _buildEmptyLedger()
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Align(alignment: Alignment.centerRight, child: _ledgerPrint()),
-                  HistoryDayLayout(
-                    embedded: true,
-                    entries: _ledgerHistory(),
-                    filters: const [],
-                    summarize: (entries) => HistorySummary([
-                      HistorySummaryItem(plural(entries.length, 'entry', 'entries'), ''),
-                    ]),
-                    onOpen: _openLedgerEntry,
+                  LinesTable(
+                    columns: [
+                      for (final (c, label) in _ledgerColumns.skip(1).indexed)
+                        LinesTableColumn(
+                          label,
+                          flex: c == 0 ? 4 : 3,
+                          align: c < 3 ? TextAlign.left : TextAlign.right,
+                        ),
+                    ],
+                    phoneBreakpoint: 900,
+                    rowCount: shown.length,
+                    onRowTap: (n) =>
+                        _openLedgerEntry(_ledgerHistoryEntry(shown[n])),
+                    cells: (n) => [
+                      for (final (c, cell) in _ledgerCells(shown[n]).indexed)
+                        c == 0 || c == 7
+                            ? Text(
+                                cell,
+                                textAlign: c == 0 ? null : TextAlign.right,
+                                style: AppDesign.body(
+                                  color: AppDesign.textStrong,
+                                  fontSize: 13,
+                                  weight: FontWeight.w600,
+                                ),
+                              )
+                            : LineTextCell(
+                                cell,
+                                align: c < 3 ? TextAlign.left : TextAlign.right,
+                              ),
+                    ],
                   ),
                   if (_hasMoreLedger)
                     Center(
@@ -1196,6 +1249,55 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
   ];
 
+  List<String> _ledgerCells(int i) {
+    final row = _ledger[i];
+    return [
+      _ledgerPartner(i), _ledgerType(i), formatAddisDate(row.occurredAt),
+      _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
+      _product.formatStockBreakdown(_afterBalance(i)),
+      _ledgerPrice(row) == null ? '—' : _formatPrice(_ledgerPrice(row)!),
+      _ledgerTotal(row) == null ? '—' : _formatPrice(_ledgerTotal(row)!),
+    ];
+  }
+
+  /// A purchase has no sale price: it shows what was paid, to those who may
+  /// see costs.
+  int? _ledgerPrice(StockMovementEntry row) =>
+      row.unitPriceMinorUnits ?? _paid(row, _product.unitFactorMilliunitsAt(0));
+
+  int? _ledgerTotal(StockMovementEntry row) =>
+      row.lineTotalMinorUnits ?? _paid(row, row.quantityMilliunits);
+
+  int? _paid(StockMovementEntry row, int milliunits) =>
+      _canSeeCosts && row.kind == 'PURCHASE_RECEIPT' && row.unitCostMm != null
+      ? CostMath.priceForUnitMinor(row.unitCostMm!, milliunits)
+      : null;
+
+  String _ledgerType(int i) => _entryType(_ledger[i]);
+
+  String _entryType(StockMovementEntry m) => switch (m.sourceKind) {
+    'BULK_ORDER_RESERVE' ||
+    'BULK_ORDER_TAKE' ||
+    'BULK_ORDER_RETURN' => 'Faktur',
+    'SALE_EDIT' => 'Sale edit',
+    'PICKUP_CANCEL' => 'Return',
+    'PURCHASE_EDIT' => 'Purchase edit',
+    'PURCHASE_VOID' => 'Purchase void',
+    _ => _kindLabel(m.kind),
+  };
+
+  bool _passesFilter(StockMovementEntry m) {
+    final type = _entryType(m);
+    return switch (_transactionFilter) {
+      'Sales' => const {'Sale', 'Sale edit', 'Void', 'Return'}.contains(type),
+      'Faktur' => type == 'Faktur',
+      'Purchases' => type.startsWith('Purchase'),
+      'Adjustments' =>
+        type.startsWith('Adjustment') || type.startsWith('Stocktake'),
+      _ => true,
+    };
+  }
+
   String _ledgerPartner(int i) => _ledger[i].partnerName ??
       (_ledger[i].saleId != null
           ? 'Berari'
@@ -1208,19 +1310,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         '${_product.formatStockBreakdown(delta.abs())}';
   }
 
-  List<HistoryEntry> _ledgerHistory() => [
-    for (final i in _shownLedger) _ledgerHistoryEntry(i),
-  ];
-
   HistoryEntry _ledgerHistoryEntry(int i) {
     final row = _ledger[i];
     final time = toAddisAbabaTime(row.occurredAt);
     final partner = _ledgerPartner(i);
-    final type = _kindLabel(row.kind);
+    final type = _ledgerType(i);
     return HistoryEntry(
       id: 'ledger:$i',
       partyName: partner,
-      partyInitial: partner.isEmpty ? '?' : partner[0].toUpperCase(),
+      partyInitial: partner.isEmpty ? '?' : partner.characters.first.toUpperCase(),
       partySub: '',
       maxLines: 4,
       docNo: type,
@@ -1231,13 +1329,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         HistoryLine(label: 'Qty', qtyText: _ledgerQty(i)),
         HistoryLine(label: 'Stock before', qtyText: _product.formatStockBreakdown(_beforeBalance(i))),
         HistoryLine(label: 'Stock after', qtyText: _product.formatStockBreakdown(_afterBalance(i))),
-        if (row.unitPriceMinorUnits != null)
+        if (_ledgerPrice(row) != null)
           HistoryLine(
             label: 'Price',
-            qtyText: _formatPrice(row.unitPriceMinorUnits!),
+            qtyText: _formatPrice(_ledgerPrice(row)!),
           ),
       ],
-      totalMinor: row.lineTotalMinorUnits,
+      totalMinor: _ledgerTotal(row),
     );
   }
 
@@ -1260,14 +1358,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final title = '${_product.name} — Sold items';
     final rows = [
       for (final (n, i) in _shownLedger.indexed)
-        [
-          '${n + 1}', _ledgerPartner(i), _kindLabel(_ledger[i].kind),
-          formatAddisDate(_ledger[i].occurredAt),
-          _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
-          _product.formatStockBreakdown(_afterBalance(i)),
-          _ledger[i].unitPriceMinorUnits == null ? '—' : _formatPrice(_ledger[i].unitPriceMinorUnits!),
-          _ledger[i].lineTotalMinorUnits == null ? '—' : _formatPrice(_ledger[i].lineTotalMinorUnits!),
-        ],
+        ['${n + 1}', ..._ledgerCells(i)],
     ];
     return PrintActions(
       fileName: printFileName(title, 'table'),
@@ -1292,7 +1383,7 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       decoration: BoxDecoration(
         color: AppDesign.card,
         borderRadius: BorderRadius.circular(14),
@@ -1380,7 +1471,7 @@ class _LabelValueRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                         fontFamily: AppDesign.fontBody,
                       ),
-                      maxLines: 1,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
                     ),
@@ -1447,7 +1538,9 @@ class _TransactionFilterDropdown extends StatelessWidget {
   final String selectedValue;
   final ValueChanged<String> onChanged;
 
-  static const _options = ['All', 'Sales', 'Purchases', 'Adjustments'];
+  static const _options = [
+    'All', 'Sales', 'Faktur', 'Purchases', 'Adjustments',
+  ];
 
   const _TransactionFilterDropdown({
     required this.selectedValue,

@@ -1,4 +1,4 @@
--- SEC-02 (20270106000000_revoke_default_privileges.sql), on the replayed
+-- On the replayed
 -- schema: anon and authenticated can use nothing in public, now or for
 -- objects created later; service_role still reaches the RPCs pos-api calls.
 --

@@ -75,7 +75,7 @@ function seed(): Record<string, Row[]> {
         pack_units_json: null,
       },
       {
-        // F2: no purchase history — the bought price is the fallback.
+        // No purchase history — the bought price is the fallback.
         id: "towel",
         customer_id: CID,
         name: "Towel",
@@ -266,7 +266,7 @@ function rpcs() {
         return Number(q);
       };
       if (cand.length === 0) {
-        // F2: no purchase history falls back to the bought price per
+        // No purchase history falls back to the bought price per
         // biggest unit, same as the native purchase form.
         const bought = Number(prod?.bought_price_minor_units ?? 0);
         return bought > 0 && biggest > 0 ? finish(bought, biggest) : null;
@@ -626,7 +626,7 @@ Deno.test("last_purchase_cost returns the newest line's cost_mm, tenant-scoped",
   assertEquals(none.status, 200);
   assertEquals(none.json.cost_mm, null);
 
-  // F2: no history but a bought price -> bought-price fallback
+  // No history but a bought price -> bought-price fallback
   // (2500 minor per biggest unit / factor 1000 -> 2,500,000 cost_mm).
   const fallback = await call(db, "last_purchase_cost", {
     product_id: "towel",

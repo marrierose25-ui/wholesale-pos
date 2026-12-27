@@ -8,8 +8,7 @@ import 'local_database.dart';
 ///
 /// This lives outside [LocalDatabase] because `path_provider` is a Flutter
 /// plugin: keeping it in a separate library lets `local_database.dart` stay
-/// importable from pure Dart (headless tools, migration workers), exposed
-/// through `package:pos_local_engine/database.dart`.
+/// free of Flutter.
 Future<Database> openApplicationDatabase() async {
   LocalDatabase.configureFactoryForPlatform();
   final dir = await getApplicationSupportDirectory();

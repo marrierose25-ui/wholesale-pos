@@ -1,6 +1,5 @@
--- Shop profile (Phase 6 / F3) proofs on the REAL replayed schema.
+-- Shop profile proofs on the REAL replayed schema.
 --
--- Covers migration 20270119000000_shop_profile.sql:
 --   * pos_get_shop_profile returns null before any save and the saved row after.
 --   * pos_save_shop_profile is owner-only (cashier raises insufficient_privilege).
 --   * pos_sync_apply applies a shop_profile push newest-wins by updated_at.

@@ -88,6 +88,12 @@ void main() {
       'change_minor_units': 0,
       'status': status,
       'voided_shift_id': voidedShiftId,
+      'voided_at': status == 'VOIDED' ? now : null,
+      // Given back the way it was paid.
+      'refund_cash_minor_units':
+          status == 'VOIDED' && paymentMethod == 'CASH' ? total : 0,
+      'refund_bank_minor_units':
+          status == 'VOIDED' && paymentMethod == 'BANK' ? total : 0,
       'created_at': now,
     });
   }
@@ -126,8 +132,8 @@ void main() {
         total: 5000,
         status: 'COMPLETED',
       );
-      // A cash sale rung up AND voided in shift B: not in cash sales, and must
-      // not be subtracted again as a refund.
+      // A cash sale rung up AND voided in shift B: in with the sale, out again
+      // with the refund.
       await insertSale(
         id: 's2',
         originShiftId: 'shift-B',
@@ -138,10 +144,9 @@ void main() {
 
       final summary = await repository.getShiftSummary(await openShiftB());
 
-      expect(summary['cash_sales'], 5000);
-      expect(summary['cash_refunds'], 0);
-      // opening 10000 + cashSales 5000 - refunds 0 = 15000 (the 3000 void is a
-      // pure no-op, exactly as it should be).
+      expect(summary['cash_sales'], 8000);
+      expect(summary['cash_refunds'], 3000);
+      // opening 10000 + cashSales 8000 - refunds 3000 = 15000.
       expect(summary['expected_cash'], 15000);
     },
   );

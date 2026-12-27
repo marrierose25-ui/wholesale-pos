@@ -76,7 +76,7 @@ BEGIN
     v_cust, 'e2e-owner', 'fp-e2e', 3600)->>'grant');
   INSERT INTO r3e2e_grants VALUES (v_grant);
 
-  -- A1: adjustment staged + applied through the real wrapper.
+  -- adjustment staged + applied through the real wrapper.
   PERFORM pg_temp.stage_op(
     'e2e-adj', 'ADJUSTMENT', 'POSTED', 'e2e-a', null, '[]'::jsonb,
     jsonb_build_array(jsonb_build_object(
@@ -91,7 +91,7 @@ BEGIN
    WHERE customer_id = v_cust AND store_id = 'e2e-a';
   ASSERT v_onhand = 13000, 'cloud balance must be 13000';
 
-  -- A2: duplicate delivery of the same staged entity is a no-op.
+  -- duplicate delivery of the same staged entity is a no-op.
   PERFORM pg_temp.stage_op(
     'e2e-adj', 'ADJUSTMENT', 'POSTED', 'e2e-a', null, '[]'::jsonb,
     jsonb_build_array(jsonb_build_object(
@@ -108,7 +108,7 @@ BEGIN
           WHERE customer_id = v_cust AND id = 'e2e-adj:mv:0') = 1,
     'exactly one movement row';
 
-  -- A3: transfer applies both legs; destination row created server-side.
+  -- transfer applies both legs; destination row created server-side.
   PERFORM pg_temp.stage_op(
     'e2e-tr', 'TRANSFER', 'POSTED', 'e2e-a', 'e2e-b', '[]'::jsonb,
     jsonb_build_array(
@@ -132,7 +132,7 @@ BEGIN
    WHERE customer_id = v_cust AND store_id = 'e2e-b';
   ASSERT v_onhand = 5000, 'destination must be 5000';
 
-  -- A4: stocktake draft lands without movements; confirm posts the delta.
+  -- stocktake draft lands without movements; confirm posts the delta.
   PERFORM pg_temp.stage_op(
     'e2e-st', 'STOCKTAKE', 'DRAFT', 'e2e-a', null,
     jsonb_build_array(jsonb_build_object(
@@ -164,7 +164,7 @@ BEGIN
    WHERE customer_id = v_cust AND store_id = 'e2e-a';
   ASSERT v_onhand = 7000, 'confirmed stocktake must correct to 7000';
 
-  -- A5: a stale DRAFT replay after POSTED cannot regress the operation.
+  -- a stale DRAFT replay after POSTED cannot regress the operation.
   PERFORM pg_temp.stage_op(
     'e2e-st', 'STOCKTAKE', 'DRAFT', 'e2e-a', null,
     jsonb_build_array(jsonb_build_object(
@@ -176,7 +176,7 @@ BEGIN
    WHERE customer_id = v_cust AND id = 'e2e-st';
   ASSERT v_status = 'POSTED', 'posted must be terminal';
 
-  -- A6: deferral — op referencing a store that has not landed stays PENDING.
+  -- deferral — op referencing a store that has not landed stays PENDING.
   INSERT INTO public.sync_mirror
     (customer_id, entity_type, entity_id, operation, device_id, payload,
      actor_grant_hash, apply_status)
@@ -197,7 +197,7 @@ BEGIN
      AND entity_id = 'e2e-deferred';
   ASSERT v_status = 'PENDING', 'missing store must defer, not reject';
 
-  -- A7: when the store lands, the deferred op applies on the next pass.
+  -- when the store lands, the deferred op applies on the next pass.
   INSERT INTO public.stores
     (id, customer_id, name, pos_direct_deduction, created_at, updated_at)
   VALUES ('e2e-missing', v_cust, 'Late Store', false, now(), now());
@@ -215,7 +215,7 @@ BEGIN
    WHERE customer_id = v_cust AND id = 'e2e-deferred';
   ASSERT v_status = 'POSTED', 'deferred op must apply once parents land';
 
-  -- A8: pull feed — a second device reads exactly these rows.
+  -- pull feed — a second device reads exactly these rows.
   SELECT count(*) INTO v_count FROM public.stock_operations
    WHERE customer_id = v_cust;
   ASSERT v_count = 4, 'four operations for tenant';

@@ -1,6 +1,3 @@
-// Extracted verbatim from the pre-Stage-6 application implementation.
-// Signatures and documentation are unchanged; only the SQLite factory
-// line (which belongs to the implementation package) was removed.
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 

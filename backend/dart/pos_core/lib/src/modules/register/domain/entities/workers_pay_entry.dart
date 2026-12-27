@@ -1,4 +1,4 @@
-/// Round 4 H1: the workers' pay ledger. Workers unload every purchase into
+/// The workers' pay ledger. Workers unload every purchase into
 /// every store and load bulk-order goods; each product carries a workers'
 /// price and the ledger adds up what they have earned. Earned = positive,
 /// paid = negative; the balance is the SUM of [amountMinorUnits].
@@ -23,6 +23,15 @@ class WorkersPayEntry {
   /// for the register dialog only, never persisted.
   final String? actorName;
   final DateTime createdAt;
+  final String? item;
+  final int? quantityMilliunits;
+  final String? unit;
+  final int? rateMinorUnits;
+  final String? description;
+
+  /// Faktur rows only: whose goods the workers loaded.
+  final String? customerId;
+  final String? customerName;
 
   const WorkersPayEntry({
     required this.id,
@@ -33,6 +42,13 @@ class WorkersPayEntry {
     required this.createdBy,
     this.actorName,
     required this.createdAt,
+    this.item,
+    this.quantityMilliunits,
+    this.unit,
+    this.rateMinorUnits,
+    this.description,
+    this.customerId,
+    this.customerName,
   });
 
   /// Earned rows are positive (PURCHASE, PURCHASE_EDIT, BULK_LOAD);
@@ -50,6 +66,34 @@ class WorkersPayEntry {
         actorName: map['actor_name'] as String?,
         createdAt: DateTime.parse(map['created_at'] as String),
       );
+
+  WorkersPayEntry displayRow({
+    required String suffix,
+    required int amount,
+    String? item,
+    int? quantity,
+    String? unit,
+    int? rate,
+    String? description,
+    String? customerId,
+    String? customerName,
+  }) => WorkersPayEntry(
+    id: '$id:$suffix',
+    kind: kind,
+    sourceId: sourceId,
+    amountMinorUnits: amount,
+    note: note,
+    createdBy: createdBy,
+    actorName: actorName,
+    createdAt: createdAt,
+    item: item,
+    quantityMilliunits: quantity,
+    unit: unit,
+    rateMinorUnits: rate,
+    description: description,
+    customerId: customerId,
+    customerName: customerName,
+  );
 
   Map<String, dynamic> toMap() => {
         'id': id,

@@ -61,7 +61,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     saleRepository = SqfliteSaleRepository(db);
     shiftRepository = SqfliteShiftRepository(db);
@@ -336,7 +336,7 @@ void main() {
   );
 
   test('rejected entries quarantine durably and never prune', () async {
-    // Request 3 acceptance: a permanent server refusal must keep the row —
+    // acceptance: a permanent server refusal must keep the row —
     // payload, entity identity, error and timestamps — out of the pending
     // queue and out of pruneSynced's reach until an operator acts.
     final backend = RecordingBackend();

@@ -23,7 +23,7 @@ import 'license_validator.dart';
 ///    licensing Edge Function, which returns a v2 licence bound to this
 ///    device's fingerprint;
 ///  * a full signed payload (`base64url.base64url`) — verified locally, as the
-///    device-unbound licences issued before Phase 17 require.
+///    device-unbound licences without a device id require.
 class DeviceActivation {
   /// Signed payload validated offline on every startup.
   static const String licenseCodeKey = 'license_code';

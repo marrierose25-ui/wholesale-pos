@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
+import 'phone_kit.dart';
 
 /// Round 40×40 icon (or text-label) button used in the shared top bar and
 /// for trailing actions (print, ⋮, refresh). White circle, 1 px border and a
@@ -26,7 +27,7 @@ class RoundIconButton extends StatelessWidget {
       width: AppDesign.roundIconButtonSize,
       height: AppDesign.roundIconButtonSize,
       alignment: Alignment.center,
-      decoration: BoxDecoration(
+      decoration: isPhone(context) ? null : BoxDecoration(
         shape: BoxShape.circle,
         color: AppDesign.card,
         border: Border.all(color: AppDesign.fieldBorder),

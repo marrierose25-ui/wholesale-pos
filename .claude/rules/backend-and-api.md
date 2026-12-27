@@ -1,6 +1,6 @@
 # Backend & API
 
-Authoritative sources: `docs/api/*`, `docs/architecture/api-action-inventory.md`,
+Authoritative sources: `docs/api/*`,
 `backend/supabase/functions/`, `docs/CLOUD_SYNC.md`, `docs/LICENSING.md`.
 
 ## Supabase Edge Functions (`backend/supabase/functions/`)
@@ -31,4 +31,4 @@ Authoritative sources: `docs/api/*`, `docs/architecture/api-action-inventory.md`
 
 Action signatures and response envelopes (`{ ok: true, ... }` /
 `{ ok: false, error }`) are contracts — changing them requires updating the
-Dart callers, `docs/api/*`, and the action inventory in the same change.
+Dart callers and `docs/api/*` in the same change.

@@ -22,7 +22,7 @@ class ItemSearchResult<T> {
   });
 }
 
-/// The POS-style last row of every item table (Round 3, D1): a search field
+/// The POS-style last row of every item table: a search field
 /// ("Scan barcode or type item name, code or SKU") with a dropdown of
 /// matches. Tapping a match, or pressing Enter (a barcode scanner sends
 /// Enter), picks the best match; the field then clears and keeps focus so
@@ -189,6 +189,13 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
   Widget _buildPanel(BuildContext overlayContext) {
     final box = context.findRenderObject() as RenderBox?;
     final width = box?.size.width ?? 420;
+    final top = box?.localToGlobal(Offset.zero).dy ?? 0;
+    final keyboardTop = MediaQuery.sizeOf(overlayContext).height -
+        MediaQuery.viewInsetsOf(overlayContext).bottom;
+    final below = keyboardTop - top - (box?.size.height ?? 44) - 4;
+    final above = top - MediaQuery.paddingOf(overlayContext).top - 4;
+    final opensAbove = below < 160;
+    final available = (opensAbove ? above : below).clamp(0.0, 300.0);
     Widget body;
     if (_searching && _results.isEmpty) {
       body = const Padding(
@@ -220,9 +227,7 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
             key: ValueKey('item_search_result_$i'),
             onTap: () => _pick(r.value),
             child: Container(
-              color: i == _highlight
-                  ? AppDesign.chipBlueFill.withValues(alpha: 0.5)
-                  : null,
+              color: i == _highlight ? AppDesign.chipBlueFill : null,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
                 children: [
@@ -277,15 +282,29 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
       child: CompositedTransformFollower(
         link: _link,
         showWhenUnlinked: false,
-        offset: const Offset(0, 48),
-        child: Material(
-          color: AppDesign.card,
-          elevation: 8,
-          shadowColor: Colors.black26,
-          borderRadius: BorderRadius.circular(12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 300),
-            child: body,
+        targetAnchor: opensAbove ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: opensAbove ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, opensAbove ? -4 : 4),
+        // Part of the field: a press here must not take its focus, or the
+        // panel closes under a slow finger and nothing is picked.
+        child: TextFieldTapRegion(
+          child: Material(
+            // A light blue, so the results stand out from the page.
+            color: Color.alphaBlend(
+              AppDesign.chipBlueFill.withValues(alpha: 0.55),
+              AppDesign.card,
+            ),
+            elevation: 8,
+            shadowColor: Colors.black26,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: AppDesign.accent, width: 1.3),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: available),
+              child: body,
+            ),
           ),
         ),
       ),

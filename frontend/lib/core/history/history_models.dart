@@ -12,10 +12,14 @@ class HistoryLine {
   final String qtyText;
   final int? amountMinor;
 
+  /// Shown in place of the amount ("Waiting", "Given").
+  final StatusChipData? status;
+
   const HistoryLine({
     required this.label,
     required this.qtyText,
     this.amountMinor,
+    this.status,
   });
 }
 
@@ -23,11 +27,17 @@ class HistoryLine {
 class HistoryEntry {
   final String id;
   final String partyName;
+
+  /// Strikes [partyName] through (a voided purchase).
+  final bool partyStruck;
   final String partyInitial;
   final String partySub;
   final String docNo;
   final DateTime time;
   final List<HistoryLine> lines;
+
+  /// What of this faktur went to ቀሪ እቃ. All of it is shown.
+  final List<HistoryLine> restLines;
 
   /// How many [lines] the card shows before "+n more".
   final int maxLines;
@@ -38,8 +48,6 @@ class HistoryEntry {
   /// Red line under the footer (e.g. "Voided by owner: wrong item").
   final String? voidNote;
 
-  /// Optional header tint override; defaults to `AppDesign.headerTint`.
-  final Color? headerTint;
 
   /// Lower-cased party + phone + docNo + items for local search.
   final String searchText;
@@ -57,17 +65,18 @@ class HistoryEntry {
   const HistoryEntry({
     required this.id,
     required this.partyName,
+    this.partyStruck = false,
     required this.partyInitial,
     required this.partySub,
     required this.docNo,
     required this.time,
     this.lines = const [],
+    this.restLines = const [],
     this.maxLines = 2,
     this.chips = const [],
     this.totalMinor,
     this.totalTone = HistoryTotalTone.green,
     this.voidNote,
-    this.headerTint,
     required this.searchText,
     this.filterKeys = const {},
     required this.day,

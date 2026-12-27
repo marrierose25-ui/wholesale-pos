@@ -18,6 +18,7 @@ import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
+import '../repositories/salesman_repository.dart';
 import '../repositories/workers_pay_repository.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
@@ -38,21 +39,21 @@ abstract class AppBackend {
   ProductImageRepository? get productImages => null;
   SaleRepository get sales;
 
-  /// F1 collect-later ledger. Null on backends that do not expose pickups;
+  /// collect-later ledger. Null on backends that do not expose pickups;
   /// the Pickups navigation entry is gated on both the backend and the tick.
   PickupRepository? get pickups => null;
 
-  /// Bulk orders (F2): large sales paid later. Null on backends that do
+  /// Bulk orders: large sales paid later. Null on backends that do
   /// not expose them; the navigation entry is gated on the backend and the
   /// `bulk_orders`/`bulk_orders_take` ticks.
   BulkOrderRepository? get bulkOrders => null;
 
-  /// Owner-set shop print header (schema v49). Null when the backend has none.
+  /// Owner-set shop print header. Null when the backend has none.
   ShopProfileRepository? get shopProfile => null;
 
   /// Read-only reporting capability (dashboard stats, revenue trend, audit
   /// log, product summary, cashier performance). Separated from
-  /// [SaleRepository] in Stage 4; [SaleRepository] still exposes the same
+  /// [SaleRepository]; [SaleRepository] still exposes the same
   /// methods as compatibility delegates for existing consumers. Null by default:
   /// native backends supply a real repository; web backends return null since
   /// the browser reads reporting through `pos-api` which has no dedicated
@@ -101,9 +102,12 @@ abstract class AppBackend {
   /// keep their free-text customer name.
   CreditRepository? get credit => null;
 
-  /// Round 4 H1: the workers' pay ledger. Null by default — a backend
+  /// The workers' pay ledger. Null by default — a backend
   /// without the feature exposes no workers'-pay pill in Register.
   WorkersPayRepository? get workersPay => null;
+
+  /// Salesman. Null by default: a backend without it shows no page.
+  SalesmanRepository? get salesman => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

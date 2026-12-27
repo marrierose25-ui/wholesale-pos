@@ -1,4 +1,4 @@
-/// Shared UI kit (Round 3): the one import every screen uses for the shared
+/// Shared UI kit: the one import every screen uses for the shared
 /// top bar, pills, menus, buttons and feedback-adjacent controls.
 library;
 
@@ -13,3 +13,6 @@ export 'search_box.dart';
 export 'segmented.dart';
 export 'status_chip.dart';
 export 'lines_table.dart';
+export 'phone_kit.dart';
+export 'phone_line.dart';
+export 'phone_band.dart';

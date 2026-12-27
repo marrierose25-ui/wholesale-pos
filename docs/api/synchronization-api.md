@@ -11,16 +11,17 @@ POST /functions/v1/sync
 Content-Type: application/json
 ```
 
-The request body contains `license`, a signed device license. There is no sync JWT or Supabase service key in the client. The gateway verifies the license signature, expiry, revocation state, tenant, and active device seat before every operation.
+The request body contains `license`, a signed device license. There is no sync JWT or Supabase service key in the client. The gateway verifies the license signature, expiry, revocation state, tenant, and registered device before every operation.
 
 A license authenticates a device, not a human operator. Entries that create actor-attributed records carry an opaque `actorGrant` obtained from `pos-api`'s `issue_actor_grant` action. The gateway stores only its SHA-256 digest and resolves the live user server-side. Actor IDs supplied in a payload are not trusted.
 
 Supported actions:
 
 - `push` — stage outbox entries and run the server-owned apply pass.
+- `pull_many` — read every table's news with one request (what the app uses).
 - `pull` — read one table's delta page.
 - `recover` — re-run selected quarantined entries through normal validation.
-- `ping` — verify connectivity, license, tenant, and active-seat count.
+- `ping` — verify connectivity, license, tenant, and the number of active devices.
 
 ## Push protocol
 
@@ -115,7 +116,39 @@ Recovery requeues only rejected mirror rows for the authenticated device and rer
 
 ## Pull protocol
 
-Exactly one table is requested per call. A keyset cursor is ordered within one table, so combining tables in one page could skip rows.
+A keyset cursor is ordered within one table, so every table keeps its own cursor.
+
+### One request per round
+
+```json
+{
+  "action": "pull_many",
+  "license": "<signedLicenseCode>",
+  "limit": 1000,
+  "pages": [
+    { "table": "sales", "cursor": { "received_at": "2026-11-28T10:00:00Z", "id": "sale-uuid" } },
+    { "table": "sale_items" }
+  ]
+}
+```
+
+`pages` lists each table once, parents before children. One database query (`pos_sync_changed`) finds the tables with rows past their cursor; only those are read.
+
+```json
+{
+  "ok": true,
+  "pages": [
+    { "table": "sales", "rows": [], "next_cursor": { "received_at": "2026-11-28T10:00:05Z", "id": "sale-uuid" }, "has_more": false }
+  ],
+  "next": null
+}
+```
+
+A table that is missing from `pages` has nothing new. The answer stops after a table with `has_more`, or once it holds 2,000 rows; `next` then names the first table that was not looked at. The client finishes the open table with `pull` and asks again from `next`. The server must be deployed before an app that sends `pull_many`.
+
+### One table
+
+`pull` takes exactly one table per call. The app uses it to finish a long table.
 
 ### Pull request
 
@@ -155,30 +188,16 @@ For subsequent pages, pass the returned cursor:
 }
 ```
 
+`next_cursor` never passes rows younger than 15 seconds, so those come again on the next pull. A row is stamped when its transaction starts and becomes visible when it commits: without this, a slow writer's rows could be skipped for good. It is null when no row on the last page is that old.
+
 The client applies each page in one local transaction and persists `next_cursor` only after that transaction commits. It continues while `has_more` is true.
 
 ### Dependency order
 
-The native puller requests tables in this order:
-
-1. `users`
-2. `product_categories`
-3. `products`
-4. `product_images`
-5. `stores`
-6. `store_inventory`
-7. `picklists`
-8. `picklist_items`
-9. `shifts`
-10. `sales`
-11. `sale_items`
-12. `stock_movements`
-13. `cash_movements`
-14. `void_requests`
-15. `finance_categories`
-16. `finance_entries`
-17. `direct_purchases`
-18. `direct_purchase_lines`
+Parents come before children. The list is `CloudSyncPuller.tableOrder` in
+`pos_local_engine`; what each table sends is `PULL_TABLES` in
+`functions/sync/index.ts`. `salesman_item_costs` is answered only with an
+owner's live grant.
 
 ### Stock movement feed
 

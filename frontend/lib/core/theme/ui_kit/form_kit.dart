@@ -5,9 +5,12 @@ import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../utils/date_formatter.dart';
 import '../app_design.dart';
+import 'busy_button.dart';
+import 'phone_band.dart';
+import 'phone_kit.dart';
 import 'status_chip.dart';
 
-/// Round 3 form kit: the card, field, stepper, select and summary rows every
+/// form kit: the card, field, stepper, select and summary rows every
 /// editor screen (POS, bulk order, purchase, stock ops, edit sale) shares.
 
 /// "37,000.00" — money without the currency (U8: "Br" only on big totals).
@@ -41,6 +44,13 @@ class KitCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneBand(
+        color: color,
+        borderColor: borderColor,
+        child: Padding(padding: padding, child: child),
+      );
+    }
     return Container(
       padding: padding,
       decoration: BoxDecoration(
@@ -115,6 +125,9 @@ class KitTextField extends StatelessWidget {
   final bool alignRight;
   final bool enabled;
   final bool highlight;
+
+  /// A blue box that stands out from the fields around it.
+  final bool bright;
   final bool readOnly;
   final bool bold;
   final FocusNode? focusNode;
@@ -135,6 +148,7 @@ class KitTextField extends StatelessWidget {
     this.alignRight = false,
     this.enabled = true,
     this.highlight = false,
+    this.bright = false,
     this.readOnly = false,
     this.bold = false,
     this.focusNode,
@@ -152,6 +166,8 @@ class KitTextField extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderColor = highlight
         ? AppDesign.amountAmber
+        : bright
+        ? AppDesign.accent
         : AppDesign.fieldBorder;
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
@@ -180,28 +196,32 @@ class KitTextField extends StatelessWidget {
         onSubmitted: onSubmitted,
         style: AppDesign.data(
           fontSize: 14,
-          weight: bold ? FontWeight.w700 : FontWeight.w500,
+          weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
           color: AppDesign.textStrong,
         ),
         decoration: InputDecoration(
+          // Windows would draw the box 8 px lower than its neighbours.
+          visualDensity: VisualDensity.standard,
           isDense: true,
           hintText: hint,
           suffixIcon: suffix,
           hintStyle: TextStyle(
-            color: AppDesign.textMuted,
+            color: bright ? AppDesign.chipBlueText : AppDesign.textMuted,
             fontSize: 13.5,
             fontFamily: AppDesign.fontBody,
           ),
           filled: true,
-          fillColor: readOnly || !enabled
+          fillColor: bright
+              ? AppDesign.chipBlueFill
+              : readOnly || !enabled
               ? AppDesign.headerTint
               : AppDesign.fieldFill,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 11,
           ),
-          enabledBorder: border(borderColor, highlight ? 1.5 : 1),
-          disabledBorder: border(AppDesign.fieldBorder),
+          enabledBorder: border(borderColor, highlight || bright ? 1.5 : 1),
+          disabledBorder: border(bright ? AppDesign.accent : AppDesign.fieldBorder),
           focusedBorder: border(AppDesign.blue, 1.5),
           border: border(borderColor),
         ),
@@ -222,6 +242,7 @@ class QtyStepper extends StatefulWidget {
   final double fieldWidth;
   final Key? fieldKey;
   final String? hint;
+  final bool autofocus;
 
   const QtyStepper({
     super.key,
@@ -233,6 +254,7 @@ class QtyStepper extends StatefulWidget {
     this.fieldWidth = 74,
     this.fieldKey,
     this.hint,
+    this.autofocus = false,
   });
 
   @override
@@ -241,6 +263,12 @@ class QtyStepper extends StatefulWidget {
 
 class _QtyStepperState extends State<QtyStepper> {
   late final FocusNode _focusNode = FocusNode()..addListener(_onFocus);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autofocus) _focusNode.requestFocus();
+  }
 
   int get min => widget.min;
   int get max => widget.max;
@@ -333,7 +361,12 @@ class _QtyStepperState extends State<QtyStepper> {
                 );
               }
               final parsed = MoneyUtils.stringToMilliunits(current.trim());
-              if (parsed == null) return;
+              // An emptied box is no quantity: the page must not go on with
+              // the number that stood there.
+              if (parsed == null) {
+                widget.onChanged(min);
+                return;
+              }
               if (parsed > max || parsed < min) {
                 _set(parsed);
                 return;
@@ -386,17 +419,31 @@ class KitSelect<T> extends StatelessWidget {
       if (o.value == value) selected = o;
     }
     final enabled = onChanged != null && options.isNotEmpty;
-    return PopupMenuButton<T>(
-      enabled: enabled,
-      tooltip: '',
-      position: PopupMenuPosition.under,
+    // As wide as the box and right under it; PopupMenuButton is only as wide
+    // as its longest line.
+    Future<void> open(BuildContext boxContext) async {
+      final box = boxContext.findRenderObject()! as RenderBox;
+      final overlay =
+          Navigator.of(boxContext).overlay!.context.findRenderObject()!
+              as RenderBox;
+      final at = box.localToGlobal(Offset.zero, ancestor: overlay);
+      final width = box.size.width;
+      final picked = await showMenu<T>(
+        context: boxContext,
+        constraints: BoxConstraints(
+          minWidth: width,
+          maxWidth: width < 280 ? 280 : width,
+        ),
+        position: RelativeRect.fromRect(
+          (at + Offset(0, box.size.height + 4)) & Size(width, 0),
+          Offset.zero & overlay.size,
+        ),
       color: AppDesign.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: AppDesign.cardBorder),
       ),
-      onSelected: (v) => onChanged?.call(v),
-      itemBuilder: (_) => [
+        items: [
         for (final o in options)
           PopupMenuItem<T>(
             value: o.value,
@@ -427,7 +474,17 @@ class KitSelect<T> extends StatelessWidget {
               ],
             ),
           ),
-      ],
+        ],
+      );
+      if (picked != null && boxContext.mounted) onChanged?.call(picked);
+    }
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: Builder(builder: (boxContext) => InkWell(
+      onTap: enabled ? () => open(boxContext) : null,
+      borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
       child: Container(
         height: height,
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -461,7 +518,7 @@ class KitSelect<T> extends StatelessWidget {
           ],
         ),
       ),
-    );
+    )));
   }
 }
 
@@ -514,18 +571,20 @@ class SummaryRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            child: Align(
               alignment: Alignment.centerRight,
-              child: Text(
-                value,
-                textAlign: TextAlign.right,
-                softWrap: false,
-                maxLines: 1,
-                style: AppDesign.data(
-                  fontSize: big ? 24 : 13.5,
-                  weight: big || bold ? FontWeight.w700 : FontWeight.w600,
-                  color: color,
+              heightFactor: 1,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  softWrap: false,
+                  maxLines: 1,
+                  style: AppDesign.data(
+                    fontSize: big ? 24 : 13.5,
+                    weight: big || bold ? FontWeight.w700 : FontWeight.w600,
+                    color: color,
+                  ),
                 ),
               ),
             ),
@@ -663,6 +722,15 @@ class TopBarPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The same button, moved from the header to the bottom of a phone page.
+    if (context.findAncestorWidgetOfExactType<PhoneActionBar>() != null) {
+      return BusyButton(
+        label: label,
+        icon: icon,
+        big: true,
+        onPressed: onTap == null ? null : () async => onTap!(),
+      );
+    }
     return Semantics(
       button: onTap != null,
       label: label,
@@ -705,7 +773,7 @@ class TopBarPill extends StatelessWidget {
 /// "17 Dec 2026".
 String formatDayShort(DateTime day) => formatDayShortCore(day);
 
-/// Two-pane editor layout (Round 3): the main column on the left and the
+/// Two-pane editor layout: the main column on the left and the
 /// summary panel (totals + main buttons) on the right at ≥ 900 px; below
 /// that the panel stacks under the content, and on phones (< 600 px) the
 /// [bottomBar] replaces it (U10).
@@ -713,6 +781,9 @@ class EditorLayout extends StatelessWidget {
   final List<Widget> main;
   final List<Widget> side;
   final Widget? bottomBar;
+
+  /// Phone with a [bottomBar]: the parts of [side] still needed there.
+  final List<Widget> phoneSide;
   final double sideWidth;
 
   const EditorLayout({
@@ -720,6 +791,7 @@ class EditorLayout extends StatelessWidget {
     required this.main,
     required this.side,
     this.bottomBar,
+    this.phoneSide = const [],
     this.sideWidth = 320,
   });
 
@@ -767,7 +839,7 @@ class EditorLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: spaced([
               ...main,
-              if (!phone || bottomBar == null) ...side,
+              if (!phone || bottomBar == null) ...side else ...phoneSide,
             ]),
           ),
         );
@@ -797,55 +869,43 @@ class EditorBottomBar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        border: Border(top: BorderSide(color: AppDesign.cardBorder)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        14,
-        10,
-        14,
-        10 + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  caption,
-                  style: TextStyle(
-                    color: AppDesign.textMuted,
-                    fontSize: 11.5,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-                Text(
-                  value,
-                  style: AppDesign.data(
-                    fontSize: 18,
-                    weight: FontWeight.w700,
-                    color: AppDesign.amountGreen,
-                  ),
-                ),
-              ],
+  Widget build(BuildContext context) => PhoneActionBar(
+    [button],
+    summary: Row(
+      children: [
+        Expanded(
+          child: Text(
+            caption,
+            style: AppDesign.body(
+              color: AppDesign.textSecondary,
+              fontSize: 13,
             ),
           ),
-          const SizedBox(width: 12),
-          Flexible(child: button),
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: AppDesign.data(
+                fontSize: 20,
+                weight: FontWeight.w700,
+                color: AppDesign.textStrong,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Shared dialog chrome for every round-3 dialog: title (+ badge), body,
 /// hairline, right-aligned buttons.
 class KitDialog extends StatelessWidget {
+  final double maxWidth;
   final String title;
   final Widget? badge;
   final List<Widget> body;
@@ -855,17 +915,109 @@ class KitDialog extends StatelessWidget {
     super.key,
     required this.title,
     this.badge,
+    this.maxWidth = 400,
     required this.body,
     required this.actions,
   });
 
+  /// Phone: a sheet from the bottom, its buttons as wide as the sheet.
+  Widget _sheet(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      top: MediaQuery.paddingOf(context).top + 24,
+      bottom: MediaQuery.viewInsetsOf(context).bottom,
+    ),
+    child: Align(
+      alignment: Alignment.bottomCenter,
+      child: Material(
+        color: AppDesign.card,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                decoration: BoxDecoration(
+                  color: AppDesign.fieldBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ),
+                  ?badge,
+                  IconButton(
+                    tooltip: 'Close this',
+                    icon: Icon(
+                      Icons.close,
+                      size: 22,
+                      color: AppDesign.textStrong,
+                    ),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: body,
+                ),
+              ),
+            ),
+            if (actions.length == 2)
+              PhoneActionBar(actions)
+            else
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  10,
+                  16,
+                  10 + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: actions.length == 1
+                    ? actions.single
+                    : Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: actions,
+                      ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) return _sheet(context);
     return Dialog(
       backgroundColor: AppDesign.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -891,6 +1043,16 @@ class KitDialog extends StatelessWidget {
                           ),
                         ),
                         ?badge,
+                        if (actions.isEmpty)
+                          IconButton(
+                            tooltip: 'Close this',
+                            icon: Icon(
+                              Icons.close,
+                              size: 22,
+                              color: AppDesign.textStrong,
+                            ),
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -899,8 +1061,8 @@ class KitDialog extends StatelessWidget {
                 ),
               ),
             ),
-            Divider(height: 1, color: AppDesign.hairline),
-            Padding(
+            if (actions.isNotEmpty) Divider(height: 1, color: AppDesign.hairline),
+            if (actions.isNotEmpty) Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               // Narrow phones: let the action buttons wrap instead of
               // overflowing the dialog.
@@ -925,7 +1087,7 @@ class KitDialog extends StatelessWidget {
 }
 
 /// White KPI tile with a coloured letter badge, label, big value and an
-/// optional caption (mockups 16, 17, 31).
+/// optional caption.
 class KpiLetterTile extends StatelessWidget {
   final String letter;
   final String label;
@@ -946,6 +1108,15 @@ class KpiLetterTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneRow(
+        label,
+        plain: true,
+        value: value,
+        sub: caption,
+        valueColor: valueColor,
+      );
+    }
     final (fill, text) = StatusChip.colorsFor(tone);
     return Container(
       constraints: const BoxConstraints(minHeight: 112),
@@ -958,7 +1129,6 @@ class KpiLetterTile extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Row(
             children: [

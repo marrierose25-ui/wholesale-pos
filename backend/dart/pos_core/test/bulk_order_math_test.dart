@@ -52,6 +52,36 @@ void main() {
         createdAt: t0,
       );
 
+  test('paid parts are derived from this faktur', () {
+    BulkOrder make(int paid, {bool moved = false, bool cancelled = false}) =>
+        BulkOrder(
+          id: 'O1', customerId: 'C1', storeId: 'S1', createdBy: 'u1',
+          createdAt: t0, updatedAt: t0, frontBalance: 20600,
+          status: cancelled ? 'CANCELLED' : 'OPEN',
+          restMovedAt: moved ? t0 : null,
+          lines: [line(qty: 1000, price: 910000, workers: 2600)],
+          payments: [
+            BulkOrderPayment(
+              id: 'P1', orderId: 'O1', kind: 'PAYMENT', method: 'CASH',
+              amountMinorUnits: paid, itemsPartMinorUnits: paid,
+              workersPartMinorUnits: 0, createdBy: 'u1', createdAt: t0,
+            ),
+          ],
+        );
+    final first = make(900000).totals;
+    expect(first.grandTotal, 933200);
+    expect(first.itemsPaid, 900000);
+    expect(first.workersPaid, 0);
+    expect(first.frontPaid, 0);
+    expect(first.balance, 33200);
+    final second = make(920000).totals;
+    expect(second.itemsPaid, 910000);
+    expect(second.workersPaid, 2600);
+    expect(second.frontPaid, 7400);
+    expect(make(920000, moved: true).balance, 0);
+    expect(make(0, cancelled: true).totals.frontTotal, 0);
+  });
+
   test('multi-unit line: carton factor scales stock qty, totals stay billed', () {
     // 2 cartons (factor 12 pieces) at 100,000 minor per carton.
     final l = line(qty: 2000, factor: 12000, price: 100000);
@@ -137,8 +167,9 @@ void main() {
     expect(paid.id, 'O1');
     final totals = BulkOrderMath.totals(edited);
     final refund = BulkOrderMath.refundNeeded(totals);
-    expect(refund.itemsRefund, 0);
-    expect(refund.workersRefund, 20000);
+    // E1. Paid parts are derived from the current totals.
+    expect(totals.overpaid, 20000);
+    expect(refund, 20000);
   });
 
   test('refund needed after cancel of a paid line', () {
@@ -167,8 +198,7 @@ void main() {
     final totals = BulkOrderMath.totals(o);
     expect(totals.itemsTotal, 0);
     final refund = BulkOrderMath.refundNeeded(totals);
-    expect(refund.itemsRefund, 200000);
-    expect(refund.workersRefund, 0);
+    expect(refund, 200000);
   });
 
   test('taken/untaken and fulfilment across partial takes', () {
@@ -204,7 +234,7 @@ void main() {
       updatedAt: t0,
       lines: [line()],
     );
-    expect(o.numberLabel, 'F-ABCDEF'); // Round 5: C1 M1
+    expect(o.numberLabel, 'F-ABCDEF'); // C1 M1
     expect(BulkOrderMath.paymentStatus(o.totals), 'UNPAID');
     final numbered = BulkOrder(
       id: 'x',
@@ -215,7 +245,7 @@ void main() {
       createdAt: t0,
       updatedAt: t0,
     );
-    expect(numbered.numberLabel, 'F-00012'); // Round 5: C1
+    expect(numbered.numberLabel, 'F-00012');
   });
 
   test('lineCost uses smallest-unit qty at cost_mm', () {
@@ -225,5 +255,62 @@ void main() {
     // smallest qty 24000 milli = 24 units * 500 = 12000 minor.
     expect(BulkOrderMath.lineCost(l), 12000);
     expect(BulkOrderMath.lineCost(line()), isNull);
+  });
+
+  test('itemsTender splits the goods into cash, bank and still owed', () {
+    final at = DateTime.utc(2026, 12, 25);
+    // Goods 1000, workers 100.
+    BulkOrder faktur(List<(String kind, String method, int amount)> payments) =>
+        BulkOrder(
+          id: 'F',
+          customerId: 'C',
+          storeId: 'S',
+          createdBy: 'o',
+          createdAt: at,
+          updatedAt: at,
+          lines: [
+            BulkOrderLine(
+              id: 'L',
+              orderId: 'F',
+              lineNo: 1,
+              productId: 'P',
+              productNameSnapshot: 'sugar',
+              quantityMilliunits: 1000,
+              listPriceMinorUnits: 1000,
+              unitPriceMinorUnits: 1000,
+              workersPriceMinorUnits: 100,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ],
+          payments: [
+            for (final (i, (kind, method, amount)) in payments.indexed)
+              BulkOrderPayment(
+                id: '$i',
+                orderId: 'F',
+                kind: kind,
+                method: method,
+                amountMinorUnits: amount,
+                itemsPartMinorUnits: amount,
+                workersPartMinorUnits: 0,
+                createdBy: 'o',
+                createdAt: at,
+              ),
+          ],
+        );
+    expect(BulkOrderMath.itemsTender(faktur([])), (cash: 0, bank: 0, loan: 1000));
+    expect(
+      BulkOrderMath.itemsTender(
+        faktur([('PAYMENT', 'CASH', 300), ('PAYMENT', 'BANK', 400), ('REFUND', 'CASH', 100)]),
+      ),
+      (cash: 200, bank: 400, loan: 400),
+    );
+    // Fully paid: the workers' 100 is not part of the goods.
+    expect(
+      BulkOrderMath.itemsTender(
+        faktur([('PAYMENT', 'CASH', 550), ('PAYMENT', 'BANK', 550)]),
+      ),
+      (cash: 500, bank: 500, loan: 0),
+    );
   });
 }

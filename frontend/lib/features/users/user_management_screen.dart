@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend, kDefaultStaffPermissions;
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
@@ -265,23 +266,23 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mainButton = TopBarPill(
+      key: const ValueKey('users_add'),
+      icon: CupertinoIcons.person_badge_plus,
+      label: 'Add user',
+      onTap: _showAddUserDialog,
+    );
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Users',
         showBack: Navigator.of(context).canPop(),
         actions: [
-          TopBarPill(
-            key: const ValueKey('users_add'),
-            icon: CupertinoIcons.person_badge_plus,
-            label: 'Add user',
-            onTap: _showAddUserDialog,
-          ),
-          MoreMenu(
-            items: [MoreMenuItem(label: 'Refresh', onTap: _loadUsers)],
-          ),
+          if (!isPhone(context)) mainButton,
+          RefreshButton(onRefresh: _loadUsers),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: _isLoading
           ? const Center(child: CupertinoActivityIndicator())
           : _error != null
@@ -332,7 +333,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   Widget _userCard(User u, {required bool selected}) {
     final isSelf = u.id == widget.currentUser.id;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 10),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -355,7 +356,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
               );
             }
           },
-          child: Container(
+          child: CardBox(
             padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
             decoration: BoxDecoration(
               color: AppDesign.card,
@@ -380,7 +381,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: Text(
-                    u.username.isEmpty ? '?' : u.username[0].toUpperCase(),
+                    u.username.isEmpty ? '?' : u.username.characters.first.toUpperCase(),
                     style: TextStyle(
                       color: u.role == 'OWNER'
                           ? const Color(0xFF7C3AED)
@@ -566,7 +567,6 @@ class _FeatureToggle extends StatelessWidget {
             Switch(
               value: value,
               onChanged: enabled ? onChanged : null,
-              activeThumbColor: AppDesign.accent,
             ),
           ],
         ),
@@ -655,6 +655,8 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         width: 360,
         height: 480,
         child: SingleChildScrollView(
+          // Room for the first box's floating label.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -684,6 +686,13 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                   labelText: 'Confirm Password',
                 ),
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: const TextStyle(color: AppTheme.danger, fontSize: 13),
+                ),
+              ],
               const SizedBox(height: 8),
               CheckboxListTile(
                 dense: true,
@@ -719,13 +728,6 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                     style: TextStyle(color: AppDesign.textLo, fontSize: 12),
                   ),
                 ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: const TextStyle(color: AppTheme.danger, fontSize: 13),
-                ),
-              ],
             ],
           ),
         ),
@@ -866,6 +868,7 @@ class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text('Reset Password for ${widget.username}'),
       content: SizedBox(
         width: 360,
@@ -981,6 +984,7 @@ class _EditPhoneDialogState extends State<_EditPhoneDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Change Phone Number'),
       content: SizedBox(
         width: 360,

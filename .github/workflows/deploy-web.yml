@@ -1,11 +1,8 @@
 name: Deploy Web (Cloudflare Pages)
 
-# Replaces the old Vercel publish path. Cloudflare Pages re-points the stable
-# production domain (https://aymen-pos.pages.dev) at the newest deploy of the
-# `main` branch on every upload, so there is none of the alias-drift-to-404
-# failure the hand-pinned *.vercel.app alias kept hitting (see deploy_web.ps1's
-# original rationale). Pushes and merges to `main` do not deploy. Production publication is manual-only
-# through `workflow_dispatch`, with an explicit confirmation input.
+# Publishes the browser version by hand only: `workflow_dispatch` with an
+# explicit yes. Pushes and merges to `main` do not deploy. Cloudflare Pages
+# serves the newest deploy of `main` at https://aymen-pos.pages.dev.
 #
 # ONE-TIME SETUP (GitHub -> repo Settings -> Secrets and variables -> Actions):
 #   * Secret  CLOUDFLARE_API_TOKEN  — a Cloudflare API token with the "Edit

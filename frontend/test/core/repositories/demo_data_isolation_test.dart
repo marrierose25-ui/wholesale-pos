@@ -50,7 +50,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     sales = SqfliteSaleRepository(db);
     shifts = SqfliteShiftRepository(db);
@@ -63,7 +63,7 @@ void main() {
       'demo',
       'CASHIER',
       isDemo: true,
-      permissions: ['pos'],
+      permissions: ['pos', 'register'],
     );
     await db.insert('devices', {
       'id': 'device-1',

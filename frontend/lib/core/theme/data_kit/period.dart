@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import '../../utils/date_formatter.dart';
 
-/// The six presets offered by the shared [PeriodButton] (Task 3.1).
+/// The six presets offered by the shared [PeriodButton].
 enum DataPeriodPreset {
   today('Today'),
   yesterday('Yesterday'),
@@ -17,7 +17,7 @@ enum DataPeriodPreset {
   final String label;
 }
 
-/// One shared period for every tab on a screen (Task 3.1).
+/// One shared period for every tab on a screen.
 ///
 /// Ranges are local business days: each boundary is local midnight, the end is
 /// exclusive (the start of the day after the last included day), and weeks

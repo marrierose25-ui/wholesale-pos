@@ -103,7 +103,7 @@ void main() {
     });
 
     test('phone prefers the gateway even when a secret is baked in', () {
-      // The whole point of Phase 18: no distributable uses the secret path.
+      // The whole point of no distributable uses the secret path.
       final backend = SyncGatewayBackend.selectBackend(
         gatewayUrl: gateway,
         secretUrl: 'https://example.supabase.co',

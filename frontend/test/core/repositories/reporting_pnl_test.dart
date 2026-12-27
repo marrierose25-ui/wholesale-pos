@@ -4,7 +4,7 @@ import 'package:pos_core/reporting.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Task 2.1 — F4 core reporting on the native engine.
+/// Core reporting on the native engine.
 ///
 /// One hand-computed fixture of sales, header discounts, a void, a pre-tracking
 /// sale, stock losses, a transfer and a sourced adjustment. The same fixture
@@ -397,7 +397,7 @@ void main() {
     await stock('si4', 'store-b', 'p2', 1000);
     await stock('si5', 'store-a', 'p2', 9999, deletedAt: now);
 
-    // Schema v45 seeds this once at create time; the fixture rewrites it so
+    // The database seeds this once at create time; the fixture rewrites it so
     // the pre-tracking sale has a known boundary.
     await db.insert('settings', {
       'key': 'profit_tracking_started_at',

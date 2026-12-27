@@ -27,9 +27,9 @@ void main() {
 
   group('minorUnitsToString', () {
     test('formats without floating point drift', () {
-      expect(MoneyUtils.minorUnitsToString(0), '0.00');
+      expect(MoneyUtils.minorUnitsToString(0), '0');
       expect(MoneyUtils.minorUnitsToString(5), '0.05');
-      expect(MoneyUtils.minorUnitsToString(100), '1.00');
+      expect(MoneyUtils.minorUnitsToString(100), '1');
       expect(MoneyUtils.minorUnitsToString(123456), '1234.56');
       expect(MoneyUtils.minorUnitsToString(-12345), '-123.45');
     });
@@ -37,7 +37,7 @@ void main() {
 
   group('formatBr', () {
     test('formats amounts as birr with thousands grouping', () {
-      expect(MoneyUtils.formatBr(0), '0.00 Br');
+      expect(MoneyUtils.formatBr(0), '0 Br');
       expect(MoneyUtils.formatBr(5), '0.05 Br');
       expect(MoneyUtils.formatBr(125050), '1,250.50 Br');
       expect(MoneyUtils.formatBr(123456789), '1,234,567.89 Br');

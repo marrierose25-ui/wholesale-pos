@@ -1,4 +1,4 @@
-/// Shared pickers (Round 3, D1): the customer type-ahead and the POS-style
+/// Shared pickers: the customer type-ahead and the POS-style
 /// item search row every editor table ends with.
 library;
 

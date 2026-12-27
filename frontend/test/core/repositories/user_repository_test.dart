@@ -357,6 +357,10 @@ void main() {
       after = await repository.getById(staff.id);
       expect(after!.permissions, ['pos']);
 
+      await repository.setUserPermissions(staff.id, kFeatureOrder);
+      after = await repository.getById(staff.id);
+      expect(after!.permissions, kFeatureOrder);
+
       // Owner rows bypass ticks — editing their permissions is rejected.
       await expectLater(
         repository.setUserPermissions(owner.id, ['pos']),

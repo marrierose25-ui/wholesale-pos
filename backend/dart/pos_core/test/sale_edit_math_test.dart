@@ -41,4 +41,49 @@ void main() {
     expect(deltas.bank, -2000);
     expect(deltas.loan, 3000);
   });
+
+  test('a refund comes off its own kind, then the other, then is owed', () {
+    for (final (old, amount, way, left, given, owed) in [
+      ((500, 300, 0), 200, RefundWay.cash, (300, 300, 0), (200, 0), 0),
+      ((100, 300, 0), 200, RefundWay.cash, (0, 200, 0), (200, 0), 0),
+      ((500, 0, 0), 200, const RefundWay('BANK'), (300, 0, 0), (0, 200), 0),
+      ((0, 0, 900), 200, RefundWay.cash, (0, 0, 700), (200, 0), 200),
+      ((0, 0, 900), 200, RefundWay.offLoan, (0, 0, 700), (0, 0), 0),
+      (
+        (50, 60, 390),
+        200,
+        const RefundWay('BOTH', cashMinor: 120),
+        (0, 0, 300),
+        (120, 80),
+        90,
+      ),
+      // A cash part above the refund is only the refund.
+      (
+        (500, 0, 0),
+        200,
+        const RefundWay('BOTH', cashMinor: 900),
+        (300, 0, 0),
+        (200, 0),
+        0,
+      ),
+    ]) {
+      final r = SaleEditMath.afterRefund(
+        SalePaymentSplit(cash: old.$1, bank: old.$2, loan: old.$3),
+        amount,
+        way,
+      );
+      expect((r.left.cash, r.left.bank, r.left.loan), left);
+      expect((r.cash, r.bank), given);
+      expect(r.owedAgain, owed);
+      expect(r.left.total, old.$1 + old.$2 + old.$3 - amount);
+    }
+    expect(
+      () => SaleEditMath.afterRefund(
+        const SalePaymentSplit(cash: 900, bank: 0, loan: 100),
+        200,
+        RefundWay.offLoan,
+      ),
+      throwsException,
+    );
+  });
 }

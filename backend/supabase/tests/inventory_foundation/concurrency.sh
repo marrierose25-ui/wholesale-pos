@@ -83,7 +83,7 @@ fi
 if [ $RC_DEL -eq 0 ]; then
   echo "FAIL A: delete succeeded despite committed stock" >&2; exit 1
 fi
-grep -q "still has inventory" /tmp/rc_a_del.out || {
+grep -q "still has stock" /tmp/rc_a_del.out || {
   echo "FAIL A: delete failed for the wrong reason" >&2
   cat /tmp/rc_a_del.out >&2; exit 1; }
 S=$($PSQL -c "SELECT count(*) FROM stores WHERE id='st-rc-a' AND deleted_at IS NULL")
@@ -193,7 +193,7 @@ tomb_payload() { # $1=store name (entity_id is the store id)
   printf '{"store":{"name":"%s","created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-02T00:00:00Z","deleted_at":"2027-01-02T00:00:00Z"}}' "$1"
 }
 
-echo "== C: sync_apply — inventory applies first, tombstone waits then defers =="
+echo "== C: sync_apply — inventory applies first, tombstone waits then is refused =="
 # Only the inventory row is pending when session A scans.
 stage store_inventory si-race-c "$(si_payload st-sync-a p-sync-a)"
 $PSQL > /tmp/rc_c_si.out 2>/tmp/rc_c_si.err <<'SQL' &
@@ -222,13 +222,13 @@ S=$($PSQL -c "SELECT count(*) FROM stores WHERE id='st-sync-a' AND deleted_at IS
 [ "$S" = "1" ] || { echo "FAIL C: store deleted despite live inventory" >&2; exit 1; }
 I=$($PSQL -c "SELECT count(*) FROM store_inventory WHERE store_id='st-sync-a' AND deleted_at IS NULL")
 [ "$I" = "1" ] || { echo "FAIL C: committed inventory missing, count=$I" >&2; exit 1; }
-M=$($PSQL -c "SELECT count(*) FROM sync_mirror WHERE customer_id='$CUST' AND entity_type='store' AND entity_id='st-sync-a' AND apply_status='PENDING' AND apply_error LIKE 'DEFERRED:%'")
-[ "$M" = "1" ] || { echo "FAIL C: tombstone not deferred, mirror state wrong" >&2
+M=$($PSQL -c "SELECT count(*) FROM sync_mirror WHERE customer_id='$CUST' AND entity_type='store' AND entity_id='st-sync-a' AND apply_status='REJECTED' AND apply_error LIKE '%still has stock%'")
+[ "$M" = "1" ] || { echo "FAIL C: tombstone not refused, mirror state wrong" >&2
   $PSQL -c "SELECT apply_status, apply_error FROM sync_mirror WHERE entity_id='st-sync-a'" >&2
   exit 1; }
-echo "PASS C: tombstone waited on the store lock, then deferred; store+stock intact"
+echo "PASS C: tombstone waited on the store lock, then was refused; store+stock intact"
 
-echo "== D: sync_apply — tombstone applies first, inventory waits then defers =="
+echo "== D: sync_apply — tombstone applies first, goods that arrive bring the store back =="
 # Only the tombstone is pending when session A scans.
 stage store st-sync-b "$(tomb_payload 'Sync Race B')"
 $PSQL > /tmp/rc_d_st.out 2>/tmp/rc_d_st.err <<'SQL' &
@@ -239,8 +239,8 @@ COMMIT;
 SQL
 P_ST=$!
 sleep 1
-# Stage the inventory row mid-race: session B must WAIT on the store lock,
-# then observe deleted_at IS NULL no longer matches and defer.
+# Stage the inventory row mid-race: session B must WAIT on the store lock. The
+# goods are real, so with this pass or the next one the store is back.
 stage store_inventory si-race-d "$(si_payload st-sync-b p-sync-b)"
 $PSQL > /tmp/rc_d_si.out 2>/tmp/rc_d_si.err <<'SQL' &
 BEGIN;
@@ -253,14 +253,11 @@ wait $P_ST || RC_ST=$?
 wait $P_SI || RC_SI=$?
 [ $RC_ST -eq 0 ] || { echo "FAIL D: tombstone apply errored" >&2; cat /tmp/rc_d_st.err >&2; exit 1; }
 [ $RC_SI -eq 0 ] || { echo "FAIL D: inventory apply errored" >&2; cat /tmp/rc_d_si.err >&2; exit 1; }
-S=$($PSQL -c "SELECT count(*) FROM stores WHERE id='st-sync-b' AND deleted_at IS NOT NULL")
-[ "$S" = "1" ] || { echo "FAIL D: store tombstone missing" >&2; exit 1; }
+$PSQL -c "SELECT public.pos_sync_apply('$CUST', 500, 'fp-rc')" > /dev/null
+S=$($PSQL -c "SELECT count(*) FROM stores WHERE id='st-sync-b' AND deleted_at IS NULL")
+[ "$S" = "1" ] || { echo "FAIL D: goods arrived but the store stayed deleted" >&2; exit 1; }
 I=$($PSQL -c "SELECT count(*) FROM store_inventory WHERE store_id='st-sync-b' AND deleted_at IS NULL")
-[ "$I" = "0" ] || { echo "FAIL D: live inventory on deleted store, count=$I" >&2; exit 1; }
-M=$($PSQL -c "SELECT count(*) FROM sync_mirror WHERE customer_id='$CUST' AND entity_type='store_inventory' AND entity_id='si-race-d' AND apply_status='PENDING' AND apply_error LIKE 'DEFERRED:%'")
-[ "$M" = "1" ] || { echo "FAIL D: inventory not deferred, mirror state wrong" >&2
-  $PSQL -c "SELECT apply_status, apply_error FROM sync_mirror WHERE entity_id='si-race-d'" >&2
-  exit 1; }
-echo "PASS D: inventory waited on the store lock, then deferred; deleted store has no live stock"
+[ "$I" = "1" ] || { echo "FAIL D: the goods are missing, count=$I" >&2; exit 1; }
+echo "PASS D: inventory waited on the store lock, then the store came back with its goods"
 
 echo "inventory_concurrency_test: ALL PASSED"

@@ -1,5 +1,6 @@
 import type { Ctx } from "../../shared/types.ts";
 import {
+  allRows,
   audit,
   demoUserIds,
   excludeDemoRows,
@@ -7,6 +8,7 @@ import {
   json,
   MAX_PAGE,
   pageLimit,
+  pageRange,
   pendingSaleIds,
   rpcFailure,
   str,
@@ -14,7 +16,10 @@ import {
   usernamesById,
 } from "../../shared/helpers.ts";
 
-import { createAutoPicklistForSale } from "./auto_picklist.ts";
+import {
+  createAutoPicklistForSale,
+  fitPicklistsToSale,
+} from "./auto_picklist.ts";
 
 export { shopDay } from "../../shared/helpers.ts";
 
@@ -30,6 +35,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     {
       method: "BANK",
       amount_minor_units: Number(body?.payments?.bank ?? 0),
+      bank_name: body?.payments?.bank_name ?? null,
     },
     {
       method: "LOAN",
@@ -43,7 +49,9 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     note: body?.note ?? null,
     lines: Array.isArray(body?.lines) ? body.lines : [],
     payments,
+    refund: refundOf(body),
     actor: ctx.userId,
+    live: true,
   };
   const { error } = await db.rpc("pos_sale_edit_apply_core", {
     p_customer: ctx.customerId,
@@ -51,6 +59,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     p_payload: payload,
   });
   if (error) return rpcFailure(error.message);
+  await fitPicklistsToSale(db, ctx, payload.sale_id);
   return json({ ok: true });
 }
 
@@ -84,9 +93,28 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       }
     }
   }
-  // F1 collect-later checkout. The RPC recomputes and validates every line;
+  // Collect-later checkout. The RPC recomputes and validates every line;
   // the API only checks the envelope shape, as it does for payments.
   const collectLater = sale.collect_later === true || sale.collect_later === 1;
+  if (sale.customer_id === "giveaway") {
+    if (collectLater || !str(items[0]?.notes).trim()) {
+      return json({
+        ok: false,
+        error: "Home/Giveaway needs a reason, and no loan or ቀሪ እቃ.",
+      }, 400);
+    }
+  } else if (
+    items.some((i: any) =>
+      Number(
+        i.unit_price_minor_units ?? i.unit_price_snapshot_minor_units ?? 0,
+      ) === 0
+    )
+  ) {
+    return json({
+      ok: false,
+      error: "Only Home/Giveaway can have a zero price.",
+    }, 400);
+  }
   const initialPickups = collectLater && Array.isArray(body.initial_pickups)
     ? body.initial_pickups
     : [];
@@ -97,10 +125,10 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       !Number.isFinite(Number(pickup.quantity_milliunits)) ||
       Number(pickup.quantity_milliunits) <= 0
     ) {
-      return json({ ok: false, error: "Invalid initial pickup." }, 400);
+      return json({ ok: false, error: "Invalid initial ቀሪ እቃ quantity." }, 400);
     }
   }
-  // Round 5 B1: Berari (walk-in) pays in full; never on credit.
+  // Berari (walk-in) pays in full; never on credit.
   const customerId = sale.customer_id == null ? "" : str(sale.customer_id);
   let loanMinor = 0;
   if (payments !== null && payments.length > 0) {
@@ -112,11 +140,13 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   } else if (payment === "LOAN") {
     loanMinor = Number(sale.total_minor_units ?? 0);
   }
-  if (loanMinor > 0 && customerId === "walk-in") {
+  if (
+    loanMinor > 0 && (customerId === "walk-in" || customerId === "giveaway")
+  ) {
     return json({
       ok: false,
       error:
-        "Berari pays in full. Pick a saved customer to leave money on credit.",
+        "Berari pays in full. Pick a saved customer to leave money on loan.",
     }, 400);
   }
   const { data, error } = await db.rpc("pos_create_sale", {
@@ -174,7 +204,7 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
 }
 
 /**
- * WEB-01: after a timed-out insert_sale the till cannot tell whether the
+ * After a timed-out insert_sale the till cannot tell whether the
  * server committed. It asks once by the sale id it sent; the answer says only
  * whether that sale exists (id, receipt, status), so a till with just the
  * `pos` tick learns nothing beyond the sale it just tried to record.
@@ -192,17 +222,31 @@ export async function getSale(db: any, ctx: Ctx, body: any) {
   if (error) return rpcFailure(error.message);
   const row = Array.isArray(data) ? data[0] : null;
   if (!row) return json({ ok: true, found: false });
+  const { data: refundRows, error: refundError } = await db.from("sale_pickups")
+    .select("refund_method, refund_minor_units")
+    .eq("customer_id", ctx.customerId).eq("sale_id", saleId).eq(
+      "kind",
+      "CANCEL",
+    );
+  if (refundError) return rpcFailure(refundError.message);
+  const pickup_refunds: Record<string, number> = {};
+  for (const refund of refundRows ?? []) {
+    pickup_refunds[refund.refund_method ?? "CASH"] =
+      (pickup_refunds[refund.refund_method ?? "CASH"] ?? 0) +
+      Number(refund.refund_minor_units ?? 0);
+  }
   return json({
     ok: true,
     found: true,
     id: row.id,
     receipt_number: row.receipt_number,
     status: row.status,
+    pickup_refunds,
   });
 }
 
 /**
- * R3: the immutable edit history of one sale for the Changes tab. Only the
+ * The immutable edit history of one sale for the Changes tab. Only the
  * owner or the sale's own cashier may read it; the tenant always comes from
  * the JWT. `edited_by_name` mirrors the local query's join on users.username.
  */
@@ -239,10 +283,10 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   let q = db.from("sales").select("*")
     .eq("customer_id", ctx.customerId).order("created_at", {
       ascending: false,
-    });
+    }).order("id");
   if (body.status && body.status !== "ALL") q = q.eq("status", body.status);
   // Exact-id lookup for the sync reconciler's authoritative-state checks
-  // (Stage 4.1.1): tenant-scoped like every other read here.
+  //: tenant-scoped like every other read here.
   const saleId = str(body.sale_id);
   if (saleId) q = q.eq("id", saleId);
   if (body.period_start) q = q.gte("created_at", body.period_start);
@@ -265,23 +309,18 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
       .limit(1000);
     if (userErr) throw new Error(userErr.message);
     const userIds = strip(userRows).map((r: any) => r.id);
-    let cashierSaleIds: string[] = [];
-    if (userIds.length) {
-      const { data: cs, error: csErr } = await db.from("sales").select("id")
-        .eq("customer_id", ctx.customerId).in("cashier_id", userIds);
-      if (csErr) throw new Error(csErr.message);
-      cashierSaleIds = strip(cs).map((r: any) => r.id);
-    }
     const matchedIds = Array.from(
-      new Set<string>([
-        ...strip(itemRows).map((r: any) => r.sale_id),
-        ...cashierSaleIds,
-      ]),
+      new Set<string>(strip(itemRows).map((r: any) => r.sale_id)),
     );
     const orParts = [
       `customer_name.ilike.%${esc}%`,
       `void_reason.ilike.%${esc}%`,
     ];
+    if (userIds.length) {
+      orParts.push(
+        `cashier_id.in.(${userIds.map((id: string) => `"${id}"`).join(",")})`,
+      );
+    }
     if (matchedIds.length) {
       const CAPPED = matchedIds.slice(0, 200);
       orParts.push(`id.in.(${CAPPED.map((id) => `"${id}"`).join(",")})`);
@@ -291,9 +330,8 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
       (userRows?.length ?? 0) >= 1000;
   }
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "cashier_id");
-  const limit = pageLimit(body);
-  q = q.limit(limit);
-  const { data, error } = await q;
+  const [from, to, limit] = pageRange(body);
+  const { data, error } = await q.range(from, to);
   if (error) throw new Error(error.message);
   const sales = strip(data);
   await hydrateItems(db, ctx, sales);
@@ -302,6 +340,25 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
     ctx,
     sales.map((s: any) => s.cashier_id),
   );
+  for (let start = 0; start < sales.length; start += 100) {
+    const batch = sales.slice(start, start + 100);
+    const refunds = await allRows(() =>
+      db.from("sale_pickups")
+        .select("sale_id, refund_method, refund_minor_units, id")
+        .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+        .in("sale_id", batch.map((sale: any) => sale.id))
+    );
+    for (const refund of refunds) {
+      const sale = batch.find((candidate: any) =>
+        candidate.id === refund.sale_id
+      );
+      if (!sale) continue;
+      const method = refund.refund_method ?? "CASH";
+      const values = sale.pickup_refunds ?? (sale.pickup_refunds = {});
+      values[method] = (values[method] ?? 0) +
+        Number(refund.refund_minor_units ?? 0);
+    }
+  }
   const pending = await pendingSaleIds(db, ctx, sales.map((s: any) => s.id));
   for (const s of sales) {
     s.cashier_name = names[s.cashier_id] ?? null;
@@ -314,31 +371,47 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   });
 }
 
-// Owner decision 2026-12-13 (migration 20270109): voiding a credit sale the
-// customer already partly repaid refunds the excess. The server refunds only
-// after the caller confirmed: without `refund_confirmed: true` it answers 409
-// REFUND_REQUIRED with the amount, so the UI can ask the owner first.
-async function refundNeedsConfirmation(
-  db: any,
-  ctx: Ctx,
-  saleId: string,
-  body: any,
-): Promise<Response | null> {
-  if (body?.refund_confirmed === true) return null;
-  const { data, error } = await db.rpc("pos_void_refund_amount", {
-    p_customer: ctx.customerId,
-    p_sale_id: saleId,
-  });
-  if (error) throw new Error(error.message);
-  const amount = Number(data ?? 0);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+// How the money goes back, as the RPCs read it. Null when the caller did not
+// say: then a sale whose loan was repaid answers 409 REFUND_REQUIRED.
+function refundOf(body: any) {
+  const r = body?.refund;
+  if (r == null || typeof r !== "object") return null;
+  return {
+    method: str(r.method).toUpperCase() || null,
+    cash_minor_units: Math.trunc(Number(r.cash_minor_units ?? 0)) || 0,
+    bank_name: str(r.bank_name) || null,
+    // A till that voided without a connection tells when.
+    voided_at: str(body?.voided_at) || null,
+  };
+}
+
+// Owner decision 2026-12-13: voiding a credit sale the customer already partly
+// repaid gives the excess back, so the owner has to say how.
+function voidFailure(message: string): Response {
+  const needed = /REFUND_REQUIRED: (\d+)/.exec(message);
+  if (!needed) return rpcFailure(message);
   return json({
     ok: false,
     code: "REFUND_REQUIRED",
-    refund_minor_units: amount,
+    refund_minor_units: Number(needed[1]),
     error:
       "The customer already repaid part of this sale. Confirm the refund to void it.",
   }, 409);
+}
+
+export async function voidRefundAmount(db: any, ctx: Ctx, body: any) {
+  const id = str(body?.id);
+  if (!id) return json({ ok: false, error: "Sale not found." }, 404);
+  const { data: req, error: reqErr } = await db.from("void_requests")
+    .select("sale_id").eq("customer_id", ctx.customerId).eq("id", id)
+    .maybeSingle();
+  if (reqErr) throw new Error(reqErr.message);
+  const { data, error } = await db.rpc("pos_void_refund_amount", {
+    p_customer: ctx.customerId,
+    p_sale_id: String(req?.sale_id ?? id),
+  });
+  if (error) throw new Error(error.message);
+  return json({ ok: true, refund_minor_units: Number(data ?? 0) });
 }
 
 export async function voidSale(db: any, ctx: Ctx, body: any) {
@@ -348,15 +421,14 @@ export async function voidSale(db: any, ctx: Ctx, body: any) {
   }
   const saleId = String(body.sale_id ?? "");
   if (!saleId) return json({ ok: false, error: "Sale not found." }, 404);
-  const needsRefund = await refundNeedsConfirmation(db, ctx, saleId, body);
-  if (needsRefund) return needsRefund;
   const { error } = await db.rpc("pos_void_sale", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
     p_sale_id: saleId,
     p_reason: reason,
+    p_refund: refundOf(body),
   });
-  if (error) return rpcFailure(error.message);
+  if (error) return voidFailure(error.message);
   return json({ ok: true });
 }
 
@@ -381,7 +453,12 @@ export async function requestVoid(db: any, ctx: Ctx, body: any) {
       error: "A void request is already pending for this sale.",
     }, 409);
   }
-  const id = crypto.randomUUID();
+  // The id a till without a connection would give the same question.
+  const { data: asked, error: askedErr } = await db.from("void_requests")
+    .select("id").eq("customer_id", ctx.customerId)
+    .eq("sale_id", String(body.sale_id ?? ""));
+  if (askedErr) throw new Error(askedErr.message);
+  const id = `vr:${body.sale_id}:${(asked ?? []).length}`;
   const ins = await db.from("void_requests").insert({
     id,
     customer_id: ctx.customerId,
@@ -404,14 +481,14 @@ export async function requestVoid(db: any, ctx: Ctx, body: any) {
 
 export async function listVoidRequests(db: any, ctx: Ctx, body: any) {
   const limit = pageLimit(body, MAX_PAGE);
-  // Stage 4.1.1: the sync reconciler verifies authoritative decisions, so a
+  // The sync reconciler verifies authoritative decisions, so a
   // decided request must be readable too. Defaults to PENDING — the approval
   // queue contract is unchanged for existing callers.
   const status = str(body.status).toUpperCase() || "PENDING";
   let q = db.from("void_requests").select("*")
     .eq("customer_id", ctx.customerId).eq("status", status)
     .order("created_at", { ascending: false });
-  // Stage 4.1.2: exact-id lookup for reconciliation verdicts. Bypasses the
+  // Exact-id lookup for reconciliation verdicts. Bypasses the
   // page limit because it is a single-row probe, not a list — and it is
   // still tenant-scoped by the customer_id filter above, so a request id can
   // never select another shop's row.
@@ -456,27 +533,13 @@ export async function decideVoid(
 ) {
   const requestId = String(body.request_id ?? "");
   if (!requestId) return json({ ok: false, error: "Request not found." }, 404);
-  if (decision === "APPROVED") {
-    const { data: req, error: reqErr } = await db.from("void_requests")
-      .select("sale_id").eq("customer_id", ctx.customerId)
-      .eq("id", requestId).maybeSingle();
-    if (reqErr) throw new Error(reqErr.message);
-    if (req?.sale_id) {
-      const needsRefund = await refundNeedsConfirmation(
-        db,
-        ctx,
-        String(req.sale_id),
-        body,
-      );
-      if (needsRefund) return needsRefund;
-    }
-  }
   const fn = decision === "APPROVED" ? "pos_approve_void" : "pos_reject_void";
   const { error } = await db.rpc(fn, {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
     p_request_id: requestId,
+    ...(decision === "APPROVED" ? { p_refund: refundOf(body) } : {}),
   });
-  if (error) return rpcFailure(error.message);
+  if (error) return voidFailure(error.message);
   return json({ ok: true });
 }

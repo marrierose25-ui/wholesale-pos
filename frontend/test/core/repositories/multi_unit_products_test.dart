@@ -180,7 +180,7 @@ void main() {
 
     test('productRepository.update keeps pack units and custom piece price',
         () async {
-      // Mirrors the category-delete rebuild in inventory_screen_new.dart:
+      // Mirrors the category-delete rebuild in inventory_screen.dart:
       // a Product copy must carry packUnits through repo.update or the
       // configuration is silently wiped.
       final products = SqfliteProductRepository(db);

@@ -11,6 +11,7 @@ export 'src/repositories/shop_profile_repository.dart';
 export 'src/repositories/pickup_repository.dart';
 export 'src/repositories/bulk_order_repository.dart';
 export 'src/repositories/shift_repository.dart';
+export 'src/repositories/salesman_repository.dart';
 export 'src/repositories/workers_pay_repository.dart';
 export 'src/repositories/user_repository.dart';
 export 'src/repositories/product_repository.dart';

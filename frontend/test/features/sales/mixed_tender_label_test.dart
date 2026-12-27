@@ -6,14 +6,14 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
-import 'package:wholesale_pos_app/features/sales/sale_details.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_preview_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-// CR-13: a MIXED sale collects two tenders at once and leaves a third on
+// A MIXED sale collects two tenders at once and leaves a third on
 // credit. Labelling it "Cash" tells the owner the till took money it never
 // received and hides the credit part entirely. The shared history label and
-// the Round 3 sale preview's Payments tab must both show the split.
+// the sale preview's Payments tab must both show the split.
 void main() {
   late Database db;
   late SaleRepository sales;
@@ -121,7 +121,7 @@ void main() {
       final sale = mixedSale();
       expect(
         salePaymentLabel(sale),
-        'Cash + Bank + Credit',
+        'Cash + Bank + Loan',
       );
       expect(salePaidBy(sale, 'CASH'), 1000);
       expect(salePaidBy(sale, 'BANK'), 500);
@@ -137,7 +137,7 @@ void main() {
       );
     });
 
-    test('a loan sale still reads as plain Credit', () {
+    test('a loan sale still reads as plain Loan', () {
       expect(
         salePaymentLabel(
           saleWith(
@@ -148,7 +148,7 @@ void main() {
             payments: [pay('LOAN', 900)],
           ),
         ),
-        'Credit',
+        'Loan',
       );
     });
 
@@ -179,11 +179,10 @@ void main() {
             builder: (context) => Scaffold(
               body: Center(
                 child: ElevatedButton(
-                  onPressed: () => showSaleDetails(
-                    context: context,
+                  onPressed: () => openSalePreview(
+                    context,
                     sale: sale,
-                    repository: sales,
-                    currentUser: owner,
+                    deps: SaleScreensDeps(sales: sales, currentUser: owner),
                   ),
                   child: const Text('open'),
                 ),
@@ -207,10 +206,10 @@ void main() {
       await openPayments(tester, mixedSale());
       expect(find.text('Cash'), findsOneWidget);
       expect(find.text('Bank transfer'), findsOneWidget);
-      expect(find.text('Credit'), findsWidgets);
-      expect(find.textContaining('10.00'), findsWidgets);
-      expect(find.textContaining('5.00'), findsWidgets);
-      expect(find.textContaining('3.00'), findsWidgets);
+      expect(find.text('Loan'), findsWidgets);
+      expect(find.textContaining('10'), findsWidgets);
+      expect(find.textContaining('5'), findsWidgets);
+      expect(find.textContaining('3'), findsWidgets);
     });
 
     testWidgets('a cash sale keeps a single row', (tester) async {
@@ -220,7 +219,7 @@ void main() {
       );
       expect(find.text('Cash'), findsOneWidget);
       expect(find.text('Bank transfer'), findsNothing);
-      expect(find.textContaining('7.00'), findsWidgets);
+      expect(find.textContaining('7'), findsWidgets);
     });
 
     testWidgets('a bank sale keeps a single row', (tester) async {
@@ -230,7 +229,7 @@ void main() {
       );
       expect(find.text('Bank transfer'), findsOneWidget);
       expect(find.text('Cash'), findsNothing);
-      expect(find.textContaining('7.00'), findsWidgets);
+      expect(find.textContaining('7'), findsWidgets);
     });
   });
 }

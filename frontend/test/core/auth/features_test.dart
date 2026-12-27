@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart' as contracts;
 import 'package:pos_core/pos_core.dart';
 
 import 'package:wholesale_pos_app/core/auth/features.dart';
@@ -97,6 +98,16 @@ void main() {
     test('empty input yields an empty list', () {
       expect(normalizeFeatureKeys(const []), isEmpty);
     });
+  });
+
+  // The rights a PC or phone saves go through the pos_contracts list. A key
+  // missing there was silently dropped: Faktur, Inventory, Purchased,
+  // Salesman and ቀሪ እቃ could not be given to a worker.
+  test('every right the owner can tick is one the engine keeps', () {
+    final all = [for (final f in kGrantableFeatures) f.key];
+    expect(contracts.kFeatureOrder, all);
+    expect(contracts.normalizeFeatureKeys(all), all);
+    expect(contracts.kDefaultStaffPermissions, kDefaultStaffPermissions);
   });
 
   group('User.decodePermissions', () {

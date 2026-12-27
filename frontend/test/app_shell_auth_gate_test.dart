@@ -153,7 +153,7 @@ class _StubReporting implements ReportingRepository {
     DateRange? period,
   }) async => [];
 
-  // F4 reporting (Task 2.1): the shell in this test never opens a profit
+  // Reporting: the shell in this test never opens a profit
   // report, so the stubs only satisfy the contract.
   @override
   Future<ProfitSummary> profitSummary({

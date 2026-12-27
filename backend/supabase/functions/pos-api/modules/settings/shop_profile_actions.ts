@@ -1,7 +1,7 @@
 import type { Ctx } from "../../shared/types.ts";
 import { json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// F3 shop profile: the optional owner-set header printed on documents.
+// Shop profile: the optional owner-set header printed on documents.
 // get_shop_profile is readable by any signed-in user; save_shop_profile is
 // OWNER_ONLY in authorization.ts and re-checked inside pos_save_shop_profile.
 
@@ -31,6 +31,7 @@ export async function saveShopProfile(db: any, ctx: Ctx, body: any) {
     tin: str(raw.tin) || null,
     footer_note: str(raw.footer_note) || null,
     logo_base64: str(raw.logo_base64) || null,
+    banks: str(raw.banks) || null,
   };
   const { data, error } = await db.rpc("pos_save_shop_profile", {
     p_customer: ctx.customerId,

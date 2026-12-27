@@ -1,3 +1,4 @@
+import '../utils/money_utils.dart';
 import 'package:pos_core/sales.dart';
 
 /// One sale line still waiting for a collect-later customer.
@@ -11,6 +12,13 @@ class WaitingPickupLine {
   final int atWarehouseMilliunits;
   final int? unitFactorMilliunits;
 
+  /// The item's smallest unit, the one every quantity here is counted in.
+  final String stockUnit;
+
+  /// "187.5 kg".
+  String qtyText(int milliunits) =>
+      '${MoneyUtils.milliunitsToString(milliunits)} $stockUnit'.trim();
+
   /// Quantity still free to hand over or send (`waiting - at warehouse`).
   int get freeMilliunits {
     final free = waitingMilliunits - atWarehouseMilliunits;
@@ -18,7 +26,7 @@ class WaitingPickupLine {
   }
 
   /// The line's revenue after its header-discount share — the base the
-  /// D-REFUND cancelled-quantity share is computed from, so a confirm
+  /// The cancelled-quantity share is computed from, so a confirm
   /// dialog can show the exact refund [PickupRepository.cancelRemainder]
   /// will return.
   final int revenueMinorUnits;
@@ -32,6 +40,7 @@ class WaitingPickupLine {
     required this.waitingMilliunits,
     this.atWarehouseMilliunits = 0,
     this.unitFactorMilliunits,
+    this.stockUnit = '',
     this.revenueMinorUnits = 0,
   });
 }
@@ -47,11 +56,11 @@ class WaitingPickupOrder {
   /// swap replacement must carry. May be null on pre-directory sales.
   final String? customerId;
 
-  /// Contact number for the To-give/Pickups cards (Round 4 F2). Joined from
+  /// Contact number for the To-give/Pickups cards. Joined from
   /// the customer directory; null when the customer is unknown or offline.
   final String? customerPhone;
 
-  /// The stock store the sale's lines were deducted from (Round 4 F3) —
+  /// The stock store the sale's lines were deducted from —
   /// the first non-null stock store across the sale's items. Null on sales
   /// posted before stock stores were tracked.
   final String? saleStoreId;
@@ -64,6 +73,12 @@ class WaitingPickupOrder {
   final List<WaitingPickupLine> lines;
   final int waitingItemCount;
 
+  /// The sale's LOAN tender total and how much of it is still
+  /// available to take a refund "Off the loan" (loan minus earlier LOAN
+  /// cancellations).
+  final int loanMinorUnits;
+  final int loanAvailableMinorUnits;
+
   const WaitingPickupOrder({
     required this.saleId,
     required this.receiptNumber,
@@ -75,6 +90,8 @@ class WaitingPickupOrder {
     required this.saleDate,
     required this.lines,
     required this.waitingItemCount,
+    this.loanMinorUnits = 0,
+    this.loanAvailableMinorUnits = 0,
   });
 }
 
@@ -95,6 +112,7 @@ class PickupHistoryRow {
   final int quantityMilliunits;
   final int refundMinorUnits;
   final String? refundMethod;
+  final String? bankName;
   final String createdBy;
 
   /// Display name of [createdBy] when the directory knows it.
@@ -109,6 +127,7 @@ class PickupHistoryRow {
     required this.quantityMilliunits,
     required this.refundMinorUnits,
     this.refundMethod,
+    this.bankName,
     required this.createdBy,
     this.actorName,
     required this.createdAt,
@@ -129,7 +148,7 @@ class SwapResult {
   });
 }
 
-/// F1 collect-later ledger. Every write is append-only: a correction is a new
+/// collect-later ledger. Every write is append-only: a correction is a new
 /// row, never an update or delete of an existing one.
 abstract class PickupRepository {
   /// Open collect-later sales with their lines' waiting quantities.
@@ -151,10 +170,14 @@ abstract class PickupRepository {
 
   /// Records CANCEL rows, returns stock at the line's sale cost and refunds
   /// the customer. Quantities are in each line's SMALLEST unit (milliunits).
+  /// [refundMethod] is CASH, BANK, BOTH or LOAN; [refundCashMinor] is the cash
+  /// part of BOTH, the rest goes by bank.
   Future<int> cancelRemainder({
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    int refundCashMinor = 0,
+    String? bankName,
     required String userId,
   });
 

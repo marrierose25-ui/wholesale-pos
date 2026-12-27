@@ -31,7 +31,7 @@ class _FakeSource implements HistorySource {
     HistorySummaryItem('${visible.length} sales', ''),
     const HistorySummaryItem(
       'Total',
-      '9,431,600.00 Br',
+      '9,431,600 Br',
       tone: HistorySummaryTone.green,
     ),
   ]);
@@ -173,7 +173,7 @@ void main() {
     return source;
   }
 
-  // Round 5: G0
+
   Future<void> selectDay(WidgetTester tester, String day) async {
     await tester.tap(find.textContaining(day).first);
     await tester.pumpAndSettle();
@@ -190,7 +190,7 @@ void main() {
     expect(dec16, findsOneWidget);
     expect(tester.getTopLeft(dec17).dy, lessThan(tester.getTopLeft(dec16).dy));
 
-    // Round 5: G0
+
     final aymen = tester.getTopLeft(find.text('Aymen Tahir'));
     final walkIn = tester.getTopLeft(find.text('Walk-in customer'));
     expect(aymen.dy, lessThan(walkIn.dy));
@@ -210,7 +210,7 @@ void main() {
     expect(find.text('Megazen Shop'), findsNothing);
     expect(source.loads, 1);
 
-    await selectDay(tester, 'Wed 16 Dec'); // Round 5: G0
+    await selectDay(tester, 'Wed 16 Dec');
     await tester.enterText(find.byType(TextField), '0913');
     await tester.pump();
     expect(find.text('Berhanu Kebede'), findsOneWidget);
@@ -218,7 +218,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '');
     await tester.pump();
-    await selectDay(tester, 'Thu 17 Dec'); // Round 5: G0
+    await selectDay(tester, 'Thu 17 Dec');
     expect(find.text('Aymen Tahir'), findsOneWidget);
     expect(find.text('Walk-in customer'), findsOneWidget);
     expect(source.loads, 1);
@@ -226,7 +226,7 @@ void main() {
 
   testWidgets('pills show counts and filter the list', (tester) async {
     await pumpScreen(tester);
-    await selectDay(tester, 'Wed 16 Dec'); // Round 5: G0
+    await selectDay(tester, 'Wed 16 Dec');
 
     Finder badge(int pillIndex, String count) => find.descendant(
       of: find.byKey(ValueKey('data-kit-pill-$pillIndex')),
@@ -246,7 +246,7 @@ void main() {
     await tester.pump();
     expect(find.text('Megazen Shop'), findsOneWidget);
     expect(find.text('Aymen Tahir'), findsNothing);
-    expect(badge(2, '1'), findsOneWidget); // Round 5: G0
+    expect(badge(2, '1'), findsOneWidget);
 
     await tester.tap(find.text('All'));
     await tester.pump();
@@ -255,7 +255,7 @@ void main() {
 
   testWidgets('1 column at 400 px and 2 columns at 1200 px', (tester) async {
     await pumpScreen(tester, size: const Size(400, 900));
-    await selectDay(tester, 'Thu 17 Dec'); // Round 5: G0
+    await selectDay(tester, 'Thu 17 Dec');
     final narrowAymen = tester.getTopLeft(find.text('Aymen Tahir'));
     final narrowWalkIn = tester.getTopLeft(find.text('Walk-in customer'));
     expect(narrowWalkIn.dy, greaterThan(narrowAymen.dy));
@@ -264,7 +264,7 @@ void main() {
     await pumpScreen(tester, size: const Size(1200, 900));
     final wideAymen = tester.getTopLeft(find.text('Aymen Tahir'));
     final wideWalkIn = tester.getTopLeft(find.text('Walk-in customer'));
-    expect(wideAymen.dy, lessThan(wideWalkIn.dy)); // Round 5: G0
+    expect(wideAymen.dy, lessThan(wideWalkIn.dy));
     expect(wideWalkIn.dx, wideAymen.dx);
   });
 
@@ -272,10 +272,10 @@ void main() {
     tester,
   ) async {
     await pumpScreen(tester);
-    await selectDay(tester, 'Wed 16 Dec'); // Round 5: G0
+    await selectDay(tester, 'Wed 16 Dec');
 
     final totals = tester
-        .widgetList<Text>(find.text('4,200.00 Br'))
+        .widgetList<Text>(find.text('4,200 Br'))
         .where((t) => t.style?.decoration == TextDecoration.lineThrough)
         .toList();
     expect(totals, hasLength(1));
@@ -288,7 +288,7 @@ void main() {
   testWidgets('card shows the first two lines and "+N more"', (tester) async {
     await pumpScreen(tester);
     expect(find.text('+1 more'), findsOneWidget);
-    await selectDay(tester, 'Wed 16 Dec'); // Round 5: G0
+    await selectDay(tester, 'Wed 16 Dec');
     expect(
       find.descendant(
         of: find.byType(HistoryCard),

@@ -5,7 +5,7 @@
 /// millionths of a minor unit (see [CostMath.costMmFromBilled]). Every
 /// conversion is BigInt internally — a product of two large ints exceeds
 /// the web build's 53-bit safe range — and every result is an int rounded
-/// half up. Task 1.2 extends this class; keep additions here.
+/// half up.
 abstract final class CostMath {
   /// Cost per ONE smallest unit in cost_mm: the [unitCostMinor] price of
   /// [factorMilli] smallest-unit milliunits, i.e.

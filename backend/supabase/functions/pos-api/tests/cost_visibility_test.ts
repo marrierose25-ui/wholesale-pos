@@ -1,4 +1,4 @@
-// Task 1.3: cost fields (avg_cost_mm, unit_cost_mm) are owner/cost_profit
+// Cost fields (avg_cost_mm, unit_cost_mm) are owner/cost_profit
 // only. pos-api strips them server-side for every actor without the tick —
 // UI hiding is not the control.
 
@@ -229,7 +229,7 @@ Deno.test("list_stock_movements strips unit_cost_mm without cost_profit", async 
   assertEquals(cost.json.movements[0].unit_cost_mm, 8000000);
 });
 
-// F1: bought_price_minor_units is a cost field. A caller without
+// Bought_price_minor_units is a cost field. A caller without
 // cost_profit can neither set it on create nor change it on update —
 // the stored value is never lost.
 Deno.test("save_product ignores bought price without cost_profit", async () => {

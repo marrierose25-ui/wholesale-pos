@@ -8,7 +8,7 @@ import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
 import 'picklist_detail_screen.dart';
 
-/// Warehouse history (Round 3, D5, mockup 14) on the shared history engine:
+/// Warehouse history on the shared history engine:
 /// one card per list with the customer, its items (qty | amount), a status
 /// chip (Waiting / Partly given / Done) and the total. Read-only.
 class WarehouseHistoryScreen extends StatelessWidget {

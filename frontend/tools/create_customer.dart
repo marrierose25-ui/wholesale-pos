@@ -16,7 +16,7 @@
 // buyer's app. Nothing is written to disk. Use --expires never (default)
 // for a perpetual license.
 //
-// See docs/SELLING_THE_APP.md for the commercial workflow around this tool.
+// See docs/NEW_SHOP.md for the commercial workflow around this tool.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

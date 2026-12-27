@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import 'stock_projection.dart';
+import 'sync_pull_applier.dart';
 
 /// Local SQLite implementation of [SyncOutboxRepository].
 class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
@@ -178,6 +179,18 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
             entry.key,
             from: 'PENDING',
             to: 'REJECTED',
+          );
+          final refused = (await txn.query(
+            'sync_outbox',
+            columns: ['entity_type', 'entity_id', 'payload'],
+            where: 'id = ?',
+            whereArgs: [entry.key],
+          )).single;
+          await SyncPullApplier(_db).undoRefused(
+            txn,
+            refused['entity_type'] as String,
+            refused['entity_id'] as String,
+            refused['payload'] as String,
           );
         }
       }

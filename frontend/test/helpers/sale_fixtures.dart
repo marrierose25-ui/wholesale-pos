@@ -135,32 +135,6 @@ class FakeCreditRepository implements CreditRepository {
   }
 
   @override
-  Future<List<CustomerCredit>> listCustomerCredits() async {
-    final credits = <CustomerCredit>[];
-    for (final c in await listCustomers()) {
-      credits.add(
-        CustomerCredit(
-          customer: c,
-          outstandingMinorUnits:
-              (debts[c.id] ?? 0) - _repaidFor(c.id),
-        ),
-      );
-    }
-    credits.sort(
-      (a, b) => b.outstandingMinorUnits.compareTo(a.outstandingMinorUnits),
-    );
-    return credits;
-  }
-
-  int _repaidFor(String customerId) {
-    var sum = 0;
-    for (final r in repayments) {
-      if (r.customerId == customerId) sum += r.totalMinorUnits;
-    }
-    return sum;
-  }
-
-  @override
   Future<void> saveCustomer(PosCustomer customer) async {
     final index = customers.indexWhere((c) => c.id == customer.id);
     if (index >= 0) {
@@ -189,53 +163,17 @@ class FakeCreditRepository implements CreditRepository {
     );
   }
 
-  @override
-  Future<int> customerDebtMinorUnits(String customerId) async =>
-      debts[customerId] ?? 0;
+}
 
-  @override
-  Future<int> customerRepaidMinorUnits(String customerId) async =>
-      _repaidFor(customerId);
-
-  @override
-  Future<int> customerOutstandingMinorUnits(String customerId) async =>
-      (debts[customerId] ?? 0) - _repaidFor(customerId);
-
-  @override
-  Future<Map<String, int>> loanCancelCredits(String customerId) async =>
-      const {};
-
-  @override
-  Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
-    final list = repayments
-        .where((r) => customerId == null || r.customerId == customerId)
-        .toList();
-    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return list;
-  }
-
-  @override
-  Future<void> recordRepayment({
-    required String id,
-    required String customerId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    String? note,
-    String? shiftId,
-    required String createdBy,
-    required DateTime createdAt,
-  }) async {
-    repayments.add(
-      CreditRepayment(
-        id: id,
-        customerId: customerId,
-        cashMinorUnits: cashMinorUnits,
-        bankMinorUnits: bankMinorUnits,
-        note: note,
-        shiftId: shiftId,
-        createdBy: createdBy,
-        createdAt: createdAt,
-      ),
-    );
-  }
+/// Seed a repayment written by an older version for legacy-data tests.
+Future<void> insertLegacyRepayment(Database db, {
+  required String id, required String customerId, required int cashMinorUnits,
+  required int bankMinorUnits, String? note, String? shiftId,
+  required String createdBy, required DateTime createdAt,
+}) async {
+  await db.insert('credit_repayments', {
+    'id': id, 'customer_id': customerId, 'cash_minor_units': cashMinorUnits,
+    'bank_minor_units': bankMinorUnits, 'note': note, 'shift_id': shiftId,
+    'created_by': createdBy, 'created_at': createdAt.toIso8601String(),
+  });
 }

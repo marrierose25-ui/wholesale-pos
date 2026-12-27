@@ -12,12 +12,12 @@ class LoginScreen extends StatefulWidget {
   final Function(User) onLoginSuccess;
 
   /// Optional hook fired with the just-verified credentials so the shell can
-  /// mint a sync actor grant (Request 3). Implementations must be
+  /// mint a sync actor grant. Implementations must be
   /// fire-and-forget: a failed grant never blocks or fails the login itself.
   final void Function(User user, String username, String password)?
   onGrantRequest;
 
-  /// WEB-02: asked before offering "create the first owner" on a device with
+  /// Asked before offering "create the first owner" on a device with
   /// no accounts. It tries to download the shop's accounts and answers
   /// whether that worked. A licensed till joining an existing shop must not
   /// create a duplicate owner just because its first download failed, so a
@@ -76,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  /// Errors go through the shared ✓/✗ card (Round 3 S1).
+  /// Errors go through the shared ✓/✗ card.
   Future<void> _fail(String message) async {
     if (!mounted) return;
     await showResult(

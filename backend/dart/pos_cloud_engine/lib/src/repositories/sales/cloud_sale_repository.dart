@@ -38,7 +38,7 @@ class CloudSaleRepository implements SaleRepository {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
         'payments': sale.payments.map((p) => p.toMap()).toList(),
-        // F1: initial take-now quantities ride with create_sale so the sale,
+        // Initial take-now quantities ride with create_sale so the sale,
         // stock deduction and pickup ledger commit in one server transaction.
         'initial_pickups': sale.collectLater
             ? [
@@ -102,6 +102,7 @@ class CloudSaleRepository implements SaleRepository {
         'expected_revision': edit.expectedRevision,
         'kind': edit.kind,
         'note': ?edit.note,
+        'refund': ?edit.refund?.toJson(),
         'lines': [
           for (final line in edit.newLines)
             {
@@ -114,6 +115,7 @@ class CloudSaleRepository implements SaleRepository {
         'payments': {
           'cash': edit.newPayments.cash,
           'bank': edit.newPayments.bank,
+          'bank_name': ?edit.newPayments.bankName,
           'loan': edit.newPayments.loan,
         },
       })
@@ -141,7 +143,7 @@ class CloudSaleRepository implements SaleRepository {
     return json['receipt_number'] as String;
   }
 
-  /// R3: needs the pos-api `get_sale_revisions` action (tenant-scoped read
+  /// Needs the pos-api `get_sale_revisions` action (tenant-scoped read
   /// of `sale_revisions` joined to `users.username AS edited_by_name`).
   @override
   Future<List<SaleRevision>> getSaleRevisions(
@@ -158,22 +160,28 @@ class CloudSaleRepository implements SaleRepository {
   }
 
   @override
+  Future<int> voidRefundAmount(String saleOrRequestId, {String? userId}) async {
+    final json = await _api.call('void_refund_amount', {'id': saleOrRequestId});
+    return (json['refund_minor_units'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
   Future<void> voidSale(
     String saleId,
     String userId,
     String reason, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _refundAware(
       () => _api.call('void_sale', {
         'sale_id': saleId,
         'reason': reason,
-        if (refundConfirmed) 'refund_confirmed': true,
+        'refund': ?refund?.toJson(),
       }),
     );
   }
 
-  /// Maps pos-api's 409 REFUND_REQUIRED (migration 20270109) onto the
+  /// Maps pos-api's 409 REFUND_REQUIRED onto the
   /// contract's [VoidRefundRequiredException] so the UI asks the owner the
   /// same way on the web as on a till.
   static Future<void> _refundAware(Future<Object?> Function() send) async {
@@ -197,15 +205,19 @@ class CloudSaleRepository implements SaleRepository {
     String? status,
     int? limit,
   }) async {
-    final json = await _api.call('search_sales', {
+    final body = {
       if (searchQuery != null && searchQuery.trim().isNotEmpty)
         'search_query': searchQuery.trim(),
       if (period != null) 'period_start': isoInstant(period.start),
       if (period != null) 'period_end': isoInstant(period.end),
       if (status != null && status.isNotEmpty && status != 'ALL')
         'status': status,
-      'limit': ?limit,
-    });
+    };
+    if (limit == null) {
+      final rows = await _api.allRows('search_sales', 'sales', body);
+      return rows.map(_saleFromRow).toList();
+    }
+    final json = await _api.call('search_sales', {...body, 'limit': limit});
     final rows = json['sales'];
     if (rows is! List) return const [];
     return rows.whereType<Map<String, dynamic>>().map(_saleFromRow).toList();
@@ -268,12 +280,12 @@ class CloudSaleRepository implements SaleRepository {
   Future<void> approveVoidRequest(
     String requestId,
     String ownerId, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _refundAware(
       () => _api.call('approve_void', {
         'request_id': requestId,
-        if (refundConfirmed) 'refund_confirmed': true,
+        'refund': ?refund?.toJson(),
       }),
     );
   }
@@ -334,7 +346,7 @@ class CloudSaleRepository implements SaleRepository {
       deviceId: (row['device_id'] as String?) ?? '',
       shiftId: (row['shift_id'] as String?) ?? '',
       customerName: row['customer_name'] as String?,
-      // CR-02: `customer_id` on the server row is the TENANT id. The debtor of
+      // `customer_id` on the server row is the TENANT id. The debtor of
       // a loan sale is `credit_customer_id`.
       customerId: row['credit_customer_id'] as String?,
       paymentMethod: row['payment_method'] as String? ?? 'CASH',
@@ -350,6 +362,11 @@ class CloudSaleRepository implements SaleRepository {
           : DateTime.parse(row['voided_at'] as String),
       voidedBy: row['voided_by'] as String?,
       voidedShiftId: row['voided_shift_id'] as String?,
+      refundCashMinorUnits:
+          (row['refund_cash_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankMinorUnits:
+          (row['refund_bank_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankName: row['refund_bank_name'] as String?,
       createdAt: DateTime.parse(row['created_at'] as String),
       syncedAt: row['synced_at'] == null
           ? null
@@ -367,7 +384,13 @@ class CloudSaleRepository implements SaleRepository {
                 .toList()
           : const [],
       payments: _paymentsFromRow(row['payments']),
+      refundsByMethodMinorUnits: _refundsFromRow(row['pickup_refunds']),
     );
+  }
+
+  static Map<String, int> _refundsFromRow(Object? value) {
+    if (value is! Map) return const {};
+    return {for (final entry in value.entries) entry.key.toString(): _asInt(entry.value)};
   }
 
   /// The server hydrates `payments` alongside `items` for mixed-payment
@@ -382,6 +405,7 @@ class CloudSaleRepository implements SaleRepository {
             saleId: row['sale_id'] as String? ?? '',
             method: row['method'] as String? ?? 'CASH',
             amountMinorUnits: _asInt(row['amount_minor_units']),
+            bankName: row['bank_name'] as String?,
             createdAt: row['created_at'] == null
                 ? DateTime.fromMillisecondsSinceEpoch(0)
                 : DateTime.parse(row['created_at'] as String),

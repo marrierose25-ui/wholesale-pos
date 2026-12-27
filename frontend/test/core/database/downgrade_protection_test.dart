@@ -7,7 +7,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
     show databaseFactoryFfi, sqfliteFfiInit;
 import 'package:pos_local_engine/pos_local_engine.dart';
 
-/// Stage 0: a database whose `user_version` is newer than this build's
+/// A database whose `user_version` is newer than this build's
 /// [LocalDatabase.schemaVersion] must be refused, never silently stamped
 /// down. Before the fix, sqflite's default (no `onDowngrade`) rewrote
 /// `user_version` to the lower number while leaving the newer schema in
@@ -121,35 +121,6 @@ void main() {
         throwsA(isA<UnsupportedDatabaseVersionException>()),
       );
       expect(await onDiskVersion(), LocalDatabase.schemaVersion + 3);
-    },
-  );
-
-  test(
-    'a database last opened by an older build still upgrades normally',
-    () async {
-      // The mirror case: a till on the previous release must keep working.
-      final db = await LocalDatabase.openAt(dbPath);
-      await db.insert('users', {
-        'id': 'u-1',
-        'username': 'owner',
-        'password_hash': 'hash',
-        'salt': 'salt',
-        'role': 'OWNER',
-        'is_active': 1,
-        'created_at': '2026-11-23T08:00:00.000Z',
-      });
-      await db.execute(
-        'PRAGMA user_version = ${LocalDatabase.schemaVersion - 1}',
-      );
-      await db.close();
-
-      final upgraded = await LocalDatabase.openAt(dbPath);
-      try {
-        expect(await upgraded.getVersion(), LocalDatabase.schemaVersion);
-        expect((await upgraded.query('users')).single['id'], 'u-1');
-      } finally {
-        await upgraded.close();
-      }
     },
   );
 

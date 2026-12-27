@@ -115,28 +115,30 @@ void main() {
         await tester.pump(const Duration(milliseconds: 40));
       }
 
-      // Round 3: one shared history screen — day headers group the cards,
+      // One shared history screen — day headers group the cards,
       // and the summary line counts only completed sales (the voided one is
       // listed but adds no money).
       expect(
-        find.textContaining('${today.day} Dec'), // Round 5: G0
+        find.textContaining('${today.day} Dec'),
         findsOneWidget,
       );
       expect(
         find.textContaining('${yesterday.day} Dec'),
         findsOneWidget,
       );
-      // Round 5: G0
-      expect(find.textContaining('2 sales · 100.00'), findsOneWidget);
+
+      // Phone redesign (Dec 2026): the amount stands alone on the right.
+      expect(find.textContaining('2 sales'), findsOneWidget);
+      expect(find.text('100'), findsWidgets);
       await tester.tap(find.textContaining('${yesterday.day} Dec').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('2 sales'), findsWidgets);
-      expect(find.text('Sugar-y2'), findsOneWidget);
-      expect(find.text('Sugar-y1'), findsOneWidget);
-      expect(find.text('Sugar-v1'), findsOneWidget);
+      expect(find.textContaining('Sugar-y2'), findsOneWidget);
+      expect(find.textContaining('Sugar-y1'), findsOneWidget);
+      expect(find.textContaining('Sugar-v1'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('50.00'), findsWidgets);
+      expect(find.textContaining('50'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

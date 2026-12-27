@@ -254,6 +254,19 @@ void main() {
           isEmpty,
         );
 
+        // A scanned code finds it, and the faktur's Discount switch gets its
+        // discount price.
+        await db.update('products', {
+          'code': 'SKU-7',
+          'discount_price_minor_units': 11000,
+        }, where: "name = 'Sugar'");
+        final scanned = await repository.searchProducts(
+          storeId: direct,
+          query: 'sku-7',
+        );
+        expect(scanned.single.product.name, 'Sugar');
+        expect(scanned.single.product.discountPriceMinorUnits, 11000);
+
         await db.update('products', {'is_active': 0}, where: "name = 'Sugar'");
         expect(
           await repository.searchProducts(storeId: direct, query: ''),

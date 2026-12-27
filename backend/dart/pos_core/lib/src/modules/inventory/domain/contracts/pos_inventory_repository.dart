@@ -4,7 +4,7 @@ class PosSellableStore {
   final String id;
   final String name;
 
-  /// F1: sales drawn from this store are collect-later with take-now 0 —
+  /// Sales drawn from this store are collect-later with take-now 0 —
   /// the warehouse picks first and ticking the picklist records the PICKUP.
   final bool autoPicklist;
 

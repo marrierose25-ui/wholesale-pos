@@ -89,7 +89,7 @@ class CloudReportingRepository implements ReportingRepository {
   }
 
   // -------------------------------------------------------------------
-  // Task 2.1 — F4 reporting.
+  // reporting.
   //
   // The server computes these figures with the same definitions the native
   // engine uses (one shared discount rule, one cost rule, one tracking

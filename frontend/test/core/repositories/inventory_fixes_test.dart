@@ -5,7 +5,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
-/// Phase 8.1 inventory fixes: INV-01 idempotent receipts without an explicit
+/// Inventory fixes: INV-01 idempotent receipts without an explicit
 /// id, INV-02 no posting into a deleted store, INV-03 setOnHand read-back,
 /// INV-05 multi-store create refuses deleted stores.
 void main() {

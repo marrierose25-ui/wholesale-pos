@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/refresh.dart';
 import '../theme/app_design.dart';
 import '../theme/data_kit/empty_state.dart';
 import '../theme/ui_kit/ui_kit.dart';
@@ -112,7 +113,7 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
       final empty = SizedBox(height: 160, child: EmptyState(widget.emptyText));
       if (!widget.embedded && widget.onRefresh != null) {
         return RefreshIndicator(
-          onRefresh: widget.onRefresh!,
+          onRefresh: () => refreshNow(context, widget.onRefresh!),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             children: [empty],
@@ -123,7 +124,7 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
     }
     final selected = grouped.containsKey(_selected) ? _selected! : days.first;
     Widget dayCard(DateTime day, bool wide) => Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 10),
       child: HistoryDayCard(
         day: day,
         summary: widget.summarize(grouped[day]!),
@@ -161,7 +162,10 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
             children: children,
           );
           if (widget.onRefresh != null) {
-            list = RefreshIndicator(onRefresh: widget.onRefresh!, child: list);
+            list = RefreshIndicator(
+              onRefresh: () => refreshNow(context, widget.onRefresh!),
+              child: list,
+            );
           }
           return list;
         }
@@ -231,6 +235,21 @@ class HistoryDayCard extends StatelessWidget {
         .skip(2)
         .map((i) => '${i.label} ${i.valueText}'.trim())
         .join(' · ');
+    if (isPhone(context)) {
+      return PhoneBand(
+        child: PhoneRow(
+          '$prefix${_dayTitle(day)}',
+          sub: [
+            if (items.isEmpty) line else items.first.label,
+            if (rest.isNotEmpty) rest,
+          ].join('\n'),
+          value: items.length > 1 && items[1].valueText.isNotEmpty
+              ? items[1].valueText
+              : null,
+          onTap: onTap,
+        ),
+      );
+    }
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -330,14 +349,16 @@ class _HistoryDayPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          formatHistoryDay(day),
-          style: TextStyle(
-            color: AppDesign.textStrong,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
+        // The phone page already carries the day in its header.
+        if (!isPhone(context) || embedded)
+          Text(
+            formatHistoryDay(day),
+            style: TextStyle(
+              color: AppDesign.textStrong,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
         const SizedBox(height: 10),
         AppPillBar(
           items: [
@@ -368,14 +389,9 @@ class _HistoryDayPanel extends StatelessWidget {
         if (visible.isEmpty)
           const SizedBox(height: 120, child: EmptyState('No matching entries')),
         for (final e in visible)
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: HistoryCard(entry: e, onTap: () => onOpen(e)),
-              ),
-            ),
+          Padding(
+            padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 12),
+            child: HistoryCard(entry: e, onTap: () => onOpen(e)),
           ),
       ],
     );

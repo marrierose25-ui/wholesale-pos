@@ -38,6 +38,12 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       releasedBy: order.releasedBy,
       cancelledAt: order.cancelledAt,
       cancelledBy: order.cancelledBy,
+      frontBalance: order.frontBalance,
+      discountOn: order.discountOn,
+      archivedAt: order.archivedAt,
+      archivedBy: order.archivedBy,
+      restMovedAt: order.restMovedAt,
+      restMovedBy: order.restMovedBy,
       customerName: json['customer_name'] as String?,
       lines: [
         for (final line in (lines as List? ?? const []))
@@ -79,11 +85,15 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    int refundCashMinor = 0,
+    String? bankName,
   }) async {
     await _api.call('save_bulk_order', {
       'bulk_order': order.toMap(),
       'lines': [for (final line in order.lines) line.toMap()],
       if (refundMethod != null) 'refund_method': refundMethod,
+      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
+      'bank_name': ?bankName,
     });
   }
 
@@ -113,7 +123,6 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
           customer: _posCustomer(Map<String, dynamic>.from(row)),
           cityId: row['city_id'] as String?,
           openOrders: _int(row['open_orders']),
-          owed: _int(row['owed']),
         ),
     ];
   }
@@ -184,35 +193,16 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       .then((_) {});
 
   @override
-  Future<Map<String, int>> customerPrices(String customerId) async {
-    final json = await _api.call('list_bulk_customers');
-    final rows = json['customers'];
-    if (rows is! List) return const {};
-    for (final row in rows.whereType<Map>()) {
-      if (row['id'] != customerId) continue;
-      final prices = row['prices'];
-      if (prices is! Map) return const {};
-      return {
-        for (final entry in prices.entries)
-          entry.key.toString(): (entry.value as num?)?.toInt() ?? 0,
-      };
-    }
-    return const {};
-  }
-
-  @override
-  Future<void> saveCustomerPrices(
-    String customerId,
-    Map<String, int> pricesByProduct, {
-    required String userId,
-  }) => _api.call('save_bulk_customer_prices', {
-        'customer_id': customerId,
-        'prices': pricesByProduct,
-      }).then((_) {});
-
-  @override
   Future<void> release(String orderId, {required String userId}) =>
       _api.call('release_bulk_order', {'order_id': orderId}).then((_) {});
+
+  @override
+  Future<void> archive(String orderId, {required String userId}) =>
+      _api.call('archive_bulk_order', {'order_id': orderId}).then((_) {});
+
+  @override
+  Future<void> setRestMoved(String orderId, bool moved, {required String userId}) =>
+      _api.call('set_bulk_order_rest_moved', {'order_id': orderId, 'moved': moved}).then((_) {});
 
   @override
   Future<void> unrelease(String orderId, {required String userId}) =>
@@ -243,39 +233,13 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
   }
 
   @override
-  Future<void> pay({
-    required String orderId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    required String userId,
-  }) async {
-    await _api.call('pay_bulk_order', {
-      'order_id': orderId,
-      'cash_minor_units': cashMinorUnits,
-      'bank_minor_units': bankMinorUnits,
-    });
-  }
-
-  @override
-  Future<void> markPaidStep(String orderId, {required String userId}) => _api
-      .call('mark_bulk_order_paid_step', {'order_id': orderId})
-      .then((_) {});
-
-  @override
   Future<String> payFaktur({
-    required String customerId,
-    String? upToOrderId,
-    required int cashMinor,
-    required int bankMinor,
-    required bool full,
-    required String userId,
+    required String orderId, required int cashMinor, required int bankMinor,
+    String? bankName, required bool full, required String userId,
   }) async {
     final json = await _api.call('faktur_pay', {
-      'pos_customer_id': customerId,
-      if (upToOrderId != null) 'up_to_order_id': upToOrderId,
-      'cash_minor': cashMinor,
-      'bank_minor': bankMinor,
-      'full': full,
+      'order_id': orderId, 'cash_minor': cashMinor, 'bank_minor': bankMinor, 'full': full,
+      'bank_name': ?bankName,
     });
     return json['group_id'] as String;
   }
@@ -297,6 +261,8 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    int refundCashMinor = 0,
+    String? bankName,
     required String userId,
   }) async {
     await _api.call('cancel_bulk_order_lines', {
@@ -307,6 +273,8 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
             {'line_id': entry.key, 'quantity_milliunits': entry.value},
         ],
       if (refundMethod != null) 'refund_method': refundMethod,
+      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
+      'bank_name': ?bankName,
     });
   }
 

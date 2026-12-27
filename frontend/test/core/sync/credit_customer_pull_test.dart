@@ -3,7 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// CR-02: on the server, `sales.customer_id` is the TENANT id and the debtor of
+/// On the server, `sales.customer_id` is the TENANT id and the debtor of
 /// a loan sale is `credit_customer_id`. The pull applier copied `customer_id`,
 /// so every pulled loan sale named the shop as its debtor.
 

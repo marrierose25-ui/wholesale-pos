@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'ensure_product_category.dart';
 import 'sqflite_stock_operations_repository.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
@@ -69,21 +70,22 @@ class SqfliteInventoryRepository
     final rows = await _db.rawQuery(
       '''
       SELECT p.id, p.name, p.code, p.category, p.unit, p.pack_units_json,
-             p.selling_price_minor_units, p.workers_price_minor_units,
-             p.is_active,
+             p.selling_price_minor_units, p.discount_price_minor_units,
+             p.workers_price_minor_units, p.is_active,
              p.created_at, p.updated_at,
              si.on_hand_milliunits, s.name AS store_name
       FROM store_inventory si
       JOIN stores s ON s.id = si.store_id
       JOIN products p ON p.id = si.product_id
-      WHERE s.id = ?
+      WHERE s.id = ?1
         AND s.deleted_at IS NULL
         AND s.pos_direct_deduction = 1
         AND si.deleted_at IS NULL
         AND p.is_active = 1
-        AND instr(lower(p.name), lower(?)) > 0
+        AND (instr(lower(p.name), lower(?2)) > 0
+          OR instr(lower(p.code), lower(?2)) > 0)
       ORDER BY p.name COLLATE NOCASE ASC
-      LIMIT ?
+      LIMIT ?3
       ''',
       [storeId, query.trim(), boundedLimit],
     );
@@ -488,6 +490,7 @@ class SqfliteInventoryRepository
           'unit',
           'pack_units_json',
           'selling_price_minor_units',
+          'discount_price_minor_units',
           'bought_price_minor_units',
           'workers_price_minor_units',
           'avg_cost_mm',
@@ -548,6 +551,7 @@ class SqfliteInventoryRepository
       ],
       where: stockWhereParts.join(' AND '),
       whereArgs: stockWhereArgs,
+      orderBy: 's.name COLLATE NOCASE ASC',
     );
 
     // Group stocks by product
@@ -632,6 +636,7 @@ class SqfliteInventoryRepository
     unit: p.unit,
     packUnits: p.packUnits,
     sellingPriceMinorUnits: p.sellingPriceMinorUnits,
+    discountPriceMinorUnits: p.discountPriceMinorUnits,
     boughtPriceMinorUnits: p.boughtPriceMinorUnits,
     workersPriceMinorUnits: p.workersPriceMinorUnits,
     avgCostMm: p.avgCostMm,
@@ -658,6 +663,7 @@ class SqfliteInventoryRepository
     if (product.unit.trim().isEmpty) {
       throw Exception('A unit is required.');
     }
+    if ((product.discountPriceMinorUnits ?? 0) > product.sellingPriceMinorUnits) throw Exception('The discount price is above the selling price.');
     if (product.sellingPriceMinorUnits < 0 ||
         product.boughtPriceMinorUnits < 0 ||
         product.workersPriceMinorUnits < 0) {
@@ -682,6 +688,7 @@ class SqfliteInventoryRepository
       unit: product.unit.trim(),
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
+      discountPriceMinorUnits: product.discountPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
       workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
@@ -731,6 +738,7 @@ class SqfliteInventoryRepository
         throw Exception('The selected store no longer exists.');
       }
 
+      await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
@@ -799,6 +807,7 @@ class SqfliteInventoryRepository
     if (product.unit.trim().isEmpty) {
       throw Exception('A unit is required.');
     }
+    if ((product.discountPriceMinorUnits ?? 0) > product.sellingPriceMinorUnits) throw Exception('The discount price is above the selling price.');
     if (product.sellingPriceMinorUnits < 0 ||
         product.boughtPriceMinorUnits < 0 ||
         product.workersPriceMinorUnits < 0) {
@@ -824,6 +833,7 @@ class SqfliteInventoryRepository
       unit: product.unit.trim(),
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
+      discountPriceMinorUnits: product.discountPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
       workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
@@ -866,6 +876,7 @@ class SqfliteInventoryRepository
         }
       }
 
+      await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.
@@ -1063,8 +1074,7 @@ class SqfliteInventoryRepository
   }
 
   /// Seeds `avg_cost_mm` on a freshly created product from its bought
-  /// price, converted to a per-smallest-unit cost through the unit chain —
-  /// the same rule the v45 schema seed applies to existing products. A
+  /// price, converted to a per-smallest-unit cost through the unit chain. A
   /// bought price of 0 means unknown, so the column stays NULL.
   static Future<void> _seedProductAverageCost(
     DatabaseExecutor txn,

@@ -50,10 +50,10 @@ void main() {
       tester,
       ok: true,
       title: 'Sale completed',
-      detail: 'REC-20261217-0041 · 37,000.00 Br',
+      detail: 'REC-20261217-0041 · 37,000 Br',
     );
     expect(find.text('Sale completed'), findsOneWidget);
-    expect(find.text('REC-20261217-0041 · 37,000.00 Br'), findsOneWidget);
+    expect(find.text('REC-20261217-0041 · 37,000 Br'), findsOneWidget);
     expect(find.byKey(const ValueKey('result-icon-ok')), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 1000));

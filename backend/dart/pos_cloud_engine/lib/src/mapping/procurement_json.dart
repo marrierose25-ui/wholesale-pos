@@ -70,17 +70,15 @@ PurchaseReceipt receiptFrom(Object? raw) {
 }
 
 DirectPurchase purchaseFrom(Object? raw) {
-  final map = localTimes(raw, const ['purchased_at', 'created_at']);
-  final header = DirectPurchase.fromMap(map);
-  return DirectPurchase(
-    id: header.id,
-    storeId: header.storeId,
-    paymentMethod: header.paymentMethod,
-    notes: header.notes,
-    status: header.status,
-    purchasedBy: header.purchasedBy,
-    purchasedAt: header.purchasedAt,
-    createdAt: header.createdAt,
+  final map = localTimes(raw, const [
+    'purchased_at',
+    'created_at',
+    'edited_at',
+    'void_requested_at',
+    'void_decided_at',
+  ]);
+  return DirectPurchase.fromMap(
+    map,
     lines: [
       for (final l in rows(map['lines'])) DirectPurchaseLine.fromMap(l),
     ]..sort((a, b) => a.lineNo.compareTo(b.lineNo)),

@@ -97,6 +97,8 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
           tin: _tin.text.trim(),
           footerNote: _footer.text.trim(),
           logoBase64: _logoBase64,
+          // The Banks section writes the same row.
+          banks: (await repo.get())?.banks ?? const [],
           updatedAt: DateTime.now(),
         ),
         userId: widget.userId,

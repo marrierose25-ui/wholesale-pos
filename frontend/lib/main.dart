@@ -4,57 +4,44 @@ import 'dart:io' show Platform;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, SystemChrome, SystemUiMode;
 import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_local_engine/pos_local_engine.dart';
 
-import 'core/auth/features.dart';
-
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
-import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudApiClient, SyncGatewayBackend;
 
+import 'app_shell.dart';
 import 'core/backend/native_backend.dart';
+import 'core/backup/drive_backup.dart';
 
 import 'core/sync/actor_grant_service.dart';
 import 'core/sync/actor_grant_store.dart';
+import 'core/sync/clock_watch.dart';
 import 'core/sync/owner_action_reconciler.dart';
 import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
-import 'core/shell/refreshable_tab.dart';
+import 'core/shell/typing_room.dart';
+import 'core/shell/refresh.dart';
 import 'core/sync/sync_status.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger_io.dart';
 import 'features/auth/login_screen.dart';
-import 'features/dashboard/dashboard_screen.dart';
-import 'features/dashboard/sales_by_day_screen.dart';
-import 'core/theme/data_kit/period.dart';
-import 'features/inventory/inventory_screen_new.dart' as inventory;
-import 'features/inventory/purchased_screen.dart';
 import 'features/licensing/activation_screen.dart';
-import 'features/register/register_screen.dart';
-import 'features/customers/customers_screen.dart' as customers_screen;
-import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
-import 'features/sales/new_sale_screen.dart';
-import 'features/sales/sales_screen.dart';
-import 'features/settings/settings_screen.dart';
-import 'features/warehouse/warehouse_screen.dart';
-import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
-import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
-import 'core/printing/print_actions.dart';
-import 'core/printing/print_document.dart';
-import 'core/printing/templates/day_report_print.dart';
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Full screen on tablets and phones; a swipe from the edge shows the bars.
+  if (Platform.isAndroid) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
   // The log file is installed before anything else can fail, so the crash that
   // lands on the error screen is the crash whose trace is in the file. It is
   // awaited because a failure in the first few hundred milliseconds would
@@ -105,14 +92,14 @@ Future<void> _startup() async {
     await userRepository.ensureDemoUser();
   }
 
-  // Cloud sync (Phase 18). Priority: legacy baked secret on the owner's own
+  // Cloud sync. Priority: legacy baked secret on the owner's own
   // desktop (locked back-office PC, direct PostgREST) → license-gated sync
   // gateway (every buyer build and every phone; carries only the signed
   // license, never a key) → Noop. The gateway URL is either baked via
   // --dart-define=WHOLESALE_POS_SYNC_FN_URL or derived from the licensing
   // function URL, so the release script's defines enable it automatically.
   // Rows queued before activation stay put and flow on the first drain after.
-  // Actor grants (Request 3): the licence authenticates the DEVICE, never the
+  // Actor grants: the licence authenticates the DEVICE, never the
   // person. After a password sign-in the client asks pos-api for an opaque,
   // device-bound grant and the sync gateway attaches it to each staged row so
   // pos_sync_apply can resolve the real actor. The store also answers "which
@@ -124,7 +111,10 @@ Future<void> _startup() async {
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
   );
+  final clock = ClockWatch(db);
+  await clock.start();
   final syncBackend = SyncGatewayBackend.selectBackend(
+    client: clock,
     gatewayUrl: SyncGatewayBackend.gatewayUrlFromEnvironment(),
     secretUrl: const String.fromEnvironment('SUPABASE_URL'),
     secretKey: const String.fromEnvironment('SUPABASE_KEY'),
@@ -135,14 +125,31 @@ Future<void> _startup() async {
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
     grantProvider: actorGrantStore.grantsForEntry,
+    userGrantProvider: () async {
+      final id = actorGrantStore.currentUserId;
+      return id == null ? null : actorGrantStore.grantFor(id);
+    },
   );
   final outbox = SqfliteSyncOutboxRepository(db);
-  final puller = CloudSyncPuller(backend: syncBackend, db: db);
+  final puller = CloudSyncPuller(
+    backend: syncBackend,
+    db: db,
+    currentUserId: () => actorGrantStore.currentUserId,
+  );
+  final ownerVoids = OwnerActionReconciler(
+    db: db,
+    api: CloudApiClient(url: actorGrantService.apiUrl),
+    activationCode: '',
+  );
   final syncService = SyncService(
     outbox,
     syncBackend,
     puller: puller,
     pullInterval: SyncIntervals.cycle,
+    releaseVoids: () => ownerVoids.releaseWithGrants(
+      license: actorGrantService.licenseProvider,
+      grantFor: actorGrantStore.grantFor,
+    ),
   );
   final runtime = SyncRuntime(service: syncService, puller: puller);
   if (syncBackend.isConfigured) {
@@ -250,6 +257,7 @@ class WholesalePosApp extends StatefulWidget {
 
 class _WholesalePosAppState extends State<WholesalePosApp> {
   late ThemeMode _themeMode;
+  final _tapGuard = TapGuard.observer();
 
   @override
   void initState() {
@@ -259,6 +267,7 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
 
   Future<void> _toggleTheme(bool isDark) async {
     setState(() => _themeMode = isDark ? ThemeMode.dark : ThemeMode.light);
+    AppDesign.rebuildAll(context);
     // Await the write so the choice is persisted even if the app is closed
     // immediately after toggling.
     await LocalDatabase.setSetting(
@@ -279,6 +288,9 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
     return MaterialApp(
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [_tapGuard],
+      builder: (_, child) =>
+          ClockWarning(child: TapGuard(child: TypingRoom(child: child))),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -535,12 +547,10 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> {
   User? _currentUser;
   bool _restoring = true;
-  bool _ownerAuthPromptShown = false;
-  DateTime _lastOwnerPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _ownerActionTimer;
   late final SessionStore _sessions = SettingsSessionStore(widget.db);
 
-  /// First-owner cloud reconciliation (Request 3 P0): a native install can
+  /// First-owner cloud reconciliation: a native install can
   /// create its OWNER fully offline, but the cloud only learns that owner
   /// through the secure `setup_owner` bootstrap — never through device sync.
   late final OwnerBootstrapService _ownerBootstrap = OwnerBootstrapService(
@@ -550,6 +560,27 @@ class _AuthWrapperState extends State<AuthWrapper> {
         LocalDatabase.getSetting(widget.db, DeviceActivation.activationCodeKey),
   );
 
+  /// The owner's daily backup in Google Drive.
+  late final DriveBackup? _driveBackup = DriveBackup.available
+      ? DriveBackup(SqliteLocalDataOps(widget.db))
+      : null;
+  bool _driveWarningShown = false;
+
+  Future<void> _backUpToDrive() async {
+    final drive = _driveBackup;
+    final user = _currentUser;
+    if (drive == null || user == null || user.role != 'OWNER') return;
+    await drive.backUpIfDue(user.id);
+    if (!drive.isStale || _driveWarningShown || !mounted) return;
+    _driveWarningShown = true;
+    await showResult(
+      context,
+      ok: false,
+      title: 'Google Drive backup stopped',
+      detail: '${drive.state.value.error} See Settings.',
+    );
+  }
+
   bool _grantPromptShown = false;
   DateTime _lastGrantPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -557,15 +588,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
   void initState() {
     super.initState();
     _restoreSession();
-    // Stage 4.1.3: pending owner transitions are recoverable — re-check on a
-    // slow cadence so a void recorded offline is offered for authorization
-    // again once the sync loop has delivered its prerequisite to the cloud,
-    // not only once per session. Owner-role gated: a cashier login never
-    // sees the prompt (authorization itself is still enforced server-side).
+    // A grant may only become renewable once the network is back.
     _ownerActionTimer = Timer.periodic(const Duration(minutes: 2), (_) {
-      _maybePromptOwnerAuthorization();
       _maybePromptGrantRenewal();
       unawaited(_ownerBootstrap.reconcile());
+      unawaited(_backUpToDrive());
     });
   }
 
@@ -615,12 +642,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
       _currentUser = restored;
       _restoring = false;
     });
-    _maybePromptOwnerAuthorization();
     _maybePromptGrantRenewal();
     unawaited(_ownerBootstrap.reconcile());
   }
 
-  /// Grant recovery after offline login / session restore (Request 3 P1):
+  /// Grant recovery after offline login / session restore:
   /// a user who signed in while offline holds no server-issued actor grant,
   /// so their queued rows would defer forever. When connectivity is back the
   /// only missing piece is proof of identity — ask for the password ONCE per
@@ -630,6 +656,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
     final service = widget.actorGrantService;
     final user = _currentUser;
     if (service == null || user == null || _grantPromptShown) return;
+    // The password is checked by the cloud: ask only when the last sync got
+    // through, so never without internet and never on a build without cloud.
+    final sync = widget.syncRuntime?.service.status.value;
+    if (!service.isConfigured || sync?.lastSuccess == null) return;
+    if (sync?.error != null) return;
     if (DateTime.now().difference(_lastGrantPromptAt) <
         const Duration(minutes: 10)) {
       return;
@@ -657,14 +688,16 @@ class _AuthWrapperState extends State<AuthWrapper> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Reconnect cloud sync'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(width: 360),
             const Text(
-              'This account has no active cloud-sync grant (it may have '
-              'expired or been issued while offline). Enter the account '
-              'password once to renew it — selling is not affected.',
+              'You signed in without internet. Enter your password once so '
+              'this device can send its work to the cloud. You can keep '
+              'selling either way.',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -687,8 +720,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       ),
     );
     if (renewed != true || !mounted) return;
+    // No dispose: the window still draws its fields while it closes.
     final password = passwordController.text;
-    passwordController.dispose();
     await service.acquire(
       user: user,
       username: user.username,
@@ -696,119 +729,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     );
   }
 
-  /// Stage 4.1: voids/decisions recorded while offline await authoritative
-  /// owner authorization through pos-api. When the till can reach it, ask the
-  /// owner to re-authenticate once per session; every pending record survives
-  /// restarts until the server confirms it.
-  Future<void> _maybePromptOwnerAuthorization() async {
-    // Only an owner can release these; a cashier session must never see the
-    // prompt (the server would refuse anyway, but don't even offer it).
-    if (_currentUser?.role != 'OWNER') return;
-    if (_ownerAuthPromptShown) return;
-    // Re-prompt at most every 10 minutes while work stays pending, so the
-    // dialog is persistent without nagging every sync cycle.
-    if (DateTime.now().difference(_lastOwnerPromptAt) <
-        const Duration(minutes: 10)) {
-      return;
-    }
-    final apiUrl = const String.fromEnvironment('WHOLESALE_POS_API_URL');
-    if (apiUrl.isEmpty) return;
-    final activationCode =
-        await LocalDatabase.getSetting(
-          widget.db,
-          DeviceActivation.activationCodeKey,
-        ) ??
-        '';
-    if (activationCode.isEmpty) return;
-    final reconciler = OwnerActionReconciler(
-      db: widget.db,
-      api: CloudApiClient(url: apiUrl, activationCode: activationCode),
-      activationCode: activationCode,
-    );
-    if (!await reconciler.hasPending()) return;
-    if (!mounted) return;
-    _ownerAuthPromptShown = true;
-    _lastOwnerPromptAt = DateTime.now();
-    await _showOwnerAuthorizationDialog(reconciler);
-    // If work remains (deferral, failure, or still-waiting targets), allow a
-    // later retry once the cooldown elapses — nothing is ever discarded.
-    if (mounted && await reconciler.pendingCount() != 0) {
-      _ownerAuthPromptShown = false;
-    }
-  }
-
-  Future<void> _showOwnerAuthorizationDialog(
-    OwnerActionReconciler reconciler,
-  ) async {
-    final usernameController = TextEditingController();
-    final passwordController = TextEditingController();
-    final authorized = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Authorize pending voids'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Voids recorded while offline need owner authorization '
-              'before the cloud accepts them. Sign in with your cloud '
-              'account to release them.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: usernameController,
-              decoration: const InputDecoration(labelText: 'Username'),
-            ),
-            TextField(
-              controller: passwordController,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Later'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Authorize'),
-          ),
-        ],
-      ),
-    );
-    if (authorized != true || !mounted) return;
-    final result = await reconciler.reconcile(
-      username: usernameController.text.trim(),
-      password: passwordController.text,
-    );
-    passwordController.dispose();
-    usernameController.dispose();
-    if (!mounted) return;
-    if (result.error != null) {
-      await showResult(
-        context,
-        ok: false,
-        title: 'Authorization failed',
-        detail: result.error!,
-      );
-    } else if (result.confirmed > 0) {
-      await showResult(
-        context,
-        ok: true,
-        title: 'Owner actions authorized',
-        detail:
-            '${result.confirmed} pending void'
-            '${result.confirmed == 1 ? '' : 's'} authorized.',
-      );
-    }
-  }
-
   Future<void> _onLoginSuccess(User user) async {
     setState(() => _currentUser = user);
-    _maybePromptOwnerAuthorization();
     _maybePromptGrantRenewal();
     unawaited(_ownerBootstrap.reconcile());
     // "Sign in and see the whole shop": refresh immediately instead of waiting
@@ -860,16 +782,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 
   Future<void> _onLogout() async {
-    // Re-arm the owner-authorization prompt: pending void transitions must be
-    // recoverable after sign-out, not only once per app launch.
-    _ownerAuthPromptShown = false;
     widget.actorGrantService?.store.currentUserId = null;
     await _sessions.clear();
     if (!mounted) return;
     setState(() => _currentUser = null);
   }
 
-  /// WEB-02: a till with sync configured must reach the cloud once before it
+  /// A till with sync configured must reach the cloud once before it
   /// may offer first-owner setup, so a second till of an existing shop never
   /// creates a duplicate owner while offline. Builds without sync (or with no
   /// cloud target) set up locally as before.
@@ -917,6 +836,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       deviceId: widget.deviceId,
       currentUser: _currentUser!,
       onLogout: _onLogout,
+      driveBackup: _driveBackup,
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
       syncRuntime: widget.syncRuntime,
@@ -924,6 +844,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 }
 
+/// The signed-in shell of a till: [MainScaffold] on the device's own database,
+/// woken by and waking the sync.
 class MainLayout extends StatefulWidget {
   final Database db;
   final ProductRepository productRepository;
@@ -939,6 +861,7 @@ class MainLayout extends StatefulWidget {
   /// Drives the "Cloud Sync" row in Settings and refreshes the data screens
   /// when a pull lands another till's transactions.
   final SyncRuntime? syncRuntime;
+  final DriveBackup? driveBackup;
 
   const MainLayout({
     super.key,
@@ -953,6 +876,7 @@ class MainLayout extends StatefulWidget {
     required this.isDarkMode,
     required this.onToggleTheme,
     this.syncRuntime,
+    this.driveBackup,
   });
 
   @override
@@ -960,7 +884,18 @@ class MainLayout extends StatefulWidget {
 }
 
 class _MainLayoutState extends State<MainLayout> {
-  int _selectedIndex = 0;
+  final _shell = GlobalKey<MainScaffoldState>();
+
+  late final _backend = NativeBackend(
+    db: widget.db,
+    deviceId: widget.deviceId,
+    products: widget.productRepository,
+    sales: widget.saleRepository,
+    users: widget.userRepository,
+    shifts: widget.shiftRepository,
+    syncRuntime: widget.syncRuntime,
+    driveBackup: widget.driveBackup,
+  );
 
   ValueNotifier<SyncStatus>? _syncStatus;
 
@@ -969,1005 +904,54 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     _syncStatus = widget.syncRuntime?.service.status;
     _syncStatus?.addListener(_onSyncStatusChanged);
+    fetchFromOtherDevices = _syncStatus == null ? null : _fetchFromOtherDevices;
   }
 
   @override
   void dispose() {
     _syncStatus?.removeListener(_onSyncStatusChanged);
+    if (fetchFromOtherDevices == _fetchFromOtherDevices) {
+      fetchFromOtherDevices = null;
+    }
     super.dispose();
   }
 
-  /// A pull that wrote rows means another till rang up sales that no screen here
-  /// has ever shown. Refresh in place instead of waiting for the operator to
-  /// switch tabs — "sign in and see the whole shop" has to be visible, not just
-  /// true in the database.
+  /// One sync round for the ↻ button. A round that is already running is waited
+  /// for instead. Without internet the page keeps what is on this device.
+  Future<bool> _fetchFromOtherDevices() async {
+    final service = widget.syncRuntime!.service;
+    if (service.isHalted || !service.status.value.configured) return false;
+    final ended = Completer<void>();
+    void end() => ended.isCompleted ? null : ended.complete();
+    service.status.addListener(end);
+    try {
+      service.syncNow(forcePull: true).ignore();
+      await ended.future.timeout(const Duration(seconds: 8), onTimeout: () {});
+      return service.status.value.applied > 0;
+    } finally {
+      service.status.removeListener(end);
+    }
+  }
+
+  /// A pull that wrote rows means another till made sales no screen here has
+  /// shown. Show them now instead of when the page is next opened.
   void _onSyncStatusChanged() {
     if ((_syncStatus?.value.applied ?? 0) <= 0) return;
-    _loadScreen(_selectedIndex, silent: true);
+    _shell.currentState?.refreshCurrent();
   }
 
-  /// Feature key at each nav position, rebuilt every frame from the account's
-  /// ticks so tab-change / sale-complete handlers resolve the current screen
-  /// without hard-coded indexes (the visible set differs per account).
-  List<String> _navFeatureKeys = const [];
-
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final GlobalKey<RegisterScreenState> _registerKey =
-      GlobalKey<RegisterScreenState>();
-  final GlobalKey<DashboardScreenState> _dashboardKey =
-      GlobalKey<DashboardScreenState>();
-  final GlobalKey<ReportsScreenState> _reportsKey =
-      GlobalKey<ReportsScreenState>();
-  final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
-
-  /// Warehouse tab handle + its SQLite repository. Constructed lazily from the
-  /// shared [widget.db]; the feature is independent, so it only ever touches the
-  /// picklist tables and the sync outbox.
-  final GlobalKey<WarehouseScreenState> _warehouseKey =
-      GlobalKey<WarehouseScreenState>();
-
-  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
-  /// the Warehouse nav entry's badge.
-  int _warehouseBadge = 0;
-
-  void _onWarehouseToGiveCount(int count) {
-    if (count == _warehouseBadge) return;
-    setState(() => _warehouseBadge = count);
-  }
-
-  final GlobalKey<inventory.InventoryScreenState> _inventoryKey =
-      GlobalKey<inventory.InventoryScreenState>();
-  final GlobalKey<PurchasedScreenState> _purchasedKey =
-      GlobalKey<PurchasedScreenState>();
-  // Round 4 J3: untyped keys for the screens with private state classes.
-  final GlobalKey _customersKey = GlobalKey();
-  final GlobalKey _bulkOrdersKey = GlobalKey();
-  final GlobalKey _pickupsKey = GlobalKey();
-  late final PicklistRepository _picklistRepository = SqflitePicklistRepository(
-    widget.db,
+  @override
+  Widget build(BuildContext context) => MainScaffold(
+    key: _shell,
+    backend: _backend,
+    currentUser: widget.currentUser,
+    onLogout: widget.onLogout,
+    isDarkMode: widget.isDarkMode,
+    onToggleTheme: widget.onToggleTheme,
+    // The sync loop may idle for a minute between rounds; a sale must not
+    // wait for that.
+    onLocalChange: widget.syncRuntime?.service.notifyLocalActivity,
   );
-
-  /// Inventory tab handle + its SQLite repository, constructed lazily from
-  /// the shared [widget.db] exactly like the picklist repository above.
-  late final InventoryRepository _inventoryRepository =
-      SqfliteInventoryRepository(widget.db);
-
-  /// POS direct-deduction inventory lookup for the New Sale dialog. The
-  /// inventory repository implements [PosInventoryRepository]; the cast keeps
-  /// manual-only behaviour if a backend ever supplies one that does not.
-  PosInventoryRepository? get _posInventory =>
-      _inventoryRepository is PosInventoryRepository
-      ? _inventoryRepository as PosInventoryRepository
-      : null;
-
-  /// Customer credit directory for loan sales and the Credit tab.
-  late final CreditRepository _creditRepository = SqfliteCreditRepository(
-    widget.db,
-  );
-
-  /// Silent background refreshes so every data screen shows the latest
-  /// figures. Each loader is guarded by its GlobalKey, so a screen the account
-  /// can't open (null currentState) is simply skipped.
-  void _refreshDataScreens() {
-    _registerKey.currentState?.loadData(silent: true);
-    _dashboardKey.currentState?.loadDashboard(silent: true);
-    _reportsKey.currentState?.loadReports();
-    _salesKey.currentState?.refresh();
-    _warehouseKey.currentState?.refresh(silent: true);
-    _inventoryKey.currentState?.refresh(silent: true);
-    _purchasedKey.currentState?.refresh(silent: true);
-  }
-
-  /// This till just wrote something the rest of the shop has to hear about.
-  ///
-  /// The adaptive loop is allowed to idle at a minute between cycles, and a
-  /// sale must not wait for that. One call drops the cadence back to the floor
-  /// and re-arms the timer for right now (see [SyncService.notifyLocalActivity]).
-  void _wakeSync() => widget.syncRuntime?.service.notifyLocalActivity();
-
-  /// A purchase or receipt changes the stock projection on the inventory
-  /// tab. The Purchased screen refreshes itself when its hub route returns.
-  void _onPurchasedDataChanged() {
-    _wakeSync();
-    _inventoryKey.currentState?.refresh(silent: true);
-  }
-
-  /// Inventory writes are followed by a local list refresh in InventoryScreen.
-  /// Wake sync and refresh purchase history without starting a second
-  /// competing inventory load.
-  void _onInventoryDataChanged() {
-    _wakeSync();
-    _purchasedKey.currentState?.refresh(silent: true);
-  }
-
-  /// Round 4 J3: ask the selected tab's state to reload its own data.
-  void _refreshTab(int index) {
-    if (index < 0 || index >= _navFeatureKeys.length) return;
-    final State? state = switch (_navFeatureKeys[index]) {
-      'dashboard' => _dashboardKey.currentState,
-      'register' => _registerKey.currentState,
-      'warehouse' => _warehouseKey.currentState,
-      'inventory' => _inventoryKey.currentState,
-      'purchased' => _purchasedKey.currentState,
-      'pickups' => _pickupsKey.currentState,
-      'customers' => _customersKey.currentState,
-      'bulk_orders' => _bulkOrdersKey.currentState,
-      _ => null,
-    };
-    if (state is RefreshableTab) state.refreshTab();
-  }
-
-  void _loadScreen(int index, {bool silent = false}) {
-    if (index < 0 || index >= _navFeatureKeys.length) return;
-    _refreshTab(index);
-    switch (_navFeatureKeys[index]) {
-      case 'dashboard':
-        _dashboardKey.currentState?.loadDashboard(silent: silent);
-      case 'pos':
-        _salesKey.currentState?.refresh();
-      case 'register':
-        _registerKey.currentState?.loadData(silent: silent);
-      case 'warehouse':
-        _warehouseKey.currentState?.refresh(silent: silent);
-      case 'inventory':
-        _inventoryKey.currentState?.refresh(silent: silent);
-      case 'purchased':
-        _purchasedKey.currentState?.refresh(silent: silent);
-      case 'reports':
-        _reportsKey.currentState?.loadReports();
-    }
-  }
-
-  /// Android's system back used to close the app from any tab. Treat it as
-  /// "return to the first tab" instead, and only let the system exit from
-  /// there. Wrapped around the tab content so a pushed route or an open sheet
-  /// keeps its own, normal back behaviour.
-  Widget _backGuard(Widget child) {
-    return PopScope(
-      canPop: _selectedIndex == 0,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        setState(() => _selectedIndex = 0);
-        _loadScreen(0, silent: true);
-      },
-      child: child,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final user = widget.currentUser;
-
-    // Completing a sale refreshes every data screen; the POS tab itself
-    // resets its cart for the next customer (Round 3: no jump to Register).
-    void onSaleCompleted() {
-      _wakeSync();
-      _refreshDataScreens();
-    }
-
-    VoidCallback? openTab(String key) {
-      if (!_navFeatureKeys.contains(key)) return null;
-      return () {
-        final index = _navFeatureKeys.indexOf(key);
-        if (index >= 0) setState(() => _selectedIndex = index);
-      };
-    }
-
-    final nativeBackend = NativeBackend(
-      db: widget.db,
-      deviceId: widget.deviceId,
-      users: widget.userRepository,
-      sales: widget.saleRepository,
-    );
-    final salesScreen = SalesScreen(
-      key: _salesKey,
-      saleRepository: widget.saleRepository,
-      shiftRepository: widget.shiftRepository,
-      inventoryRepository: _posInventory,
-      creditRepository: _creditRepository,
-      deviceId: widget.deviceId,
-      currentUser: user,
-      onSaleCompleted: onSaleCompleted,
-      onOpenSalesHistory: user.can('history')
-          ? () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => SalesByDayScreen(
-                  saleRepository: widget.saleRepository,
-                  currentUser: user,
-                  pickupRepository: nativeBackend.pickups,
-                  creditRepository: _creditRepository,
-                  inventoryRepository: _posInventory,
-                  bulkOrders: nativeBackend.bulkOrders,
-                  onSaleVoided: _refreshDataScreens,
-                  initialPeriod: DataPeriodPreset.today,
-                ),
-              ),
-            )
-          : null,
-      onOpenPickups: openTab('pickups'),
-    );
-    final registerScreen = RegisterScreen(
-      key: _registerKey,
-      onShiftUpdated: () {
-        // Shift opens, closes and cash movements are ledger writes like any
-        // other: the drawer balance on another till should not wait out a
-        // backoff to learn about them.
-        _wakeSync();
-        _refreshDataScreens();
-      },
-      currentUser: user,
-      shiftRepository: widget.shiftRepository,
-      saleRepository: widget.saleRepository,
-      pickupRepository: nativeBackend.pickups,
-      creditRepository: _creditRepository,
-      inventoryRepository: _posInventory,
-      workersPayRepository: nativeBackend.workersPay,
-      onPrintDayReport: (context, day) => printDocument(
-        context,
-        () async => loadAndBuildDayReport(
-          shifts: widget.shiftRepository,
-          sales: widget.saleRepository,
-          userId: user.id,
-          day: day,
-          header: await loadPrintHeader(),
-        ),
-        printFileName('DayReport', '', date: day),
-      ),
-    );
-    final settingsScreen = SettingsScreen(
-      currentUser: user,
-      backend: nativeBackend,
-      onLogout: widget.onLogout,
-      isDarkMode: widget.isDarkMode,
-      onToggleTheme: widget.onToggleTheme,
-      syncRuntime: widget.syncRuntime,
-    );
-
-    // One destination per feature the account is ticked for, in registry order.
-    // Owner bypasses the ticks (User.can returns true for everything). Settings
-    // is always appended last so every account can log out / change theme.
-    final entries = <_ShellDestination>[];
-    void add(String key, Widget screen) {
-      if (!user.can(key)) return;
-      final def = kFeatures.firstWhere((f) => f.key == key);
-      entries.add(_ShellDestination(key, def.label, def.icon, screen));
-    }
-
-    add(
-      'dashboard',
-      DashboardScreen(
-        key: _dashboardKey,
-        saleRepository: widget.saleRepository,
-        reporting: nativeBackend.reporting,
-        creditRepository: _creditRepository,
-        stockOperationsRepository: nativeBackend.stockOperations,
-        pickupRepository: nativeBackend.pickups,
-        posInventoryRepository: _posInventory,
-        bulkOrders: nativeBackend.bulkOrders,
-        currentUser: user,
-        onOpenInventory: () {
-          final idx = _navFeatureKeys.indexOf('inventory');
-          if (idx >= 0) setState(() => _selectedIndex = idx);
-        },
-        onOpenPickups: () {
-          final idx = _navFeatureKeys.indexOf('pickups');
-          if (idx >= 0) setState(() => _selectedIndex = idx);
-        },
-      ),
-    );
-    add('pos', salesScreen);
-    // Customers rides the same till permission as the loan sales that create the debt.
-    if (user.can('pos')) {
-      // The customer directory feeds the checkout picker and the Credit
-      // desk — same till permission, same repository.
-      entries.add(
-        _ShellDestination(
-          'customers',
-          'Customers',
-          CupertinoIcons.person_2,
-          customers_screen.CustomersScreen(
-            key: _customersKey,
-            creditRepository: _creditRepository,
-            currentUser: user,
-            onDataChanged: _wakeSync,
-            shiftRepository: widget.shiftRepository,
-            bulkOrders: nativeBackend.bulkOrders,
-            saleRepository: widget.saleRepository,
-          ),
-        ),
-      );
-    }
-    add(
-      'purchased',
-      PurchasedScreen(
-        key: _purchasedKey,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        productRepository: nativeBackend.products,
-        inventoryRepository: _inventoryRepository,
-        onDataChanged: _onPurchasedDataChanged,
-        embedded: true,
-        currentUser: user,
-      ),
-    );
-    add('register', registerScreen);
-    // Warehouse Picklists: independent of Sales/Register. Picklists
-    // arrive automatically from POS sales; released bulk orders with
-    // untaken lines join the same To give list (Round 4 F1). Shown for the
-    // warehouse tick, the warehouse-fill tick OR bulk_orders_take, so
-    // workers who only load bulk orders still see it.
-    if (user.can(FeatureDef.warehouse) ||
-        user.can(FeatureDef.warehouseFill) ||
-        user.can('bulk_orders_take')) {
-      final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
-      entries.add(
-        _ShellDestination(
-          FeatureDef.warehouse,
-          def.label,
-          def.icon,
-          WarehouseScreen(
-            key: _warehouseKey,
-            repository: _picklistRepository,
-            currentUser: user,
-            bulkOrders: nativeBackend.bulkOrders,
-            credit: _creditRepository,
-            posInventory: _posInventory,
-            onToGiveCountChanged: _onWarehouseToGiveCount,
-            onDataChanged: _wakeSync,
-          ),
-        ),
-      );
-    }
-    add(
-      'inventory',
-      inventory.InventoryScreen(
-        key: _inventoryKey,
-        repository: _inventoryRepository,
-        currentUser: user,
-        conflictRepository: nativeBackend.inventoryConflicts,
-        reporting: nativeBackend.reporting,
-        stockOperationsRepository: nativeBackend.stockOperations,
-        productRepository: nativeBackend.products,
-        productImageRepository: nativeBackend.productImages,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        onDataChanged: _onInventoryDataChanged,
-        onOpenPurchased: openTab('purchased'),
-      ),
-    );
-    if (user.can('pickups')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
-      entries.add(
-        _ShellDestination(
-          'pickups',
-          def.label,
-          def.icon,
-          pickups_ui.PickupsScreen(
-            key: _pickupsKey,
-            repository: nativeBackend.pickups,
-            bulkOrders: nativeBackend.bulkOrders,
-            posInventory: _posInventory,
-            currentUser: user,
-            onDataChanged: _wakeSync,
-            swapLauncher:
-                (
-                  ctx, {
-                  required order,
-                  required cancelMilliunits,
-                  required refundMinor,
-                }) async {
-                  final inventory = _posInventory;
-                  if (inventory == null) {
-                    await showResult(
-                      ctx,
-                      ok: false,
-                      title: 'Swap checkout unavailable',
-                      detail: 'Swap checkout is unavailable on this device.',
-                    );
-                    return;
-                  }
-                  final result = await Navigator.of(ctx)
-                      .push<(String, String?)>(
-                        MaterialPageRoute<(String, String?)>(
-                          builder: (_) => NewSaleScreen(
-                            saleRepository: widget.saleRepository,
-                            shiftRepository: widget.shiftRepository,
-                            inventoryRepository: inventory,
-                            creditRepository: _creditRepository,
-                            deviceId: widget.deviceId,
-                            currentUser: user,
-                            swap: SaleSwapRequest(
-                              saleId: order.saleId,
-                              cancelMilliunits: cancelMilliunits,
-                              refundMinor: refundMinor,
-                              customerId: order.customerId ?? '',
-                              customerName: order.customerName,
-                              pickups: nativeBackend.pickups,
-                            ),
-                          ),
-                        ),
-                      );
-                  if (result != null) _wakeSync();
-                },
-          ),
-        ),
-      );
-    }
-    if (user.can('bulk_orders') || user.can('bulk_orders_take')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
-      entries.add(
-        _ShellDestination(
-          'bulk_orders',
-          def.label,
-          def.icon,
-          bulk_ui.BulkOrdersScreen(
-            key: _bulkOrdersKey,
-            repository: nativeBackend.bulkOrders,
-            currentUser: user,
-            creditRepository: _creditRepository,
-            posInventory: _posInventory,
-            onDataChanged: _wakeSync,
-            saleRepository: widget.saleRepository,
-            productRepository: widget.productRepository,
-          ),
-        ),
-      );
-    }
-    add(
-      'reports',
-      ReportsScreen(
-        key: _reportsKey,
-        saleRepository: widget.saleRepository,
-        reporting: nativeBackend.reporting,
-        directPurchases: nativeBackend.directPurchases,
-        purchaseReceipts: nativeBackend.purchaseReceipts,
-        inventory: _inventoryRepository,
-        stockOperations: nativeBackend.stockOperations,
-        credit: _creditRepository,
-        products: nativeBackend.products,
-        bulkOrders: nativeBackend.bulkOrders,
-        pickups: nativeBackend.pickups,
-        shiftRepository: widget.shiftRepository,
-        currentUser: user,
-      ),
-    );
-    // Settings is always visible regardless of ticks (logout / theme).
-    entries.add(
-      _ShellDestination(
-        'settings',
-        'Settings',
-        CupertinoIcons.gear,
-        settingsScreen,
-      ),
-    );
-
-    _navFeatureKeys = [for (final e in entries) e.key];
-    final screens = [for (final e in entries) e.screen];
-    if (_selectedIndex >= screens.length) _selectedIndex = 0;
-    final settingsIndex = screens.length - 1;
-
-    final allNavItems = [
-      for (var i = 0; i < entries.length; i++)
-        _NavItem(
-          i,
-          entries[i].icon,
-          entries[i].label,
-          badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
-        ),
-    ];
-    // The first [pillCount] destinations lead the bottom pill; the rest live in
-    // the hamburger drawer. At most 5, but never more than the visible count.
-    final pillCount = entries.length < 5 ? entries.length : 5;
-    final pillItems = allNavItems.take(pillCount).toList();
-    final drawerItems = allNavItems.skip(pillCount).toList();
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isCompact = constraints.maxWidth < 600;
-        if (isCompact) {
-          return Scaffold(
-            key: _scaffoldKey,
-            backgroundColor: AppDesign.bg,
-            // extendBody:false keeps each child screen's body (and its FAB) above
-            // the floating pill; extendBody:true let them drop behind the nav.
-            extendBody: false,
-            // Slim menu strip only — every tab screen draws its own titled
-            // header, so a second title here read as a duplicate header.
-            appBar: AppBar(
-              toolbarHeight: 44,
-              backgroundColor: AppDesign.bg,
-              leading: IconButton(
-                icon: const Icon(CupertinoIcons.line_horizontal_3),
-                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-              ),
-            ),
-            drawer: _buildDrawer(context, drawerItems),
-            body: _backGuard(
-              IndexedStack(index: _selectedIndex, children: screens),
-            ),
-            bottomNavigationBar: _mobilePillNav(pillItems),
-          );
-        }
-
-        // Linear sidebar: 220–240px, elevated surface, hairline divider.
-        final sidebarWidth = constraints.maxWidth < 900 ? 220.0 : 240.0;
-        return Scaffold(
-          body: Row(
-            children: [
-              Container(
-                width: sidebarWidth,
-                decoration: BoxDecoration(
-                  color: AppDesign.card,
-                  border: Border(
-                    right: BorderSide(color: AppDesign.cardBorder),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(20.0),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: AppDesign.primary,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                'W',
-                                style: TextStyle(
-                                  color: AppDesign.onPrimary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                  fontFamily: AppDesign.fontBody,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(
-                              'Wholesale POS',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                                letterSpacing: -0.3,
-                                color: AppDesign.textHi,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        children: [
-                          for (final it in allNavItems)
-                            _buildNavItem(
-                              it.index,
-                              it.icon,
-                              it.label,
-                              it.badge,
-                            ),
-                        ],
-                      ),
-                    ),
-                    Divider(color: AppDesign.stroke, height: 1),
-                    InkWell(
-                      onTap: () {
-                        setState(() => _selectedIndex = settingsIndex);
-                        _loadScreen(settingsIndex, silent: true);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppDesign.primary,
-                              ),
-                              child: Center(
-                                child: IdentityAvatar(
-                                  identity: widget.currentUser.username,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    widget.currentUser.username,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12.5,
-                                      color: AppDesign.textHi,
-                                      fontFamily: AppDesign.fontBody,
-                                    ),
-                                  ),
-                                  Text(
-                                    widget.currentUser.role,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: AppDesign.textLo,
-                                      fontFamily: AppDesign.fontData,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              CupertinoIcons.gear,
-                              size: 16,
-                              color: AppDesign.textLo,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _backGuard(
-                  IndexedStack(index: _selectedIndex, children: screens),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  /// Floating frosted-glass pill bottom nav for phones. Renders exactly the
-  /// role's primary destinations; everything else lives behind the app-bar
-  /// menu icon that opens the drawer.
-  Widget _mobilePillNav(List<_NavItem> items) {
-    // A custom bottomNavigationBar does not get the system bottom inset for
-    // free, so wrap in SafeArea(bottom: true) — otherwise the pill collides
-    // with the Android back/home/recents bar and becomes partly unclickable.
-    return SafeArea(
-      top: false,
-      child: Padding(
-        // Extra bottom clearance lifts the pill above the phone's home-indicator
-        // / gesture zone so its buttons stay tappable.
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        child: Container(
-          height: 62,
-          decoration: BoxDecoration(
-            color: AppDesign.bgElevated,
-            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-            border: Border.all(color: AppDesign.stroke),
-            boxShadow: AppDesign.cardShadow(),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-            child: Row(
-              children: [
-                for (final it in items) Expanded(child: _pillItem(it)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _pillItem(_NavItem it) {
-    final sel = _selectedIndex == it.index;
-    return InkWell(
-      onTap: () {
-        setState(() => _selectedIndex = it.index);
-        _loadScreen(it.index, silent: true);
-      },
-      borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: sel
-                      ? AppDesign.accent.withValues(alpha: 0.14)
-                      : Colors.transparent,
-                ),
-                child: Icon(
-                  it.icon,
-                  size: 22,
-                  color: sel ? AppDesign.accent : AppDesign.textLo,
-                ),
-              ),
-              if (it.badge > 0)
-                Positioned(
-                  right: -4,
-                  top: -2,
-                  child: _NavBadge(count: it.badge),
-                ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            it.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-              color: sel ? AppDesign.accent : AppDesign.textLo,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNavItem(int index, IconData icon, String label, int badge) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: _SidebarNavButton(
-        icon: icon,
-        label: label,
-        badge: badge,
-        selected: _selectedIndex == index,
-        onTap: () {
-          setState(() => _selectedIndex = index);
-          _loadScreen(index, silent: true);
-        },
-      ),
-    );
-  }
-
-  /// Slide-out navigation for compact (phone) widths. Mirrors the sidebar's
-  /// destinations; selecting one also closes the drawer.
-  Widget _buildDrawer(BuildContext context, List<_NavItem> drawerItems) {
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppDesign.primary,
-                    ),
-                    child: Center(
-                      child: IdentityAvatar(
-                        identity: widget.currentUser.username,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.currentUser.username,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
-                            color: AppDesign.textHi,
-                            fontFamily: AppDesign.fontBody,
-                          ),
-                        ),
-                        Text(
-                          widget.currentUser.role,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: AppDesign.textLo,
-                            fontFamily: AppDesign.fontData,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Divider(color: AppDesign.stroke, height: 1),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                children: [
-                  for (final item in drawerItems)
-                    ListTile(
-                      selected: _selectedIndex == item.index,
-                      selectedTileColor: AppDesign.tertiaryFill,
-                      selectedColor: AppDesign.accent,
-                      leading: Icon(
-                        item.icon,
-                        size: 18,
-                        color: _selectedIndex == item.index
-                            ? AppDesign.accent
-                            : AppDesign.textLo,
-                      ),
-                      title: Text(
-                        item.label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: _selectedIndex == item.index
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: _selectedIndex == item.index
-                              ? AppDesign.accent
-                              : AppDesign.textLo,
-                          fontFamily: AppDesign.fontBody,
-                        ),
-                      ),
-                      trailing: item.badge > 0
-                          ? _NavBadge(count: item.badge)
-                          : null,
-                      onTap: () {
-                        setState(() => _selectedIndex = item.index);
-                        _loadScreen(item.index, silent: true);
-                        Navigator.of(context).pop();
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A navigation destination shared by the desktop sidebar and the mobile drawer.
-class _NavItem {
-  final int index;
-  final IconData icon;
-  final String label;
-  final int badge;
-
-  // ignore: unused_element_parameter
-  const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
-}
-
-/// Round 3 shell sidebar item: selected item is a green pill with white text,
-/// hover grey, same icons.
-class _SidebarNavButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final int badge;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SidebarNavButton({
-    required this.icon,
-    required this.label,
-    required this.badge,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  State<_SidebarNavButton> createState() => _SidebarNavButtonState();
-}
-
-class _SidebarNavButtonState extends State<_SidebarNavButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final selected = widget.selected;
-    final fg = selected ? Colors.white : AppDesign.textStrong;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppDesign.primary
-                : _hover
-                ? AppDesign.tertiaryFill
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, size: 19, color: fg),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: fg,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-              if (widget.badge > 0) ...[
-                const SizedBox(width: 6),
-                _NavBadge(count: widget.badge, onPill: selected),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Small round count badge on a nav entry.
-class _NavBadge extends StatelessWidget {
-  final int count;
-  final bool onPill;
-
-  const _NavBadge({required this.count, this.onPill = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minWidth: 18),
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: onPill ? Colors.white : AppDesign.amountRed,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Text(
-        count > 99 ? '99+' : '$count',
-        style: TextStyle(
-          color: onPill ? AppDesign.amountRed : Colors.white,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          fontFamily: AppDesign.fontBody,
-          height: 1.1,
-        ),
-      ),
-    );
-  }
-}
-
-/// A feature-tab destination built per-account in [MainLayout.build]: the
-/// feature key (for sale-complete register-landing resolution), its nav label /
-/// icon, and the already-constructed screen widget for the IndexedStack.
-class _ShellDestination {
-  final String key;
-  final String label;
-  final IconData icon;
-  final Widget screen;
-
-  const _ShellDestination(this.key, this.label, this.icon, this.screen);
 }
 
 /// Shown instead of a blank window if startup fails.

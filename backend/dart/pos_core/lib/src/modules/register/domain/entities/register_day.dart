@@ -9,6 +9,8 @@ class RegisterDay {
   final int creditRepaymentsCash;
   final int creditsIn;
   final int debitsOut;
+
+  /// Cash given back for ቀሪ እቃ and fakturs (positive).
   final int cashRefunds;
   final int cashPaymentChanges;
   final int drawerEnd;
@@ -17,11 +19,11 @@ class RegisterDay {
   final int debitsCount;
   final int voidedCount;
 
-  /// Cash paid out for voided sales (positive).
+  /// Cash given back for voided sales and returned items (positive).
   final int voidRefundsCash;
 
-  /// Cash received on bulk orders (items + workers part).
-  final int bulkOrderCash;
+  /// Refunds sent by bank (positive). Never in the drawer, only shown.
+  final int bankRefunds;
 
   /// Workers' pay paid out from the drawer (non-voided WORKERS_PAY rows).
   final int workersPaid;
@@ -42,7 +44,7 @@ class RegisterDay {
     required this.debitsCount,
     required this.voidedCount,
     this.voidRefundsCash = 0,
-    this.bulkOrderCash = 0,
+    this.bankRefunds = 0,
     this.workersPaid = 0,
   });
 
@@ -50,7 +52,6 @@ class RegisterDay {
   int get sumIn =>
       cashSales +
       creditRepaymentsCash +
-      bulkOrderCash +
       creditsIn +
       (cashPaymentChanges > 0 ? cashPaymentChanges : 0);
 
@@ -61,6 +62,13 @@ class RegisterDay {
       voidRefundsCash +
       cashRefunds +
       (cashPaymentChanges < 0 ? -cashPaymentChanges : 0);
+
+  bool get hasActivity =>
+      sumIn != 0 ||
+      sumOut != 0 ||
+      bankSales != 0 ||
+      bankRefunds != 0 ||
+      salesCount + creditsCount + debitsCount + voidedCount > 0;
 
   bool get reconciles => drawerStart + sumIn - sumOut == drawerEnd;
 
@@ -80,7 +88,7 @@ class RegisterDay {
     'debits_count': debitsCount,
     'voided_count': voidedCount,
     'void_refunds_cash': voidRefundsCash,
-    'bulk_order_cash': bulkOrderCash,
+    'bank_refunds': bankRefunds,
     'workers_paid': workersPaid,
   };
 
@@ -100,7 +108,7 @@ class RegisterDay {
     debitsCount: (map['debits_count'] as num?)?.toInt() ?? 0,
     voidedCount: (map['voided_count'] as num?)?.toInt() ?? 0,
     voidRefundsCash: (map['void_refunds_cash'] as num?)?.toInt() ?? 0,
-    bulkOrderCash: (map['bulk_order_cash'] as num?)?.toInt() ?? 0,
+    bankRefunds: (map['bank_refunds'] as num?)?.toInt() ?? 0,
     workersPaid: (map['workers_paid'] as num?)?.toInt() ?? 0,
   );
 }

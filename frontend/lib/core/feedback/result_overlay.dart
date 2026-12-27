@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_design.dart';
 import '../theme/ui_kit/busy_button.dart';
 
-/// Shows the shared result card (mockup 08).
+/// Shows the shared result card.
 ///
 /// ✓ — green circle with a self-drawing check, title and detail; closes
 /// itself after 1.6 s or on tap. ✗ — red circle with an X, the plain reason
@@ -59,8 +59,7 @@ class _ResultCardState extends State<_ResultCard>
     _stroke.forward();
     if (widget.ok) {
       _autoClose = Timer(const Duration(milliseconds: 1600), () {
-        if (!mounted) return;
-        Navigator.of(context).maybePop();
+        if (mounted) _close();
       });
     }
   }
@@ -74,7 +73,9 @@ class _ResultCardState extends State<_ResultCard>
   }
 
   void _close() {
-    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    // While the card fades out it is no longer current: closing it a second
+    // time would close the page below.
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
   }
 
   @override

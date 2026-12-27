@@ -6,7 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Fakturs (Round 5 M1-M10): the local repository enforces every rule the
+/// Fakturs: the local repository enforces every rule the
 /// server mirrors — create records the sale and takes the stock, only the
 /// owner edits after release, takes move no stock, payments allocate
 /// items-first, refunds are required when money exceeds the new totals, and
@@ -130,6 +130,8 @@ void main() {
     String id = 'bo-1',
     List<BulkOrderLine>? lines,
     String? note,
+    bool discountOn = false,
+    int frontBalance = 0,
   }) {
     final now = DateTime.now();
     return BulkOrder(
@@ -137,6 +139,8 @@ void main() {
       customerId: 'c-1',
       storeId: 'store-1',
       note: note,
+      discountOn: discountOn,
+      frontBalance: frontBalance,
       createdBy: 'worker-1',
       createdAt: now,
       updatedAt: now,
@@ -161,7 +165,7 @@ void main() {
   test('creator edits before release; others without the right cannot', () async {
     await bulk.save(order: order(), userId: 'worker-1');
     var o = await fresh('bo-1');
-    // Round 5 M2: a faktur is a recorded sale from the moment it exists.
+    // A faktur is a recorded sale from the moment it exists.
     expect(o.isOpen && o.isChecked && !o.isReleased, isTrue);
     expect(o.itemsTotal, 20000); // 2 units x 10000
     expect(o.workersTotal, 1000); // 2 units x 500
@@ -185,7 +189,7 @@ void main() {
   });
 
   test('create stamps line cost; after release only the owner edits', () async {
-    // Round 5 M2/M10: create stamps checked_at and the line cost.
+    // Create stamps checked_at and the line cost.
     await bulk.save(order: order(), userId: 'worker-1');
     final checked = await fresh('bo-1');
     expect(checked.isChecked, isTrue);
@@ -210,32 +214,25 @@ void main() {
     expect(edited.lines.single.unitCostMm, 4000);
   });
 
-  test('release needs no payment; release and paid are owner-only', () async {
-    // Round 5 C6 (M8): payment and release are independent.
+  test('release needs no payment; entry users release and only owners pay', () async {
+    // Payment and release are independent.
     await bulk.save(order: order(), userId: 'worker-1');
     await expectLater(
-      bulk.markPaidStep('bo-1', userId: 'worker-1'),
+      bulk.payFaktur(orderId: 'bo-1', cashMinor: 0, bankMinor: 100, full: false, userId: 'worker-1'),
       throwsA(isA<Exception>()),
     );
-    await expectLater(
-      bulk.release('bo-1', userId: 'worker-1'),
-      throwsA(isA<Exception>()),
-    );
-    await bulk.release('bo-1', userId: 'owner-1');
+    await bulk.release('bo-1', userId: 'worker-1');
     expect((await fresh('bo-1')).isReleased, isTrue);
   });
 
   test('take needs a released order and enough untaken quantity', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
 
     // Unreleased: refused even for the owner.
     await expectLater(
       bulk.take(lineId: 'line-1', quantityMilliunits: 500, userId: 'owner-1'),
       throwsA(isA<Exception>()),
     );
-
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     // Over untaken (2000 billed): refused.
     await expectLater(
@@ -254,10 +251,8 @@ void main() {
     () async {
       final start = await stockOnHand();
       await bulk.save(order: order(), userId: 'worker-1');
-      await bulk.markPaidStep('bo-1', userId: 'owner-1');
-      await bulk.markPaidStep('bo-1', userId: 'owner-1');
       await bulk.release('bo-1', userId: 'owner-1');
-      // Round 5 M2/M3: the whole 2000 left at create, nothing leaves twice.
+      // The whole 2000 left at create, nothing leaves twice.
       expect(await stockOnHand(), start - 2000);
 
       await bulk.take(
@@ -304,12 +299,10 @@ void main() {
     'a take uses the reserved stock, not the free stock; partial takes',
     () async {
       await bulk.save(order: order(), userId: 'worker-1');
-      await bulk.markPaidStep('bo-1', userId: 'owner-1');
-      await bulk.markPaidStep('bo-1', userId: 'owner-1');
       await bulk.release('bo-1', userId: 'owner-1');
 
       // Free stock below the take size: the goods were reserved at create,
-      // so the take still works and moves nothing (Round 5 M3).
+      // so the take still works and moves nothing.
       await db.update(
         'store_inventory',
         {'on_hand_milliunits': 100},
@@ -353,8 +346,6 @@ void main() {
 
   test('untake moves no stock; cancel returns it at line cost', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1'); // stamps unit_cost_mm = 4000
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     final before = await stockOnHand();
 
@@ -397,17 +388,16 @@ void main() {
     expect(takeRows.where((t) => t['kind'] == 'RETURN'), hasLength(1));
   });
 
-  test('pay allocates cash then bank; cash needs an open shift', () async {
+  test('pay allocates cash then bank; it needs no open shift', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
 
     // itemsTotal 20000, workersTotal 1000, grand 21000.
     // Cash covers items; bank covers part of workers.
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: 20000,
-      bankMinorUnits: 500,
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: 20000,
+      bankMinor: 500,
       userId: 'owner-1',
+      full: false,
     );
     var o = await fresh('bo-1');
     expect(o.itemsPaid, 20000);
@@ -419,59 +409,43 @@ void main() {
     final cash = payments.firstWhere((p) => p['method'] == 'CASH');
     expect(cash['items_part_minor_units'], 20000);
     expect(cash['workers_part_minor_units'], 0);
-    expect(cash['shift_id'], 'shift-1');
     final bank = payments.firstWhere((p) => p['method'] == 'BANK');
     expect(bank['items_part_minor_units'], 0);
     expect(bank['workers_part_minor_units'], 500);
 
     // Over-payment beyond balance is refused.
     await expectLater(
-      bulk.pay(
-        orderId: 'bo-1',
-        cashMinorUnits: 1000,
-        bankMinorUnits: 0,
+      bulk.payFaktur(orderId: 'bo-1',
+        cashMinor: 1000,
+        bankMinor: 0,
         userId: 'owner-1',
-      ),
-      throwsA(isA<StateError>()),
-    );
-
-    // Cash with no open shift is refused; bank alone still works.
-    await db.update(
-      'shifts',
-      {'status': 'CLOSED'},
-      where: 'id = ?',
-      whereArgs: ['shift-1'],
-    );
-    await expectLater(
-      bulk.pay(
-        orderId: 'bo-1',
-        cashMinorUnits: 100,
-        bankMinorUnits: 0,
-        userId: 'owner-1',
+        full: false,
       ),
       throwsA(isA<Exception>()),
     );
-    await db.update(
-      'shifts',
-      {'status': 'OPEN'},
-      where: 'id = ?',
-      whereArgs: ['shift-1'],
+
+    // Paid is a note on the faktur: cash needs no open shift.
+    await db.update('shifts', {'status': 'CLOSED'});
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: 100,
+      bankMinor: 0,
+      userId: 'owner-1',
+      full: false,
     );
+    expect((await fresh('bo-1')).workersPaid, 600);
   });
 
   test(
-    // Round 4: H2 bulk-order CASH payments count IN FULL in the drawer
-    // (items part + workers part); the round-2 items-only rule is gone.
-    'drawer expected cash counts the full CASH payment (items + workers)',
+    // Faktur money is only a note for the print and the sales history.
+    'the drawer does not count a CASH faktur payment',
     () async {
       await bulk.save(order: order(), userId: 'worker-1');
-      await bulk.markPaidStep('bo-1', userId: 'owner-1');
       // Pay the whole grand total: 20000 items + 1000 workers.
-      await bulk.pay(
-        orderId: 'bo-1',
-        cashMinorUnits: 21000,
-        bankMinorUnits: 0,
+      await bulk.payFaktur(orderId: 'bo-1',
+        cashMinor: 21000,
+        bankMinor: 0,
         userId: 'owner-1',
+        full: false,
       );
       final payments = await db.query('bulk_order_payments');
       final cash = payments.firstWhere((p) => p['method'] == 'CASH');
@@ -486,35 +460,27 @@ void main() {
         )).single,
       );
       final summary = await shifts.getShiftSummary(shift, userId: 'owner-1');
-      expect(summary['cash_sales'], 21000); // items + workers in full
+      expect(summary['cash_sales'], 0);
       expect(summary['bank_sales'], 0);
-      expect(summary['expected_cash'], 21000);
+      expect(summary['expected_cash'], 0);
     },
   );
 
   test(
     'faktur debt stays in Faktur, never in customer credit; delete guard',
     () async {
-      // Round 5 M5/C10: the debt lives only in Faktur.
+      // The debt lives only in Faktur.
       await bulk.save(order: order(), userId: 'worker-1');
-      var credits = await credit.listCustomerCredits();
-      var c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
-      expect(c1.outstandingMinorUnits, 0);
 
       expect((await fresh('bo-1')).balance, 21000);
 
-      await bulk.pay(
-        orderId: 'bo-1',
-        cashMinorUnits: 5000,
-        bankMinorUnits: 1000,
+      await bulk.payFaktur(orderId: 'bo-1',
+        cashMinor: 5000,
+        bankMinor: 1000,
         userId: 'owner-1',
+        full: false,
       );
-      credits = await credit.listCustomerCredits();
-      c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
-      expect(c1.outstandingMinorUnits, 0);
       expect((await fresh('bo-1')).balance, 15000);
-      final listed = (await bulk.listBulkCustomers()).single;
-      expect(listed.owed, 15000);
 
       // A debtor cannot be deleted.
       await expectLater(
@@ -526,19 +492,18 @@ void main() {
 
   test('cancel after partial payment requires refund rows', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: 15000,
-      bankMinorUnits: 0,
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: 15000,
+      bankMinor: 0,
       userId: 'owner-1',
+      full: false,
     );
 
     // Cancelling everything over-collects: refund needed, refused without
     // a method.
     await expectLater(
       bulk.cancelLines(orderId: 'bo-1', userId: 'owner-1'),
-      throwsA(predicate((e) => e.toString().contains('Refund'))),
+      throwsA(predicate((e) => e.toString().contains('Choose how to give the money back'))),
     );
 
     await bulk.cancelLines(
@@ -554,7 +519,7 @@ void main() {
     );
     expect(refunds, hasLength(1));
     expect(refunds.single['method'], 'CASH');
-    expect(refunds.single['shift_id'], 'shift-1');
+    expect(refunds.single['amount_minor_units'], 15000);
   });
 
   test('revenue lands on the check day and excludes workers price', () async {
@@ -574,8 +539,6 @@ void main() {
     );
     expect(statsBefore['revenue'], 0);
     expect(statsBefore['sales_count'], 0);
-
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     statsBefore = await reporting.getDashboardStats(
       userId: 'owner-1',
       period: range(day1),
@@ -604,8 +567,6 @@ void main() {
 
   test('stock loss ignores take/return movements', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     await bulk.take(
       lineId: 'line-1',
@@ -627,4 +588,51 @@ void main() {
     );
     expect(losses, isEmpty);
   });
+  test('discount switch changes automatic prices and preserves a manual price', () async {
+    await db.update('products', {'discount_price_minor_units': 8000}, where: 'id = ?', whereArgs: ['prod-1']);
+    await bulk.save(order: order(lines: [line(qty: 1000), line(id: 'line-2', lineNo: 2, qty: 1000)]), userId: 'worker-1');
+    await bulk.save(order: order(lines: [line(qty: 1000), line(id: 'line-2', lineNo: 2, qty: 1000, price: 9500)]), userId: 'owner-1');
+    await bulk.save(order: order(discountOn: true, frontBalance: 3000, lines: [
+      line(qty: 1000), line(id: 'line-2', lineNo: 2, qty: 1000, price: 9500),
+    ]), userId: 'owner-1');
+    final o = await fresh('bo-1');
+    expect(o.lines.map((l) => l.unitPriceMinorUnits), [8000, 9500]);
+    expect(o.frontBalance, 3000);
+    expect(o.totals.frontTotal, 3000);
+  });
+
+  test('payment belongs to one faktur and history requires completion and zero balance', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.save(order: order(id: 'bo-2', lines: [line(id: 'line-2', orderId: 'bo-2')]), userId: 'worker-1');
+    await expectLater(bulk.archive('bo-2', userId: 'worker-1'), throwsA(isA<Exception>()));
+    await bulk.payFaktur(orderId: 'bo-2', cashMinor: 0, bankMinor: 21000, full: true, userId: 'owner-1');
+    expect((await fresh('bo-1')).balance, 21000);
+    expect((await fresh('bo-2')).balance, 0);
+    await expectLater(bulk.payFaktur(orderId: 'bo-1', cashMinor: 0, bankMinor: 21001, full: false, userId: 'owner-1'), throwsA(isA<Exception>()));
+    await bulk.release('bo-2', userId: 'worker-1');
+    await bulk.leaveForPickup(orderId: 'bo-2', userId: 'worker-1');
+    await bulk.archive('bo-2', userId: 'worker-1');
+    expect((await fresh('bo-2')).archivedAt, isNotNull);
+    await bulk.setRestMoved('bo-1', true, userId: 'owner-1');
+    final moved = await fresh('bo-1');
+    expect(moved.balance, 0);
+    expect(moved.itemsTotal, 20000);
+  });
+
+  test('a pickups cashier can refund cancelled later goods by bank', () async {
+    await db.update('users', {'permissions': jsonEncode(['pickups'])}, where: 'id = ?', whereArgs: ['taker-1']);
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'worker-1');
+    await bulk.leaveForPickup(orderId: 'bo-1', userId: 'worker-1');
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: 0, bankMinor: 18000, full: false, userId: 'owner-1');
+    await expectLater(bulk.cancelLines(orderId: 'bo-1', quantitiesMilliunits: {'line-1': 400},
+      refundMethod: 'REST', userId: 'taker-1'), throwsA(isA<Exception>()));
+    await bulk.cancelLines(orderId: 'bo-1', quantitiesMilliunits: {'line-1': 400},
+      refundMethod: 'BANK', userId: 'taker-1');
+    final o = await fresh('bo-1');
+    expect(o.lines.single.cancelledMilliunits, 400);
+    expect(o.totals.paid, 13800);
+    expect(o.balance, 3000);
+  });
+
 }

@@ -10,7 +10,8 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
-import 'package:wholesale_pos_app/features/sales/sale_details.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_preview_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
@@ -190,8 +191,7 @@ void main() {
     await sales.saveSale(collectLater);
     pickupOrder = (await SqflitePickupRepository(db).listWaiting()).single;
 
-    final credit = SqfliteCreditRepository(db);
-    await credit.recordRepayment(
+    await insertLegacyRepayment(db,
       id: 'rep-1',
       customerId: 'cust-1',
       cashMinorUnits: 5000,
@@ -221,7 +221,7 @@ void main() {
     );
 
     final bulk = SqfliteBulkOrderRepository(db);
-    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    // Bulk orders need a customer on the bulk-order list.
     await db.insert('bulk_customers', {
       'id': 'bc-1',
       'customer_id': 'cust-1',
@@ -255,7 +255,6 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
   });
@@ -282,7 +281,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'print actions are in the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on sale details', (tester) async {
@@ -291,12 +290,14 @@ void main() {
         Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showSaleDetails(
-                context: context,
+              onPressed: () => openSalePreview(
+                context,
                 sale: cashSale,
-                repository: SqfliteSaleRepository(db),
-                currentUser: owner,
-                creditRepository: SqfliteCreditRepository(db),
+                deps: SaleScreensDeps(
+                  sales: SqfliteSaleRepository(db),
+                  currentUser: owner,
+                  credit: SqfliteCreditRepository(db),
+                ),
               ),
               child: const Text('Open'),
             ),
@@ -306,7 +307,7 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'print actions are in the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on Pickups detail', (tester) async {
@@ -326,7 +327,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'print actions are in the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on a HistoryTable screen', (tester) async {
@@ -345,7 +346,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'print actions are in the ⋮ menu');
   });
 
   testWidgets(
@@ -374,7 +375,7 @@ void main() {
       await tester.pumpWidget(reports(owner));
       await settle(tester);
       expect(find.byTooltip('Monthly report'), findsOneWidget);
-      expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
+      expect(find.byType(MoreMenu), findsWidgets, reason: 'print actions are in the ⋮ menu');
       final ownerState = tester.state<ReportsScreenState>(
         find.byType(ReportsScreen),
       );

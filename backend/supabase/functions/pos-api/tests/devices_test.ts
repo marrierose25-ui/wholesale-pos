@@ -1,4 +1,4 @@
-// Device-management authorization tests (Request 2).
+// Device-management authorization tests.
 //
 // Proves the pos-api list_devices / deactivate_device actions are
 // owner-only, tenant-scoped, fingerprint-masked, and self-deactivation
@@ -374,7 +374,7 @@ Deno.test("deactivate_device: copied license is bearer proof, not hardware-bound
   // presenting FP_OTHER's license while targeting reg-self (FP_SELF)
   // deactivates the caller's own device — the check sees "device FP_OTHER
   // is acting", which is not the target. This pins the documented
-  // limitation for the Request 3 threat-model review; it is NOT a claim
+  // limitation; it is NOT a claim
   // that hardware-bound proof-of-possession exists.
   const res = await authed(db, "deactivate_device", {
     registration_id: "reg-self",
@@ -448,9 +448,9 @@ Deno.test("durable rate limit: login failures throttle across instances", async 
   assertEquals(res2.status, 429);
 });
 
-// --- SEC-01 (A): sticky revocation, owner reactivation ---------------------
+// --- Sticky revocation, owner reactivation ---------------------
 
-/// In-memory pos_reactivate_device mirroring migration 20270105.
+/// In-memory pos_reactivate_device mirroring the server schema.
 function reactivateRpc() {
   return {
     pos_reactivate_device: (p: any, d: any) => {
@@ -555,4 +555,80 @@ Deno.test("reactivate_device: cashier refused, foreign device not found", async 
     db.table("device_registrations").find((r: any) => r.id === "reg-foreign")!
       .revoked_at != null,
   );
+});
+
+// --- An owner's voids released with the device's own grant ------------------
+const grants: Record<string, string> = {
+  "g-owner": OWNER_ID,
+  "g-cash": CASHIER_ID,
+};
+const grantRpc = {
+  pos_actor_grant_hash: (p: any) => p.p_token,
+  pos_resolve_actor_grant: (p: any) =>
+    p.p_customer === CUST && p.p_device_fingerprint === FP_SELF &&
+      grants[p.p_grant_hash]
+      ? [{ user_id: grants[p.p_grant_hash] }]
+      : [],
+};
+async function voidSession(grant: string, license?: string) {
+  resetMockRateLimits();
+  const db = seedDb(grantRpc);
+  const res = await handleRequest(
+    new Request("http://localhost/pos-api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "owner_void_session",
+        license: license ?? await makeLicense(),
+        grant,
+      }),
+    }),
+    db,
+  );
+  return { db, status: res.status, json: await res.json() };
+}
+
+Deno.test("owner_void_session: only the owner's own grant on this device", async () => {
+  assertEquals((await voidSession("g-owner")).status, 200);
+  assertEquals((await voidSession("g-cash")).status, 403);
+  assertEquals((await voidSession("made-up")).status, 401);
+  // The grant of this device does not work with another device's license.
+  const other = await makeLicense({ device_fingerprint: FP_OTHER });
+  assertEquals((await voidSession("g-owner", other)).status, 401);
+  assert((await voidSession("g-owner", "no.license")).status >= 400);
+});
+
+Deno.test("owner_void_session: its session voids and does nothing else", async () => {
+  const { db, json } = await voidSession("g-owner");
+  const call = (action: string) =>
+    handleRequest(
+      new Request("http://localhost/pos-api", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${json.token}`,
+        },
+        body: JSON.stringify({ action }),
+      }),
+      db,
+    );
+  for (const action of ["list_users", "list_devices", "save_shop_profile"]) {
+    assertEquals((await call(action)).status, 403, action);
+  }
+  assert((await call("list_void_requests")).status !== 403);
+});
+
+// Phones and PCs learn about a deleted worker from the row itself: without it
+// the ones that were offline would keep letting that worker sign in.
+Deno.test("delete_user keeps the row, also for a worker without history", async () => {
+  const db = seedDb();
+  await authed(db, "set_user_active", {
+    target_user_id: CASHIER_ID,
+    active: false,
+  });
+  const res = await authed(db, "delete_user", { target_user_id: CASHIER_ID });
+  assertEquals(res.status, 200);
+  const row = db.table("pos_users").find((u) => u.id === CASHIER_ID);
+  assertEquals(row?.active, false);
+  assert(row?.deleted_at);
 });

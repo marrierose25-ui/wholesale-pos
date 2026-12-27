@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
+import 'rows_by_parent.dart';
 import 'sql_time.dart';
 import 'stock_posting.dart';
 import 'feature_gate.dart';
@@ -383,37 +384,97 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     }
     final rows = await _db.query(
       'stock_movements',
+      columns: [
+        '*',
+        '(SELECT username FROM users WHERE id = stock_movements.created_by) '
+            'AS created_by_name',
+      ],
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
       orderBy: '${localTimeSql('occurred_at')} DESC, rowid DESC',
       limit: limit,
       offset: offset < 0 ? 0 : offset,
     );
-    final entries = rows.map(StockMovementEntry.fromMap).toList();
-    return _hydrateSaleContext(entries);
+    final operationIds = {
+      for (final row in rows)
+        if (row['operation_id'] != null) row['operation_id'] as String,
+    };
+    final kinds = <String, String>{};
+    if (operationIds.isNotEmpty) {
+      final marks = List.filled(operationIds.length, '?').join(',');
+      for (final op in await _db.rawQuery(
+        'SELECT id, source_kind FROM stock_operations WHERE id IN ($marks)',
+        operationIds.toList(),
+      )) {
+        if (op['source_kind'] != null) kinds[op['id'] as String] = op['source_kind'] as String;
+      }
+    }
+    final entries = rows.map(StockMovementEntry.fromMap).map(
+      (e) => e.copyWith(sourceKind: kinds[e.operationId]),
+    ).toList();
+    return _hydrateFakturContext(await _hydrateSaleContext(entries));
+  }
+
+  /// The same read-time context for a faktur: its customer, and the item's
+  /// price when the faktur has one price for it.
+  Future<List<StockMovementEntry>> _hydrateFakturContext(
+    List<StockMovementEntry> entries,
+  ) async {
+    final ids = {
+      for (final e in entries)
+        if (e.sourceKind == 'BULK_ORDER_RESERVE') e.operationId!,
+    };
+    if (ids.isEmpty) return entries;
+    final rows = await _db.rawQuery('''
+      SELECT so.id AS operation_id, l.product_id, pc.name,
+             MIN(l.unit_price_minor_units) AS price,
+             MIN(l.unit_factor_milliunits) AS factor,
+             MAX(l.unit_price_minor_units) AS max_price,
+             MAX(l.unit_factor_milliunits) AS max_factor
+      FROM stock_operations so
+      JOIN bulk_orders o ON o.id = so.source_id
+      LEFT JOIN pos_customers pc ON pc.id = o.customer_id
+      LEFT JOIN bulk_order_lines l
+        ON l.order_id = o.id AND l.deleted_at IS NULL
+      WHERE so.id IN (${List.filled(ids.length, '?').join(',')})
+      GROUP BY so.id, l.product_id
+    ''', ids.toList());
+    final names = {for (final r in rows) r['operation_id']: r['name']};
+    final prices = {
+      for (final r in rows)
+        if (r['price'] != null &&
+            r['price'] == r['max_price'] &&
+            r['factor'] == r['max_factor'])
+          (r['operation_id'], r['product_id']): (
+            price: (r['price'] as num).toInt(),
+            factor: (r['factor'] as num).toInt(),
+          ),
+    };
+    return [
+      for (final e in entries)
+        if (names.containsKey(e.operationId))
+          e.copyWith(
+            partnerName: names[e.operationId] as String?,
+            unitPriceMinorUnits: prices[(e.operationId, e.productId)]?.price,
+            lineTotalMinorUnits: switch (prices[(e.operationId, e.productId)]) {
+              final p? =>
+                (p.price * e.quantityMilliunits + p.factor ~/ 2) ~/ p.factor,
+              _ => null,
+            },
+          )
+        else
+          e,
+    ];
   }
 
   /// Attaches read-time sale context (counterparty name, billed quantity and
   /// line pricing) to movements that reference a sale. The ledger stays
   /// append-only — this only decorates the read model, never the rows.
-  /// `pos_customers` exists from schema v36, so it is joined only when the
-  /// table is present (older test/minimal schemas may lack it).
   Future<List<StockMovementEntry>> _hydrateSaleContext(
     List<StockMovementEntry> entries,
   ) async {
     final saleLinked = entries.where((e) => e.saleId != null).toList();
     if (saleLinked.isEmpty) return entries;
-
-    final hasCustomers = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'pos_customers'",
-    )).isNotEmpty;
-    final customerJoin = hasCustomers
-        ? 'LEFT JOIN pos_customers pc ON pc.id = s.customer_id'
-        : '';
-    final partnerExpr = hasCustomers
-        ? "COALESCE(pc.name, s.customer_name)"
-        : 's.customer_name';
 
     final byId =
         <String, ({String? partner, String? qtyText, int? price, int? total})>{};
@@ -426,14 +487,14 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       final placeholders = List.filled(chunk.length, '?').join(',');
       final contextRows = await _db.rawQuery('''
         SELECT sm.id AS movement_id,
-               $partnerExpr AS partner_name,
+               COALESCE(pc.name, s.customer_name) AS partner_name,
                si.quantity_text AS quantity_text,
                si.unit_price_snapshot_minor_units AS unit_price_minor_units,
                si.line_total_minor_units AS line_total_minor_units
         FROM stock_movements sm
         JOIN sales s ON s.id = sm.sale_id
         LEFT JOIN sale_items si ON si.id = sm.sale_item_id
-        $customerJoin
+        LEFT JOIN pos_customers pc ON pc.id = s.customer_id
         WHERE sm.id IN ($placeholders)
       ''', [for (final e in chunk) e.id]);
       for (final row in contextRows) {
@@ -489,14 +550,14 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     ''', [if (storeId != null) storeId]);
     if (rows.isEmpty) return const [];
     final productIds = rows.map((r) => r['product_id'] as String).toSet();
-    final placeholders = List.filled(productIds.length, '?').join(',');
-    final productRows = await _db.query(
-      'products',
-      where: 'id IN ($placeholders)',
-      whereArgs: productIds.toList(),
+    final productRows = await rowsByParent(
+      _db,
+      productIds,
+      column: 'id',
+      sql: (marks) => 'SELECT * FROM products WHERE id IN ($marks)',
     );
     final products = {
-      for (final row in productRows)
+      for (final [row] in productRows.values)
         row['id'] as String: Product.fromMap(row),
     };
     final byProduct = <String, List<StoreStock>>{};

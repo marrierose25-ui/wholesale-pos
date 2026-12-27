@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max, min;
 
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -127,6 +128,19 @@ class SqfliteSaleRepository implements SaleRepository {
         if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
           throw Exception('Sale contains an invalid line item.');
         }
+        if (sale['customer_id'] == 'giveaway') {
+          if (line.unitPriceMinorUnits != 0) {
+            throw Exception('Home/Giveaway can not be edited.');
+          }
+        } else if (line.unitPriceMinorUnits == 0 &&
+            // A line that was already free before this rule may stay.
+            !oldItems.any(
+              (i) =>
+                  i['product_id'] == line.productId &&
+                  i['unit_price_snapshot_minor_units'] == 0,
+            )) {
+          throw Exception('Only Home/Giveaway can have a zero price.');
+        }
         final productRows = await txn.query(
           'products',
           columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
@@ -177,7 +191,7 @@ class SqfliteSaleRepository implements SaleRepository {
           }
         }
         if (oldId != null) consumedOldIds.add(oldId);
-        // R3-G3: quantity_text carries the billed unit, the same
+        // Quantity_text carries the billed unit, the same
         // "12 kuntal" text a normal sale stores.
         final packUnits = Product.packUnitsFromJson(
           productRow['pack_units_json'],
@@ -200,7 +214,9 @@ class SqfliteSaleRepository implements SaleRepository {
           'unit_factor_milliunits': factor,
           'line_discount_minor_units': 0,
           'line_total_minor_units': lineTotal,
-          'notes': null,
+          'notes': oldItems
+              .where((i) => i['id'] == oldId)
+              .firstOrNull?['notes'],
           'unit_cost_mm': oldId == null
               ? (productRow['avg_cost_mm'] as num?)?.toInt()
               : snapshotCostByProduct[line.productId],
@@ -208,17 +224,25 @@ class SqfliteSaleRepository implements SaleRepository {
       }
       await _refuseEditingHandledGoods(txn, oldItems, newItemMaps);
       final total = subtotal - discount;
-      if (edit.newPayments.total != total) {
+      final oldPaymentSplit = _splitOf(sale, oldPayments);
+      final giveBack = (sale['total_minor_units'] as num).toInt() - total;
+      final returned = edit.kind == 'RETURN' && edit.refund != null
+          ? SaleEditMath.afterRefund(oldPaymentSplit, giveBack, edit.refund!)
+          : null;
+      final newPayments = returned?.left ?? edit.newPayments;
+      if (newPayments.total != total) {
         throw Exception('Sale totals do not match the line items or payment.');
       }
-      if (edit.newPayments.loan > 0) {
+      if (newPayments.loan > 0) {
         final customerId = sale['customer_id'] as String?;
         if (customerId == null || customerId.trim().isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
-        if (customerId == 'walk-in') {
+        if (customerId == 'walk-in' || customerId == 'giveaway') {
           throw Exception(
-            'Berari pays in full. Pick a saved customer to leave money on credit.',
+            customerId == 'giveaway'
+                ? 'Home/Giveaway cannot leave money on loan.'
+                : 'Berari pays in full. Pick a saved customer to leave money on loan.',
           );
         }
         final customer = await txn.query(
@@ -229,7 +253,7 @@ class SqfliteSaleRepository implements SaleRepository {
           limit: 1,
         );
         if (customer.isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
       }
 
@@ -243,30 +267,26 @@ class SqfliteSaleRepository implements SaleRepository {
         },
       });
 
-      final oldPaymentSplit = SalePaymentSplit(
-        cash: oldPayments
-            .where((p) => p['method'] == 'CASH')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-        bank: oldPayments
-            .where((p) => p['method'] == 'BANK')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-        loan: oldPayments
-            .where((p) => p['method'] == 'LOAN')
-            .fold<int>(
-              0,
-              (s, p) => s + (p['amount_minor_units'] as num).toInt(),
-            ),
-      );
+      final oldBankName = oldPayments
+          .where((p) => p['method'] == 'BANK')
+          .firstOrNull?['bank_name'] as String?;
       final deltas = SaleEditMath.paymentDeltas(
         oldPaymentSplit,
-        edit.newPayments,
+        newPayments,
       );
+      // A return that does not say how gives back what left the payments.
+      final refundCash =
+          returned?.cash ??
+          (edit.kind == 'RETURN' && deltas.cash < 0 ? -deltas.cash : 0);
+      final refundBank =
+          returned?.bank ??
+          (edit.kind == 'RETURN' && deltas.bank < 0 ? -deltas.bank : 0);
+      final refundShiftId = refundCash + refundBank > 0
+          ? await _openShiftId(txn)
+          : null;
+      final refundBankName = refundBank > 0
+          ? edit.refund?.bankName ?? (returned == null ? oldBankName : null)
+          : null;
 
       final movementIds = <String>[];
       final posting = StockPosting();
@@ -350,7 +370,8 @@ class SqfliteSaleRepository implements SaleRepository {
           'occurred_at': sale['created_at'],
           'created_at': iso,
           'created_by': userId,
-          'status': 'APPLIED',
+          // Counts in the visible stock until the cloud's copy arrives.
+          'status': 'PENDING',
         });
       }
 
@@ -385,6 +406,7 @@ class SqfliteSaleRepository implements SaleRepository {
         if (keepIds.contains(id)) continue;
         await removeSaleLine(txn, id);
       }
+      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso, revisionId);
       await txn.delete(
         'sale_payments',
         where: 'sale_id = ?',
@@ -392,9 +414,9 @@ class SqfliteSaleRepository implements SaleRepository {
       );
       final newPaymentMaps = <Map<String, dynamic>>[];
       for (final entry in [
-        ('CASH', edit.newPayments.cash),
-        ('BANK', edit.newPayments.bank),
-        ('LOAN', edit.newPayments.loan),
+        ('CASH', newPayments.cash),
+        ('BANK', newPayments.bank),
+        ('LOAN', newPayments.loan),
       ]) {
         if (entry.$2 <= 0) continue;
         newPaymentMaps.add({
@@ -402,6 +424,10 @@ class SqfliteSaleRepository implements SaleRepository {
           'sale_id': edit.saleId,
           'method': entry.$1,
           'amount_minor_units': entry.$2,
+          // An edit that does not name a bank keeps the one written before.
+          'bank_name': entry.$1 == 'BANK'
+              ? newPayments.bankName ?? oldBankName
+              : null,
           'created_at': iso,
         });
       }
@@ -443,7 +469,22 @@ class SqfliteSaleRepository implements SaleRepository {
         'before_json': beforeJson,
         'after_json': afterJson,
         'note': edit.note,
+        'refund_cash_minor_units': refundCash,
+        'refund_bank_minor_units': refundBank,
+        'refund_bank_name': refundBankName,
+        'refund_shift_id': refundShiftId,
       });
+      await _recordAccountRefund(
+        txn,
+        id: 'refund:$revisionId',
+        customerId: sale['customer_id'] as String?,
+        amount: returned?.owedAgain ?? 0,
+        bank: refundBank,
+        note: 'Refund for returned items',
+        shiftId: refundShiftId,
+        actorId: userId!,
+        now: iso,
+      );
       await txn.update(
         'sales',
         {
@@ -454,13 +495,13 @@ class SqfliteSaleRepository implements SaleRepository {
           'amount_paid_minor_units': total,
           'change_minor_units': 0,
           'payment_method':
-              edit.newPayments.loan > 0 &&
-                  edit.newPayments.cash == 0 &&
-                  edit.newPayments.bank == 0
+              newPayments.loan > 0 &&
+                  newPayments.cash == 0 &&
+                  newPayments.bank == 0
               ? 'LOAN'
-              : edit.newPayments.cash > 0 && edit.newPayments.bank > 0
+              : newPayments.cash > 0 && newPayments.bank > 0
               ? 'MIXED'
-              : edit.newPayments.bank > 0
+              : newPayments.bank > 0
               ? 'BANK'
               : 'CASH',
         },
@@ -472,7 +513,8 @@ class SqfliteSaleRepository implements SaleRepository {
         'user_id': userId,
         'action': 'SALE_EDITED',
         'details':
-            '${sale['receipt_number']} revision $revisionNo (${edit.kind}).',
+            '${sale['receipt_number']} revision $revisionNo (${edit.kind}).'
+            '${_refundText(refundCash, refundBank, refundBankName)}',
         'created_at': iso,
       });
       await SyncOutbox.upsert(
@@ -484,6 +526,7 @@ class SqfliteSaleRepository implements SaleRepository {
           'sale_id': edit.saleId,
           'revision_no': revisionNo,
           'kind': edit.kind,
+          ...SyncOutbox.timestampsToUtc({'edited_at': iso}),
           'before_json': beforeJson,
           'after_json': afterJson,
           'payment_changes': [
@@ -501,10 +544,199 @@ class SqfliteSaleRepository implements SaleRepository {
           ],
           'stock_movement_ids': movementIds,
           'payment_change_ids': paymentChangeIds,
+          if (refundCash + refundBank > 0)
+            'refund': {
+              ...RefundWay.ofAmounts(
+                refundCash,
+                refundBank,
+                refundBankName,
+              ).toJson(),
+              'shift_id': refundShiftId,
+            },
         },
       );
     });
   }
+
+  /// After an edit or a return the warehouse gives out exactly what the sale
+  /// still holds: open lines shrink, grow or go, and goods added to the sale
+  /// get a list of their own. Goods already given stay given. pos-api's
+  /// fitPicklistsToSale does the same for the browser.
+  static Future<void> _fitWarehouseListToSale(
+    Transaction txn,
+    Map<String, Object?> sale,
+    List<Map<String, dynamic>> newItems,
+    String nowText,
+    String revisionId,
+  ) async {
+    // A collect-later sale keeps its goods in ቀሪ እቃ and guards them there.
+    if (sale['collect_later'] == 1) return;
+    final saleId = sale['id'] as String;
+    final rows = await txn.rawQuery(
+      'SELECT pi.*, p.status AS list_status FROM picklist_items pi '
+      'JOIN picklists p ON p.id = pi.picklist_id '
+      'WHERE p.sale_id = ? AND p.deleted_at IS NULL '
+      'AND pi.deleted_at IS NULL ORDER BY pi.rowid',
+      [saleId],
+    );
+    if (rows.isEmpty) return;
+    // A list made in the browser carries the sale line only in its own id.
+    String lineOf(Map<String, Object?> r) =>
+        r['sale_item_id'] as String? ??
+        (r['id'] as String).replaceFirst('auto:', '');
+    final byLine = {for (final i in newItems) i['id'] as String: i};
+    final missing = <SaleItem>[];
+    final touched = <String>{};
+    for (final lineId in {...rows.map(lineOf), ...byLine.keys}) {
+      final item = byLine[lineId];
+      final mine = rows.where((r) => lineOf(r) == lineId).toList();
+      ({int qty, String? unit})? pick;
+      if (item != null) {
+        final saleItem = SaleItem.fromMap(item);
+        pick = await _pickQuantityFor(
+          txn,
+          saleItem,
+          saleItem.billingQuantityMilliunits ?? 0,
+        );
+        if (mine.isEmpty) {
+          missing.add(saleItem);
+          continue;
+        }
+        bool otherUnit() => mine.any(
+          (r) => (r['taken_qty'] as int) > 0 && r['unit'] != pick!.unit,
+        );
+        // Part of it was given in the smallest unit: go on in that one.
+        if (otherUnit()) {
+          pick = await _pickQuantityFor(
+            txn,
+            saleItem,
+            saleItem.billingQuantityMilliunits ?? 0,
+            small: true,
+          );
+        }
+        // Goods given in another unit can not be compared: the picker decides.
+        if (otherUnit()) continue;
+      }
+      var left = pick?.qty ?? 0;
+      Map<String, Object?>? open;
+      for (final r in mine) {
+        left -= r['taken_qty'] as int;
+        if (r['list_status'] != Picklist.statusCompleted) open = r;
+      }
+      if (left < 0) left = 0;
+      if (open == null) {
+        if (left > 0) {
+          final billed = item!['billing_quantity_milliunits'] as int;
+          missing.add(
+            SaleItem.fromMap({
+              ...item,
+              // The part the finished list has not covered.
+              'billing_quantity_milliunits': billed * left ~/ pick!.qty,
+            }),
+          );
+        }
+        continue;
+      }
+      final requested = (open['taken_qty'] as int) + left;
+      if (requested == open['requested_qty'] && pick?.unit == open['unit']) {
+        continue;
+      }
+      touched.add(open['picklist_id'] as String);
+      final price = item?['unit_price_snapshot_minor_units'] as int?;
+      await txn.update(
+        'picklist_items',
+        requested == 0
+            ? {'deleted_at': nowText, 'updated_at': nowText}
+            : {
+                'requested_qty': requested,
+                if (pick != null) 'unit': pick.unit,
+                if (item != null) ...{
+                  'unit_price_minor_units': price,
+                  'line_total_minor_units': item['line_total_minor_units'],
+                },
+                'updated_at': nowText,
+              },
+        where: 'id = ?',
+        whereArgs: [open['id']],
+      );
+      await _queueRow(
+        txn,
+        SyncEntities.picklistItem,
+        open['id'] as String,
+        revisionId,
+      );
+    }
+    for (final listId in touched) {
+      final items = await txn.query(
+        'picklist_items',
+        columns: ['requested_qty', 'taken_qty'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [listId],
+      );
+      final given = items.where((i) => (i['taken_qty'] as int) > 0).length;
+      final done = items.every(
+        (i) => (i['taken_qty'] as int) >= (i['requested_qty'] as int),
+      );
+      await txn.update(
+        'picklists',
+        {
+          'updated_at': nowText,
+          if (items.isEmpty) 'deleted_at': nowText,
+          if (items.isNotEmpty)
+            'status': done
+                ? Picklist.statusCompleted
+                : given > 0
+                ? Picklist.statusPartial
+                : Picklist.statusPending,
+        },
+        where: 'id = ?',
+        whereArgs: [listId],
+      );
+      await _queueRow(txn, SyncEntities.picklist, listId, revisionId);
+    }
+    if (missing.isNotEmpty) {
+      await _createAutoPicklistForSale(
+        txn,
+        Sale(
+          id: saleId,
+          receiptNumber: sale['receipt_number'] as String,
+          cashierId: sale['cashier_id'] as String,
+          deviceId: sale['device_id'] as String,
+          shiftId: sale['shift_id'] as String,
+          subtotalMinorUnits: 0,
+          discountMinorUnits: 0,
+          totalMinorUnits: 0,
+          amountPaidMinorUnits: 0,
+          changeMinorUnits: 0,
+          customerName: sale['customer_name'] as String?,
+          createdAt: DateTime.parse(nowText),
+          items: missing,
+        ),
+      );
+    }
+  }
+
+  /// Queued with the edit it belongs to: when the cloud refuses that edit, it
+  /// refuses this too.
+  static Future<void> _queueRow(
+    Transaction txn,
+    String entityType,
+    String id,
+    String revisionId,
+  ) async => SyncOutbox.upsert(
+    txn,
+    entityType: entityType,
+    entityId: id,
+    payload: {
+      SyncEntities.payloadKeys[entityType]!: (await txn.query(
+        entityType == SyncEntities.picklist ? 'picklists' : 'picklist_items',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      )).single,
+      'sale_edit_id': revisionId,
+    },
+  );
 
   /// Deletes a line an edit dropped. Its deduction stays in the ledger as a
   /// plain ADJUSTMENT_OUT of the sale, so the edit's return balances it and a
@@ -580,7 +812,7 @@ class SqfliteSaleRepository implements SaleRepository {
         throw Exception(
           '${item['product_name_snapshot']}: '
           '${MoneyUtils.milliunitsToString(atWarehouse)} is at the warehouse. '
-          'Cancel it in Pickups first.',
+          'Cancel it in ቀሪ እቃ first.',
         );
       }
     }
@@ -623,6 +855,14 @@ class SqfliteSaleRepository implements SaleRepository {
       throw Exception('Sale contains invalid totals or payment method.');
     }
     var itemSubtotal = 0;
+    if (sale.customerId == 'giveaway') {
+      if (sale.collectLater ||
+          (sale.items.first.notes ?? '').trim().isEmpty) {
+        throw Exception('Home/Giveaway needs a reason, and no loan or ቀሪ እቃ.');
+      }
+    } else if (sale.items.any((i) => i.unitPriceSnapshotMinorUnits == 0)) {
+      throw Exception('Only Home/Giveaway can have a zero price.');
+    }
     for (final item in sale.items) {
       _validateLineItem(item);
       itemSubtotal += item.lineTotalMinorUnits;
@@ -639,7 +879,7 @@ class SqfliteSaleRepository implements SaleRepository {
     if (sale.payments.isNotEmpty) {
       _validatePayments(sale);
     } else if (sale.paymentMethod == 'MIXED') {
-      // CR-06: a mixed sale is defined by its split. Without payment rows
+      // A mixed sale is defined by its split. Without payment rows
       // there is nothing allocating the total across cash/bank/loan.
       throw Exception('A mixed sale needs at least one payment row.');
     } else if ((sale.paymentMethod == 'CASH' &&
@@ -654,7 +894,7 @@ class SqfliteSaleRepository implements SaleRepository {
                 sale.changeMinorUnits != 0))) {
       throw Exception('Sale totals do not match the line items or payment.');
     }
-    // CR-06: any loan amount — a whole LOAN sale or the loan part of a MIXED
+    // Any loan amount — a whole LOAN sale or the loan part of a MIXED
     // one — is money owed by a named debtor, so it needs a live customer row
     // in this same transaction.
     final loanMinorUnits = sale.payments.isNotEmpty
@@ -665,11 +905,13 @@ class SqfliteSaleRepository implements SaleRepository {
     if (loanMinorUnits > 0) {
       final customerId = sale.customerId;
       if (customerId == null || customerId.trim().isEmpty) {
-        throw Exception('A credit sale needs a customer.');
+        throw Exception('A loan sale needs a customer.');
       }
-      if (customerId == 'walk-in') {
+      if (customerId == 'walk-in' || customerId == 'giveaway') {
         throw Exception(
-          'Berari pays in full. Pick a saved customer to leave money on credit.',
+          customerId == 'giveaway'
+              ? 'Home/Giveaway cannot leave money on loan.'
+              : 'Berari pays in full. Pick a saved customer to leave money on loan.',
         );
       }
       final customer = await txn.query(
@@ -680,7 +922,7 @@ class SqfliteSaleRepository implements SaleRepository {
         limit: 1,
       );
       if (customer.isEmpty) {
-        throw Exception('A credit sale needs an existing customer.');
+        throw Exception('A loan sale needs an existing customer.');
       }
     }
     await txn.insert('sales', sale.toMap());
@@ -710,7 +952,7 @@ class SqfliteSaleRepository implements SaleRepository {
 
     if (sale.collectLater) {
       // The full line already left stock above. PICKUP rows only record how
-      // much the customer took at the counter; the rest waits in the F1
+      // much the customer took at the counter; the rest waits in the
       // ledger and is written by the Pickups screens.
       for (final item in sale.items) {
         // Warehouse (auto-picklist) lines never write a PICKUP at sale:
@@ -799,8 +1041,8 @@ class SqfliteSaleRepository implements SaleRepository {
     if (autoRows.isEmpty) return;
     final autoStoreIds = autoRows.map((r) => r['id'] as String).toSet();
 
-    // PK-01: build every qualifying line first, in the unit the cashier sold
-    // (assumption A5), so a sale with nothing to pick writes no empty header.
+    // Build every qualifying line first, in the unit the cashier sold
+    //, so a sale with nothing to pick writes no empty header.
     final lines =
         <
           ({
@@ -916,110 +1158,17 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-02: a voided sale must not still be picked and shipped. Every
+  /// A voided sale must not still be picked and shipped. Every
   /// open picklist generated for it (PENDING or PARTIAL) is cancelled the way
   /// the warehouse cancels any list — header and lines tombstoned with
   /// `deleted_at` and queued for sync — because picklists have no separate
-  /// cancelled status. A list the warehouse already COMPLETED is left as the
-  /// record of goods that left, and the owner gets an audit row instead.
-  /// Manual picklists (no sale_id) are never touched.
-  /// Owner decision 2026-12-13: goods already picked for a voided sale go
-  /// back automatically. The completed list stays as history; a PENDING
-  /// "Return: ..." list asks the warehouse to put back what was taken. Its
-  /// ids ('return:<id>') match what the cloud writes when it applies the same
-  /// void (migration 20270109), so the two converge instead of duplicating.
-  /// No sale link, so the sale's fulfilment is not affected.
-  static Future<void> _createReturnPicklist(
-    Transaction txn,
-    String listId,
-    String saleId,
-    String actorUserId,
-    String nowText,
-  ) async {
-    final returnId = 'return:$listId';
-    final existing = await txn.query(
-      'picklists',
-      columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [returnId],
-      limit: 1,
-    );
-    if (existing.isNotEmpty) return;
-    final header = (await txn.query(
-      'picklists',
-      columns: ['customer_name'],
-      where: 'id = ?',
-      whereArgs: [listId],
-      limit: 1,
-    )).single;
-    await txn.insert('picklists', {
-      'id': returnId,
-      'customer_name': 'Return: ${header['customer_name']}',
-      'status': Picklist.statusPending,
-      'created_by': actorUserId,
-      'sale_id': null,
-      'created_at': nowText,
-      'updated_at': nowText,
-      'deleted_at': null,
-    });
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.picklist,
-      entityId: returnId,
-      row: (await txn.query(
-        'picklists',
-        where: 'id = ?',
-        whereArgs: [returnId],
-        limit: 1,
-      )).single,
-    );
-    final items = await txn.query(
-      'picklist_items',
-      where: 'picklist_id = ? AND deleted_at IS NULL',
-      whereArgs: [listId],
-    );
-    for (final item in items) {
-      final taken = item['taken_qty'] as int? ?? 0;
-      final itemId = 'return:${item['id']}';
-      await txn.insert('picklist_items', {
-        'id': itemId,
-        'picklist_id': returnId,
-        'product_name': item['product_name'],
-        'requested_qty': taken > 0 ? taken : item['requested_qty'],
-        'taken_qty': 0,
-        'unit': item['unit'],
-        'unit_price_minor_units': item['unit_price_minor_units'],
-        'line_total_minor_units': item['line_total_minor_units'],
-        'updated_at': nowText,
-        'deleted_at': null,
-      });
-      await SyncOutbox.upsertRow(
-        txn,
-        entityType: SyncEntities.picklistItem,
-        entityId: itemId,
-        row: (await txn.query(
-          'picklist_items',
-          where: 'id = ?',
-          whereArgs: [itemId],
-          limit: 1,
-        )).single,
-      );
-    }
-    await txn.insert('audit_logs', {
-      'id': const Uuid().v4(),
-      'user_id': actorUserId,
-      'action': 'VOIDED_SALE_PICKLIST_RETURN',
-      'details':
-          'Voided sale $saleId had a completed picklist $listId: return '
-          'list $returnId created.',
-      'created_at': nowText,
-    });
-  }
-
+  /// cancelled status. A list the warehouse already COMPLETED stays as the
+  /// record of goods that left. The void itself puts the stock back, so
+  /// nothing new goes to the warehouse (client, 2026-12-25: this replaces the
+  /// "Return: ..." list of 2026-12-13). Manual picklists are never touched.
   static Future<void> _cancelSaleLinkedPicklists(
     Transaction txn,
     String saleId,
-    String actorUserId,
   ) async {
     final lists = await txn.query(
       'picklists',
@@ -1031,10 +1180,7 @@ class SqfliteSaleRepository implements SaleRepository {
     final nowText = DateTime.now().toIso8601String();
     for (final list in lists) {
       final listId = list['id'] as String;
-      if (list['status'] == Picklist.statusCompleted) {
-        await _createReturnPicklist(txn, listId, saleId, actorUserId, nowText);
-        continue;
-      }
+      if (list['status'] == Picklist.statusCompleted) continue;
       final items = await txn.query(
         'picklist_items',
         columns: ['id'],
@@ -1081,7 +1227,7 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-01 (assumption A5): what the warehouse picks for one sale line.
+  /// What the warehouse picks for one sale line.
   ///
   /// The label is the unit the line was billed in — found by matching the
   /// line's `unit_factor_milliunits` against the product's unit chain — so
@@ -1089,12 +1235,14 @@ class SqfliteSaleRepository implements SaleRepository {
   /// "12 Carton". A whole number of billed units is picked as is. A fraction
   /// (1.5 Carton, 0.3 kg) is converted to the smallest unit with the same
   /// half-up rounding as the stock deduction, then rounded UP to a whole
-  /// smallest unit so the picker never under-picks.
+  /// smallest unit so the picker never under-picks. [small] asks in the
+  /// smallest unit anyway.
   static Future<({int qty, String? unit})> _pickQuantityFor(
     Transaction txn,
     SaleItem item,
-    int billed,
-  ) async {
+    int billed, {
+    bool small = false,
+  }) async {
     final rows = await txn.query(
       'products',
       columns: ['unit', 'pack_units_json'],
@@ -1120,7 +1268,7 @@ class SqfliteSaleRepository implements SaleRepository {
         break;
       }
     }
-    if (billed % 1000 == 0 && billedIndex != null) {
+    if (!small && billed % 1000 == 0 && billedIndex != null) {
       return (qty: billed ~/ 1000, unit: labelAt(billedIndex));
     }
     final base = baseMilliunitsFor(billed, item.unitFactorMilliunits);
@@ -1164,90 +1312,217 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// A payments list is valid when every tender is positive, names a known
-  /// method, belongs to this sale, uses each method at most once, and sums
-  /// exactly to the sale total. The header `paymentMethod` must be the value
-  /// [deriveSalePaymentMethod] computes from the split, and the flat
-  /// amount-paid/change fields keep their per-method contract: CASH records
-  /// the tendered amount with change, MIXED records the collected cash+bank
-  /// with no change, BANK/LOAN settle for the total as before.
-  /// F1 Task 4.2 (D-VOID): what voiding [sale] would refund
-  /// (owner decision 2026-12-13, replacing the CR-08 refusal): the money the
-  /// customer already repaid beyond the debt that survives the void. 0 when
-  /// there is nothing to refund. The cash/bank leg of a collect-later void
-  /// needs no row here — the shift summary nets it from the sale's tenders
-  /// and CANCEL rows automatically.
-  ///
-  /// The loan side: voiding drops this sale's LOAN tenders AND its LOAN
-  /// cancel credits out of the derived balance (both are non-voided-only),
-  /// so the surviving debt is `outstanding - loan + loanCancels`. What the
-  /// customer overpaid against that is the refund.
-  static Future<int> _voidRefundMinorUnits(
-    DatabaseExecutor txn,
+  /// The sale's money by kind. A sale without payment rows carries its whole
+  /// total under the method in its header.
+  static SalePaymentSplit _splitOf(
     Map<String, Object?> sale,
-  ) async {
-    final customerId = sale['customer_id'] as String?;
-    if (customerId == null || customerId.isEmpty) return 0;
-    final loan = await _saleLoanMinorUnits(txn, sale);
-    if (loan <= 0) return 0;
-    final outstanding = await customerOutstandingMinorUnits(txn, customerId);
-    final saleId = sale['id'] as String;
-    final loanCancels = await txn.rawQuery(
-      "SELECT COALESCE(SUM(refund_minor_units), 0) AS credited "
-      "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
-      "AND refund_method = 'LOAN'",
-      [saleId],
-    );
-    final credited = ((loanCancels.first['credited'] as num?)?.toInt() ?? 0);
-    final after = outstanding - loan + credited;
-    return after < 0 ? -after : 0;
+    List<Map<String, Object?>> payments,
+  ) {
+    int of(String method) => payments.isEmpty
+        ? (sale['payment_method'] == method
+              ? (sale['total_minor_units'] as num).toInt()
+              : 0)
+        : payments
+              .where((p) => p['method'] == method)
+              .fold(0, (s, p) => s + (p['amount_minor_units'] as num).toInt());
+    return SalePaymentSplit(cash: of('CASH'), bank: of('BANK'), loan: of('LOAN'));
   }
 
-  /// Checks the refund BEFORE anything changes: an unconfirmed refund throws
-  /// [VoidRefundRequiredException]; a confirmed one needs an open shift to
-  /// pay it from. Returns the refund and that shift.
-  static Future<({int amount, String? shiftId})> _checkVoidRefund(
-    DatabaseExecutor txn,
-    Map<String, Object?> sale, {
-    required bool refundConfirmed,
-  }) async {
-    final amount = await _voidRefundMinorUnits(txn, sale);
-    if (amount <= 0) return (amount: 0, shiftId: null);
-    if (!refundConfirmed) throw VoidRefundRequiredException(amount);
+  static Future<String?> _openShiftId(DatabaseExecutor txn) async {
     final shifts = await txn.query(
       'shifts',
       columns: ['id'],
       where: "status = 'OPEN'",
       limit: 1,
     );
-    if (shifts.isEmpty) {
+    return shifts.firstOrNull?['id'] as String?;
+  }
+
+  static String _refundText(int cash, int bank, String? bankName) => [
+    if (cash > 0) ' ${MoneyUtils.formatBr(cash)} given back in cash.',
+    if (bank > 0)
+      ' ${MoneyUtils.formatBr(bank)} given back by '
+          '${bankName == null || bankName.isEmpty ? 'bank' : bankName}.',
+  ].join();
+
+  /// The money a void of [sale] gives back, and what it does to the customer's
+  /// account.
+  ///
+  /// `total` is what was paid for the sale, less what ቀሪ እቃ refunds gave back
+  /// already, plus `repaid`: what the customer repaid beyond the debt that
+  /// survives the void (owner decision 2026-12-13). Voiding drops this sale's
+  /// loan and its loan cancellations out of the derived balance, so the
+  /// surviving debt is `outstanding - loan + loanCancels`.
+  ///
+  /// `account` is what the customer's account has to be charged so that it is
+  /// right again: the repaid money that goes back, or money given back earlier
+  /// for goods that were never paid.
+  static Future<({int total, int cash, int account, bool repaid})> _voidMoney(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale,
+  ) async {
+    final saleId = sale['id'] as String;
+    final paid = _splitOf(
+      sale,
+      await txn.query(
+        'sale_payments',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      ),
+    );
+    final cancelled = {
+      for (final row in await txn.rawQuery(
+        'SELECT refund_method, SUM(refund_minor_units) AS amount '
+        "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
+        'GROUP BY refund_method',
+        [saleId],
+      ))
+        row['refund_method'] as String? ?? 'CASH':
+            (row['amount'] as num?)?.toInt() ?? 0,
+    };
+    final customerId = sale['customer_id'] as String?;
+    var repaid = 0;
+    if (paid.loan > 0 && customerId != null && customerId.isNotEmpty) {
+      final after =
+          await customerOutstandingMinorUnits(txn, customerId) -
+          paid.loan +
+          (cancelled['LOAN'] ?? 0);
+      if (after < 0) repaid = -after;
+    }
+    final cashLeft = paid.cash - (cancelled['CASH'] ?? 0);
+    final bankLeft = paid.bank - (cancelled['BANK'] ?? 0);
+    final total = max(0, cashLeft + bankLeft + repaid);
+    return (
+      total: total,
+      cash: (cashLeft + repaid).clamp(0, total),
+      account: max(repaid, -(cashLeft + bankLeft)),
+      repaid: repaid > 0,
+    );
+  }
+
+  @override
+  Future<int> voidRefundAmount(String saleOrRequestId, {String? userId}) async {
+    final rows = await _db.rawQuery(
+      'SELECT * FROM sales WHERE id = COALESCE('
+      '(SELECT sale_id FROM void_requests WHERE id = ?), ?)',
+      [saleOrRequestId, saleOrRequestId],
+    );
+    if (rows.isEmpty || rows.first['status'] == 'VOIDED') return 0;
+    return (await _voidMoney(_db, rows.first)).total;
+  }
+
+  /// Marks [sale] VOIDED with the money given back by [refund], and puts the
+  /// customer's account right. The money itself is in the sale's refund
+  /// columns; the register reads it from there.
+  Future<void> _voidInTransaction(
+    Transaction txn, {
+    required Map<String, Object?> sale,
+    required RefundWay? refund,
+    required String reason,
+    required String actorId,
+    required String now,
+  }) async {
+    if (sale['status'] == 'VOIDED') throw Exception('Sale is already voided');
+    if (refund != null) {
+      refund.check();
+      if (refund.method == 'LOAN') {
+        throw Exception('Choose how to give the money back.');
+      }
+    }
+    final saleId = sale['id'] as String;
+    final money = await _voidMoney(txn, sale);
+    if (money.repaid && money.total > 0 && refund == null) {
+      throw VoidRefundRequiredException(money.total);
+    }
+    final given =
+        refund?.split(money.total) ??
+        (cash: money.cash, bank: money.total - money.cash);
+    final shiftId = await _openShiftId(txn);
+    if (money.repaid && shiftId == null) {
       throw Exception(
         'Open a shift first: the refund is paid out of the cash drawer.',
       );
     }
-    return (amount: amount, shiftId: shifts.first['id'] as String);
+    final bankName = given.bank <= 0
+        ? null
+        : refund != null
+        ? refund.bankName
+        : (await txn.query(
+                'sale_payments',
+                columns: ['bank_name'],
+                where: "sale_id = ? AND method = 'BANK'",
+                whereArgs: [saleId],
+                limit: 1,
+              )).firstOrNull?['bank_name']
+              as String?;
+    final updated = await txn.update(
+      'sales',
+      {
+        'status': 'VOIDED',
+        'void_reason': reason,
+        'voided_at': now,
+        'voided_by': actorId,
+        'voided_shift_id': shiftId,
+        'refund_cash_minor_units': given.cash,
+        'refund_bank_minor_units': given.bank,
+        'refund_bank_name': bankName,
+      },
+      where: "id = ? AND status != 'VOIDED'",
+      whereArgs: [saleId],
+    );
+    if (updated != 1) throw Exception('Sale is no longer voidable');
+    await _restoreInventoryForSale(
+      txn,
+      saleId: saleId,
+      actorId: actorId,
+      now: now,
+    );
+    await _recordAccountRefund(
+      txn,
+      id: 'refund:$saleId',
+      customerId: sale['customer_id'] as String?,
+      amount: money.account,
+      bank: given.bank,
+      note: 'Refund for voided sale',
+      shiftId: shiftId,
+      actorId: actorId,
+      now: now,
+    );
+    final total = (sale['total_minor_units'] as num?)?.toInt() ?? 0;
+    await txn.insert('audit_logs', {
+      'id': const Uuid().v4(),
+      'user_id': actorId,
+      'action': 'SALE_VOIDED',
+      'details':
+          'Sale of ${MoneyUtils.formatBr(total)} voided. Reason: $reason'
+          '${_refundText(given.cash, given.bank, bankName)}',
+      'created_at': now,
+    });
   }
 
-  /// Writes the refund as a negative collection ('refund:<sale id>') on the
-  /// open shift, so the derived balance returns to zero and the drawer's
-  /// expected cash drops by what was paid out. Not queued for sync: the
-  /// cloud writes the same row (same id) when it applies the void, and the
-  /// pull reconciles the amount.
-  static Future<void> _recordVoidRefund(
+  /// Charges the customer's account with money they got back ([id] starts with
+  /// 'refund:'), so the derived balance stays right. The register does not
+  /// count this row. Not queued for sync: the cloud writes the same row (same
+  /// id) when it applies the void or the return.
+  static Future<void> _recordAccountRefund(
     Transaction txn, {
-    required Map<String, Object?> sale,
+    required String id,
+    required String? customerId,
     required int amount,
-    required String shiftId,
+    required int bank,
+    required String note,
+    required String? shiftId,
     required String actorId,
     required String now,
   }) async {
-    final saleId = sale['id'] as String;
+    if (amount <= 0 || customerId == null || customerId.isEmpty) return;
+    final byBank = min(bank, amount);
     await txn.insert('credit_repayments', {
-      'id': 'refund:$saleId',
-      'customer_id': sale['customer_id'],
-      'cash_minor_units': -amount,
-      'bank_minor_units': 0,
-      'note': 'Refund for voided sale',
+      'id': id,
+      'customer_id': customerId,
+      'cash_minor_units': byBank - amount,
+      'bank_minor_units': -byBank,
+      'note': note,
       'shift_id': shiftId,
       'created_by': actorId,
       'created_at': now,
@@ -1256,36 +1531,12 @@ class SqfliteSaleRepository implements SaleRepository {
       'id': const Uuid().v4(),
       'user_id': actorId,
       'action': 'CREDIT_REFUND',
-      'details':
-          'Refunded ${MoneyUtils.formatBr(amount)} for voided sale $saleId.',
+      'details': '$note: ${MoneyUtils.formatBr(amount)} on the account.',
       'created_at': now,
     });
   }
 
-  /// The loan part of one sale: its LOAN tender rows when the split is
-  /// recorded, otherwise the whole total for a legacy LOAN sale.
-  static Future<int> _saleLoanMinorUnits(
-    DatabaseExecutor txn,
-    Map<String, Object?> sale,
-  ) async {
-    final payments = await txn.query(
-      'sale_payments',
-      columns: ['amount_minor_units'],
-      where: "sale_id = ? AND method = 'LOAN'",
-      whereArgs: [sale['id']],
-    );
-    if (payments.isNotEmpty) {
-      return payments.fold<int>(
-        0,
-        (sum, row) => sum + (row['amount_minor_units'] as int),
-      );
-    }
-    return sale['payment_method'] == 'LOAN'
-        ? (sale['total_minor_units'] as int? ?? 0)
-        : 0;
-  }
-
-  /// What the customer still owes (F1 D-LOAN): the loan parts of their
+  /// What the customer still owes: the loan parts of their
   /// COMPLETED sales, minus the debt their LOAN collect-later cancellations
   /// already credited, minus everything collected. Voided sales and their
   /// CANCEL rows drop out of both sides automatically.
@@ -1329,6 +1580,13 @@ class SqfliteSaleRepository implements SaleRepository {
     return debt - credited - repaid;
   }
 
+  /// A payments list is valid when every tender is positive, names a known
+  /// method, belongs to this sale, uses each method at most once, and sums
+  /// exactly to the sale total. The header `paymentMethod` must be the value
+  /// [deriveSalePaymentMethod] computes from the split, and the flat
+  /// amount-paid/change fields keep their per-method contract: CASH records
+  /// the tendered amount with change, MIXED records the collected cash+bank
+  /// with no change, BANK/LOAN settle for the total as before.
   static void _validatePayments(Sale sale) {
     final seen = <String>{};
     var allocated = 0;
@@ -1478,6 +1736,12 @@ class SqfliteSaleRepository implements SaleRepository {
     });
   }
 
+  /// The stock rows of a sale's edits: this device's own name the sale, those
+  /// that came from the cloud name the edit. Takes the sale id twice.
+  static const editMovementsWhere =
+      'sale_item_id IS NULL AND (sale_id = ? OR operation_id IN '
+      '(SELECT id FROM sale_revisions WHERE sale_id = ?))';
+
   /// Restores only movements that were actually deducted. This is deliberately
   /// driven by the ledger's original store/product/quantity, not by mutable
   /// catalogue or store-selection state. Missing deductions (for example a
@@ -1501,13 +1765,30 @@ class SqfliteSaleRepository implements SaleRepository {
       'SELECT store_id, product_id, SUM(CASE '
       "WHEN kind = 'ADJUSTMENT_IN' THEN -quantity_milliunits "
       'ELSE quantity_milliunits END) AS qty '
-      'FROM stock_movements WHERE sale_id = ? AND sale_item_id IS NULL '
+      'FROM stock_movements WHERE $editMovementsWhere '
       "AND kind IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT') "
       "AND status <> 'REJECTED' GROUP BY store_id, product_id",
-      [saleId],
+      [saleId, saleId],
     )) {
       editNet[(row['store_id'] as String, row['product_id'] as String)] =
           (row['qty'] as num).toInt();
+    }
+    // Goods an edit added and ቀሪ እቃ then refunded came back already.
+    for (final row in await txn.rawQuery(
+      'SELECT store_id, product_id, SUM(cancelled - deducted) AS qty FROM ('
+      'SELECT COALESCE(m.store_id, i.stock_store_id) AS store_id, '
+      'i.product_id, COALESCE(m.quantity_milliunits, 0) AS deducted, '
+      '(SELECT COALESCE(SUM(p.quantity_milliunits), 0) FROM sale_pickups p '
+      "WHERE p.sale_item_id = i.id AND p.kind = 'CANCEL') AS cancelled "
+      'FROM sale_items i LEFT JOIN stock_movements m '
+      "ON m.sale_item_id = i.id AND m.kind = 'SALE_DEDUCTION' "
+      'WHERE i.sale_id = ?) WHERE cancelled > deducted '
+      'AND store_id IS NOT NULL GROUP BY store_id, product_id',
+      [saleId],
+    )) {
+      final key = (row['store_id'] as String, row['product_id'] as String);
+      final net = editNet[key];
+      if (net != null) editNet[key] = net - (row['qty'] as num).toInt();
     }
     Future<void> postEditReversal(
       (String, String) key,
@@ -1542,7 +1823,7 @@ class SqfliteSaleRepository implements SaleRepository {
       if (restored.isNotEmpty) continue;
 
       final deductedQuantity = deduction['quantity_milliunits'] as int;
-      // F1 Task 4.2: the remainder already cancelled from a collect-later line
+      // The remainder already cancelled from a collect-later line
       // came back through PICKUP_CANCEL, so the void only restores what was
       // still out of the shop. Never restore more than was deducted.
       final canceledRows = await txn.rawQuery(
@@ -1563,7 +1844,7 @@ class SqfliteSaleRepository implements SaleRepository {
       final returning = quantity - skipped;
 
       // Restocked units come back at the cost snapshot frozen on the sale
-      // line. A NULL snapshot (pre-v45 rows, unknown cost) leaves the
+      // line. A NULL snapshot (unknown cost) leaves the
       // average untouched; the movement still records the current average.
       final lineRows = await txn.query(
         'sale_items',
@@ -1755,7 +2036,7 @@ class SqfliteSaleRepository implements SaleRepository {
     String saleId,
     String userId,
     String reason, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     if (reason.trim().isEmpty || reason.trim().length > 240) {
       throw Exception('A void reason of 1 to 240 characters is required.');
@@ -1769,9 +2050,6 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.isEmpty) {
         throw Exception('Sale not found');
       }
-      if (saleMaps.first['status'] == 'VOIDED') {
-        throw Exception('Sale is already voided');
-      }
       final users = await txn.query(
         'users',
         columns: ['role', 'is_active'],
@@ -1784,52 +2062,15 @@ class SqfliteSaleRepository implements SaleRepository {
           users.first['is_active'] != 1) {
         throw Exception('Only an active owner can void a sale.');
       }
-      final refund = await _checkVoidRefund(
-        txn,
-        saleMaps.first,
-        refundConfirmed: refundConfirmed,
-      );
-      final activeShifts = await txn.query(
-        'shifts',
-        columns: ['id'],
-        where: "status = 'OPEN'",
-        limit: 1,
-      );
-
       final now = DateTime.now().toIso8601String();
-      final updated = await txn.update(
-        'sales',
-        {
-          'status': 'VOIDED',
-          'void_reason': reason.trim(),
-          'voided_at': now,
-          'voided_by': userId,
-          'voided_shift_id': activeShifts.isEmpty
-              ? null
-              : activeShifts.first['id'],
-        },
-        where: "id = ? AND status != 'VOIDED'",
-        whereArgs: [saleId],
-      );
-      if (updated != 1) {
-        throw Exception('Sale is no longer voidable');
-      }
-      await _restoreInventoryForSale(
+      await _voidInTransaction(
         txn,
-        saleId: saleId,
+        sale: saleMaps.first,
+        refund: refund,
+        reason: reason.trim(),
         actorId: userId,
         now: now,
       );
-      if (refund.amount > 0) {
-        await _recordVoidRefund(
-          txn,
-          sale: saleMaps.first,
-          amount: refund.amount,
-          shiftId: refund.shiftId!,
-          actorId: userId,
-          now: now,
-        );
-      }
 
       // A direct owner void also settles any pending cashier request for the
       // same sale so it stops showing up in the approval queue. The rows are
@@ -1856,20 +2097,10 @@ class SqfliteSaleRepository implements SaleRepository {
         await _enqueueVoidRequest(txn, row['id'] as String);
       }
 
-      final voidedTotal = saleMaps.first['total_minor_units'] as int? ?? 0;
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': userId,
-        'action': 'SALE_VOIDED',
-        'details':
-            'Sale of ${MoneyUtils.formatBr(voidedTotal)} voided. '
-            'Reason: ${reason.trim()}',
-        'created_at': DateTime.now().toIso8601String(),
-      });
       // The void is authoritative locally but the cloud must re-verify the
-      // owner through pos-api (Stage 4.1): record the pending transition in
+      // owner through pos-api: record the pending transition in
       // the same transaction so it survives restarts until authorized.
-      await _cancelSaleLinkedPicklists(txn, saleId, userId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await PendingOwnerActions.record(
         txn,
         kind: PendingOwnerActions.voidSale,
@@ -1896,7 +2127,8 @@ class SqfliteSaleRepository implements SaleRepository {
       _db,
       userId,
       feature: 'history',
-      aliases: const ['register_history'],
+      // Dashboard and Reports are made of these sales.
+      aliases: const ['register_history', 'dashboard', 'reports'],
     );
     final where = <String>[];
     final args = <dynamic>[];
@@ -2028,7 +2260,15 @@ class SqfliteSaleRepository implements SaleRepository {
       if (pending.isNotEmpty) {
         throw Exception('A void request is already pending for this sale.');
       }
-      final requestId = const Uuid().v4();
+      // The same id on every device: two people without a connection who ask
+      // for the same sale ask one question, not two.
+      final asked = await txn.query(
+        'void_requests',
+        columns: ['id'],
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final requestId = 'vr:$saleId:${asked.length}';
       await txn.insert('void_requests', {
         'id': requestId,
         'sale_id': saleId,
@@ -2108,7 +2348,7 @@ class SqfliteSaleRepository implements SaleRepository {
   Future<void> approveVoidRequest(
     String requestId,
     String ownerId, {
-    bool refundConfirmed = false,
+    RefundWay? refund,
   }) async {
     await _db.transaction((txn) async {
       final owner = await txn.query(
@@ -2142,52 +2382,15 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: [saleId],
       );
       if (saleMaps.isEmpty) throw Exception('Sale not found');
-      if (saleMaps.first['status'] == 'VOIDED') {
-        throw Exception('Sale is already voided');
-      }
-      final refund = await _checkVoidRefund(
-        txn,
-        saleMaps.first,
-        refundConfirmed: refundConfirmed,
-      );
-      final activeShifts = await txn.query(
-        'shifts',
-        columns: ['id'],
-        where: "status = 'OPEN'",
-        limit: 1,
-      );
       final now = DateTime.now().toIso8601String();
-      final updated = await txn.update(
-        'sales',
-        {
-          'status': 'VOIDED',
-          'void_reason': reason,
-          'voided_at': now,
-          'voided_by': ownerId,
-          'voided_shift_id': activeShifts.isEmpty
-              ? null
-              : activeShifts.first['id'],
-        },
-        where: "id = ? AND status != 'VOIDED'",
-        whereArgs: [saleId],
-      );
-      if (updated != 1) throw Exception('Sale is no longer voidable');
-      await _restoreInventoryForSale(
+      await _voidInTransaction(
         txn,
-        saleId: saleId,
+        sale: saleMaps.first,
+        refund: refund,
+        reason: reason,
         actorId: ownerId,
         now: now,
       );
-      if (refund.amount > 0) {
-        await _recordVoidRefund(
-          txn,
-          sale: saleMaps.first,
-          amount: refund.amount,
-          shiftId: refund.shiftId!,
-          actorId: ownerId,
-          now: now,
-        );
-      }
 
       await txn.update(
         'void_requests',
@@ -2200,16 +2403,6 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: [requestId],
       );
 
-      final voidedTotal = saleMaps.first['total_minor_units'] as int? ?? 0;
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': ownerId,
-        'action': 'SALE_VOIDED',
-        'details':
-            'Sale of ${MoneyUtils.formatBr(voidedTotal)} voided via request. '
-            'Reason: $reason',
-        'created_at': now,
-      });
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
         'user_id': ownerId,
@@ -2217,7 +2410,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'details': 'Void request $requestId approved for sale $saleId.',
         'created_at': now,
       });
-      await _cancelSaleLinkedPicklists(txn, saleId, ownerId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await _enqueueSale(txn, saleId);
       await _enqueueVoidRequest(txn, requestId);
       await PendingOwnerActions.record(
@@ -2381,12 +2574,7 @@ class SqfliteSaleRepository implements SaleRepository {
     final ids = saleMaps.map((map) => map['id'] as String).toList();
     final itemsBySale = <String, List<SaleItem>>{};
     final paymentsBySale = <String, List<SalePayment>>{};
-    // sale_payments only exists from schema v35; guard for databases that
-    // were opened before the upgrade finished (tests build minimal schemas).
-    final hasPaymentsTable = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'sale_payments'",
-    )).isNotEmpty;
+    final refundsBySale = <String, Map<String, int>>{};
     const chunkSize = 400;
     for (var start = 0; start < ids.length; start += chunkSize) {
       final end = start + chunkSize > ids.length
@@ -2400,11 +2588,20 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: chunk,
         orderBy: 'rowid ASC',
       );
+      final cancellations = <String, Map<String, Object?>>{};
+      final rows = await _db.rawQuery(
+        "SELECT sale_item_id, SUM(quantity_milliunits) AS cancelled_quantity_milliunits, "
+        "SUM(refund_minor_units) AS refund_minor_units FROM sale_pickups "
+        "WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) GROUP BY sale_item_id",
+        chunk,
+      );
+      for (final row in rows) {
+        cancellations[row['sale_item_id'] as String] = row;
+      }
       for (final row in itemMaps) {
-        final item = SaleItem.fromMap(row);
+        final item = SaleItem.fromMap({...row, ...?cancellations[row['id']]});
         itemsBySale.putIfAbsent(item.saleId, () => []).add(item);
       }
-      if (!hasPaymentsTable) continue;
       final paymentMaps = await _db.query(
         'sale_payments',
         where: 'sale_id IN ($placeholders)',
@@ -2414,6 +2611,17 @@ class SqfliteSaleRepository implements SaleRepository {
       for (final row in paymentMaps) {
         final payment = SalePayment.fromMap(row);
         paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
+      }
+      final refundMaps = await _db.rawQuery(
+        "SELECT sale_id, refund_method, SUM(refund_minor_units) AS amount "
+        "FROM sale_pickups WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) "
+        'GROUP BY sale_id, refund_method',
+        chunk,
+      );
+      for (final row in refundMaps) {
+        final method = row['refund_method'] as String? ?? 'CASH';
+        refundsBySale.putIfAbsent(row['sale_id'] as String, () => {})[method] =
+            (row['amount'] as num?)?.toInt() ?? 0;
       }
     }
 
@@ -2441,6 +2649,11 @@ class SqfliteSaleRepository implements SaleRepository {
             : DateTime.parse(map['voided_at'] as String),
         voidedBy: map['voided_by'] as String?,
         voidedShiftId: map['voided_shift_id'] as String?,
+        refundCashMinorUnits:
+            (map['refund_cash_minor_units'] as num?)?.toInt() ?? 0,
+        refundBankMinorUnits:
+            (map['refund_bank_minor_units'] as num?)?.toInt() ?? 0,
+        refundBankName: map['refund_bank_name'] as String?,
         createdAt: DateTime.parse(map['created_at'] as String),
         syncedAt: map['synced_at'] != null
             ? DateTime.parse(map['synced_at'] as String)
@@ -2457,6 +2670,7 @@ class SqfliteSaleRepository implements SaleRepository {
             : DateTime.tryParse(map['edited_at'] as String),
         items: itemsBySale[saleId] ?? const [],
         payments: paymentsBySale[saleId] ?? const [],
+        refundsByMethodMinorUnits: refundsBySale[saleId] ?? const {},
       );
     }).toList();
   }

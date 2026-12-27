@@ -1,13 +1,9 @@
 # Wholesale POS - web/PWA deploy to Cloudflare Pages.
 #
-# WHY THIS EXISTS
-#   We left Vercel. Cloudflare Pages re-points the stable production domain
-#   (https://<project>.pages.dev) at the newest deploy of the `main` branch on
-#   every upload, so there is none of the alias-drift-to-404 failure the
-#   hand-pinned *.vercel.app alias kept hitting. This script is the LOCAL,
-#   on-demand path ("deploy when I order it"); the automatic path is the
-#   Deploy Web workflow (.github/workflows/deploy-web.yml) that fires on every
-#   push to main. Both build with tools/build_release.ps1 and upload build/web.
+#   Cloudflare Pages serves the newest deploy of the `main` branch at
+#   https://<project>.pages.dev. This script deploys from this PC; the
+#   Deploy Web workflow (.github/workflows/deploy-web.yml) does the same by hand
+#   on GitHub. Both build with tools/build_release.ps1 and upload build/web.
 #
 #   Needs wrangler installed and logged in locally (wrangler whoami): the upload
 #   authenticates with your stored OAuth session. CI uses an API token instead.
@@ -43,9 +39,8 @@ if (-not (Test-Path (Join-Path $WebDir 'index.html'))) {
     throw "build\web\index.html not found - run without -SkipBuild first."
 }
 
-# 2. Defensive sweep: a previous Vercel run could have left a live credential
-#    (.env.local, its OIDC token) or Vercel-only files in the output folder.
-#    Pages would serve any of those PUBLICLY, so strip them before uploading.
+# 2. Pages serves everything in the folder PUBLICLY, so take out any credential
+#    or tool file that ended up in it.
 foreach ($junk in @('.vercel', '.env.local', 'vercel.json', '.gitignore', '.last_build_id')) {
     $p = Join-Path $WebDir $junk
     if (Test-Path $p) {

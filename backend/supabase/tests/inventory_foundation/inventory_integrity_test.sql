@@ -89,7 +89,8 @@ DELETE FROM customers
 WHERE id = '33333333-3333-3333-3333-333333333333';
 
 INSERT INTO customers (id, name)
-VALUES ('33333333-3333-3333-3333-333333333333', 'Inv Integrity Shop');
+VALUES ('33333333-3333-3333-3333-333333333333', 'Inv Integrity Shop'),
+       ('22222222-2222-2222-2222-222222222222', 'Another shop');
 INSERT INTO licenses (activation_code, customer_id, seat_limit)
 VALUES ('INT-CODE-AAAA-BBBB-CCCC-0003',
         '33333333-3333-3333-3333-333333333333', 1);
@@ -122,7 +123,7 @@ VALUES
    2000, 900, 1, now(), now());
 
 -- ===========================================================================
--- J7 first (constraints underpin everything else)
+-- first (constraints underpin everything else)
 -- ===========================================================================
 
 -- Negative quantities are refused by CHECK.
@@ -164,7 +165,7 @@ DELETE FROM public.stores WHERE id = 'st-other'
 -- J1/J2/J3  pos_delete_store
 -- ===========================================================================
 
--- J2: positive inventory blocks.
+-- positive inventory blocks.
 INSERT INTO public.store_inventory
   (id, customer_id, store_id, product_id, on_hand_milliunits)
 VALUES ('si-j-pos', '33333333-3333-3333-3333-333333333333', 'st-j1', 'p-j1',
@@ -172,23 +173,29 @@ VALUES ('si-j-pos', '33333333-3333-3333-3333-333333333333', 'st-j1', 'p-j1',
 SELECT pg_temp.expect_error(
   'J2 positive stock blocks delete',
   'SELECT public.pos_delete_store(''33333333-3333-3333-3333-333333333333'', ''st-j1'')',
-  'still has inventory');
+  'still has stock');
 
--- J1: zero-quantity association still blocks.
+-- an empty row beside it changes nothing.
 INSERT INTO public.store_inventory
   (id, customer_id, store_id, product_id, on_hand_milliunits,
    reorder_milliunits)
 VALUES ('si-j-zero', '33333333-3333-3333-3333-333333333333', 'st-j1', 'p-j2',
         0, 0);
 SELECT pg_temp.expect_error(
-  'J1 zero-qty stock blocks delete',
+  'J1 the goods still block delete',
   'SELECT public.pos_delete_store(''33333333-3333-3333-3333-333333333333'', ''st-j1'')',
-  'still has inventory');
+  'still has stock');
 
--- J5: tombstone the inventory rows, then delete succeeds.
-UPDATE public.store_inventory SET deleted_at = now()
+-- once nothing is in stock the delete succeeds and takes the empty rows
+-- with it. The apps always worked so; here an empty row used to block, and a
+-- store that ever had goods could not be deleted in the browser (Dec 25).
+-- Its goods left through a stock movement, as they do in a shop.
+SELECT set_config('pos.stock_movement', 'on', false);
+UPDATE public.store_inventory
+SET on_hand_milliunits = 0, movement_sync_seq = movement_sync_seq + 1
 WHERE customer_id = '33333333-3333-3333-3333-333333333333'
   AND store_id = 'st-j1';
+SELECT set_config('pos.stock_movement', '', false);
 DO $$
 DECLARE v_res jsonb;
 BEGIN
@@ -198,9 +205,12 @@ BEGIN
     (v_res->>'ok')::boolean);
   PERFORM pg_temp.expect_true('J5 store tombstoned', EXISTS (
     SELECT 1 FROM public.stores WHERE id = 'st-j1' AND deleted_at IS NOT NULL));
+  PERFORM pg_temp.expect_true('J5 empty rows went with it', NOT EXISTS (
+    SELECT 1 FROM public.store_inventory
+    WHERE store_id = 'st-j1' AND deleted_at IS NULL));
 END $$;
 
--- J3: a fresh empty store deletes cleanly; repeat call is idempotent.
+-- a fresh empty store deletes cleanly; repeat call is idempotent.
 INSERT INTO public.stores
   (id, customer_id, name, created_at, updated_at)
 VALUES ('st-j-empty', '33333333-3333-3333-3333-333333333333', 'Empty',
@@ -238,42 +248,42 @@ SELECT pg_temp.stage(
     'deleted_at', '2030-02-01T00:00:00Z')),
   pg_temp.jgrant());
 SELECT public.pos_sync_apply('33333333-3333-3333-3333-333333333333', 500, 'fp-j1');
+-- Refused, not kept waiting (Dec 25): the store came back only when the
+-- device that deleted it was told no, and an empty store could never go.
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_true('J4 store tombstone deferred', EXISTS (
+  PERFORM pg_temp.expect_true('J4 delete of a store with goods refused', EXISTS (
     SELECT 1 FROM public.sync_mirror
     WHERE customer_id = '33333333-3333-3333-3333-333333333333'
       AND entity_type = 'store' AND entity_id = 'st-j-sync'
-      AND apply_status = 'PENDING'
-      AND apply_error LIKE 'DEFERRED: store still has live inventory.%'));
+      AND apply_status = 'REJECTED'
+      AND apply_error LIKE '%This store still has stock.%'));
   PERFORM pg_temp.expect_true('J4 store NOT deleted', EXISTS (
     SELECT 1 FROM public.stores
     WHERE id = 'st-j-sync' AND deleted_at IS NULL));
 END $$;
 
--- The inventory tombstone arrives; next pass deletes the store.
+-- Once it is empty the same delete lands, and its empty row goes with it.
+UPDATE public.store_inventory SET on_hand_milliunits = 0 WHERE id = 'si-j-sync';
 SELECT pg_temp.stage(
-  '33333333-3333-3333-3333-333333333333', 'store_inventory', 'si-j-sync',
-  jsonb_build_object('store_inventory', jsonb_build_object(
-    'store_id', 'st-j-sync', 'product_id', 'p-j1',
-    'on_hand_milliunits', 100,
-    'updated_at', '2030-02-01T00:00:00Z',
+  '33333333-3333-3333-3333-333333333333', 'store', 'st-j-sync',
+  jsonb_build_object('store', jsonb_build_object(
+    'name', 'Sync Store', 'updated_at', '2030-02-01T00:00:00Z',
     'deleted_at', '2030-02-01T00:00:00Z')),
   pg_temp.jgrant());
 SELECT public.pos_sync_apply('33333333-3333-3333-3333-333333333333', 500, 'fp-j1');
-SELECT public.pos_sync_apply('33333333-3333-3333-3333-333333333333', 500, 'fp-j1');
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_true('J4 deferred store delete landed', EXISTS (
+  PERFORM pg_temp.expect_true('J4 empty store deleted', EXISTS (
     SELECT 1 FROM public.stores
     WHERE id = 'st-j-sync' AND deleted_at IS NOT NULL));
+  PERFORM pg_temp.expect_true('J4 its stock row went with it', NOT EXISTS (
+    SELECT 1 FROM public.store_inventory
+    WHERE id = 'si-j-sync' AND deleted_at IS NULL));
 END $$;
 
--- J6: a NEW live inventory row cannot be inserted against the tombstoned
--- store — the sync branch's parent check requires deleted_at IS NULL, and
--- the RPC check would refuse. Verify via direct RPC-style insert attempt:
--- the composite FK still allows it (row exists), so the guard is the sync
--- deferral + API/RPC rule — assert the sync path defers instead.
+-- Somebody without internet still put goods in the store after another device
+-- deleted it: the goods are real, so the store comes back with them.
 SELECT pg_temp.stage(
   '33333333-3333-3333-3333-333333333333', 'store_inventory', 'si-j-late',
   jsonb_build_object('store_inventory', jsonb_build_object(
@@ -283,15 +293,12 @@ SELECT pg_temp.stage(
 SELECT public.pos_sync_apply('33333333-3333-3333-3333-333333333333', 500, 'fp-j1');
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_true('J6 inventory on deleted store deferred', EXISTS (
-    SELECT 1 FROM public.sync_mirror
-    WHERE customer_id = '33333333-3333-3333-3333-333333333333'
-      AND entity_type = 'store_inventory' AND entity_id = 'si-j-late'
-      AND apply_status = 'PENDING'
-      AND apply_error LIKE 'DEFERRED: store%'));
-  PERFORM pg_temp.expect_true('J6 no live row on deleted store', NOT EXISTS (
+  PERFORM pg_temp.expect_true('J6 the goods landed', EXISTS (
     SELECT 1 FROM public.store_inventory
-    WHERE id = 'si-j-late'));
+    WHERE id = 'si-j-late' AND deleted_at IS NULL AND on_hand_milliunits = 50));
+  PERFORM pg_temp.expect_true('J6 no live row on deleted store', EXISTS (
+    SELECT 1 FROM public.stores
+    WHERE id = 'st-j-sync' AND deleted_at IS NULL));
 END $$;
 
 -- ===========================================================================

@@ -81,7 +81,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    // FABs were replaced by TopBarPill in Round 3; assert none remain and
+    // There are no floating buttons; assert none remain and
     // no two mounted Hero widgets share a tag in the IndexedStack subtree.
     expect(
       find.byType(FloatingActionButton, skipOffstage: false),

@@ -5,7 +5,7 @@ import 'package:pos_core/pos_core.dart';
 
 import '../sync/sync_outbox.dart';
 
-/// SQLite implementation of the owner-only shop profile (schema v49).
+/// SQLite implementation of the owner-only shop profile.
 class SqfliteShopProfileRepository implements ShopProfileRepository {
   final Database _db;
 
@@ -51,6 +51,7 @@ class SqfliteShopProfileRepository implements ShopProfileRepository {
         'tin': _clean(profile.tin),
         'footer_note': _clean(profile.footerNote),
         'logo_base64': _clean(profile.logoBase64),
+        'banks': profile.toMap()['banks'],
         'updated_at': now,
         'updated_by': userId,
       };

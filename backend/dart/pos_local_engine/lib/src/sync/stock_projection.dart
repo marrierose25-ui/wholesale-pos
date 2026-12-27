@@ -16,7 +16,8 @@ Future<void> recomputeProjectedStock(
   final stock = await txn.query(
     'store_inventory',
     columns: const ['id', 'cloud_on_hand_milliunits'],
-    where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+    where: 'store_id = ? AND product_id = ?',
+    orderBy: 'deleted_at IS NOT NULL',
     whereArgs: [storeId, productId],
     limit: 1,
   );

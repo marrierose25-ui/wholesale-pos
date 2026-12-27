@@ -8,6 +8,7 @@ import '../../../core/history/history.dart';
 import '../../../core/printing/print_actions.dart';
 import '../../../core/printing/print_document.dart';
 import '../../../core/printing/templates/sale_receipt_print.dart';
+import '../../../core/payments/money_back.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
 import '../../../core/utils/date_formatter.dart';
@@ -15,7 +16,7 @@ import 'sale_edit_flows.dart';
 import 'sale_edit_items_screen.dart';
 import 'sale_history_source.dart';
 
-/// Opens the sale preview (Round 3, C4, mockup 02).
+/// Opens the sale preview.
 Future<void> openSalePreview(
   BuildContext context, {
   required Sale sale,
@@ -28,7 +29,7 @@ Future<void> openSalePreview(
   );
 }
 
-/// Sale preview: details grid, Items | Payments | Pickups | Changes tabs and
+/// Sale preview: details grid, Items | Payments | ቀሪ እቃ | Changes tabs and
 /// the ⋮ menu (Edit items, Edit payments, Print, Save as PDF, Return items,
 /// Void sale / Approve void).
 class SalePreviewScreen extends StatefulWidget {
@@ -76,7 +77,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         final rows = await pickups.listHistory(saleId: sale.id);
         if (mounted) setState(() => _pickupRows = rows);
       } catch (_) {
-        // The Pickups tab shows its own empty state.
+        // The ቀሪ እቃ tab shows its own empty state.
       }
     }
     final credit = deps.credit;
@@ -131,20 +132,18 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
 
   Future<pw.Document> _buildReceipt() async {
     final sale = _sale;
-    final customerId = sale.customerId;
-    final credit = deps.credit;
-    int? creditBalance;
-    if (customerId != null && credit != null) {
-      try {
-        creditBalance = await credit.customerOutstandingMinorUnits(customerId);
-      } catch (_) {
-        creditBalance = null;
-      }
-    }
+    final pickups = deps.pickups;
+    // Read again: goods may have been given since this page opened.
+    final rows =
+        sale.collectLater && sale.status != 'VOIDED' && pickups != null
+        ? await pickups.listHistory(saleId: sale.id)
+        : null;
     return buildSaleReceiptPrint(
       model: SaleReceiptModel.fromSale(
         sale,
-        creditBalanceMinorUnits: creditBalance,
+        collectLater: rows == null
+            ? const []
+            : saleRowsStillToCollect(sale, rows),
         customerName: saleCustomerName(sale, _customer),
       ),
       header: await loadPrintHeader(),
@@ -189,6 +188,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
       deps: deps,
       requestId: request.id,
       receiptNumber: _sale.receiptNumber,
+      sale: _sale,
     )) {
       await _reload();
     }
@@ -217,7 +217,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     final sale = _sale;
     final voided = sale.status == 'VOIDED';
     final pending = sale.hasPendingVoidRequest;
-    final canEdit = !voided && !pending && deps.inventory != null;
+    final canEdit = !voided && !pending && sale.customerId != 'giveaway' && deps.inventory != null;
     return [
       if (canEdit) MoreMenuItem(label: 'Edit items', onTap: _editItems),
       if (canEdit) MoreMenuItem(label: 'Edit payments', onTap: _editPayments),
@@ -257,14 +257,16 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
   Widget build(BuildContext context) {
     final sale = _sale;
     final voided = sale.status == 'VOIDED';
-    final paidNow = salePaidBy(sale, 'CASH') + salePaidBy(sale, 'BANK');
+    final paidNow =
+        salePaidByAfterRefunds(sale, 'CASH') +
+        salePaidByAfterRefunds(sale, 'BANK');
     final profit = deps.canSeeCost ? _profit : null;
     final name = saleCustomerName(sale, _customer);
     return HistoryPreviewScaffold(
       title: 'Sale ${sale.receiptNumber}',
       chips: [
-        if (sale.loanMinorUnits > 0 && !voided)
-          const StatusChipData('Credit', tone: StatusTone.amber),
+        if (sale.loanAfterRefundsMinorUnits > 0 && !voided)
+          const StatusChipData('Loan', tone: StatusTone.amber),
         if (sale.isEdited)
           const StatusChipData('Edited', tone: StatusTone.amber),
         if (voided) const StatusChipData('Voided', tone: StatusTone.red),
@@ -281,14 +283,14 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         HistoryDetail('Cashier', sale.cashierName ?? '—'),
         HistoryDetail(
           'Sale total',
-          MoneyUtils.formatBr(sale.totalMinorUnits),
+          MoneyUtils.formatBr(sale.revenueAfterRefundsMinorUnits),
           tone: voided ? AppDesign.textMuted : AppDesign.amountGreen,
         ),
         HistoryDetail('Paid now', MoneyUtils.formatBr(paidNow)),
         HistoryDetail(
-          'Left on credit',
-          MoneyUtils.formatBr(sale.loanMinorUnits),
-          tone: sale.loanMinorUnits > 0 ? AppDesign.amountAmber : null,
+          'On loan',
+          MoneyUtils.formatBr(sale.loanAfterRefundsMinorUnits),
+          tone: sale.loanAfterRefundsMinorUnits > 0 ? AppDesign.amountAmber : null,
         ),
         if (deps.canSeeCost)
           HistoryDetail(
@@ -302,6 +304,15 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
             'Voided',
             sale.voidReason ?? '—',
             tone: AppDesign.amountRed,
+          ),
+        if (sale.refundCashMinorUnits + sale.refundBankMinorUnits > 0)
+          HistoryDetail(
+            'Money given back',
+            moneyBackText(
+              sale.refundCashMinorUnits,
+              sale.refundBankMinorUnits,
+              sale.refundBankName,
+            ),
           ),
       ],
       tabs: [
@@ -318,11 +329,11 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
                   totalMinor: item.lineTotalMinorUnits,
                 ),
             ],
-            totalMinor: sale.totalMinorUnits,
+            totalMinor: sale.revenueAfterRefundsMinorUnits,
           ),
         ),
         HistoryTab('Payments', (_) => _paymentsTab()),
-        if (sale.collectLater) HistoryTab('Pickups', (_) => _pickupsTab()),
+        if (sale.collectLater) HistoryTab('ቀሪ እቃ', (_) => _pickupsTab()),
         HistoryTab('Changes', (_) => _changesTab()),
       ],
     );
@@ -404,7 +415,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
   static String _methodLabel(String method) => switch (method) {
     'CASH' => 'Cash',
     'BANK' => 'Bank transfer',
-    _ => 'Credit',
+    _ => 'Loan',
   };
 
   Widget _paymentsTab() {
@@ -417,23 +428,53 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
             sale.paymentMethod == 'LOAN' ? 'LOAN' : sale.paymentMethod,
           ),
           formatAddisDateTime(sale.createdAt),
-          formatMoney(sale.totalMinorUnits),
+          formatMoney(sale.revenueAfterRefundsMinorUnits),
         ),
       );
     }
     for (final p in sale.payments) {
       rows.add(
         _line(
-          _methodLabel(p.method),
+          p.bankName == null
+              ? _methodLabel(p.method)
+              : '${_methodLabel(p.method)} · ${p.bankName}',
           formatAddisDateTime(p.createdAt),
           formatMoney(p.amountMinorUnits),
           color: p.method == 'LOAN' ? AppDesign.amountAmber : null,
         ),
       );
     }
+    void givenBack(int cash, int bank, String? bankName, DateTime at, String why) {
+      for (final (label, amount) in [
+        ('Cash', cash),
+        (bankName == null ? 'Bank' : 'Bank · $bankName', bank),
+      ]) {
+        if (amount <= 0) continue;
+        rows.add(
+          _line(
+            '$label given back',
+            '${formatAddisDateTime(at)} · $why',
+            '−${formatMoney(amount)}',
+            color: AppDesign.amountRed,
+          ),
+        );
+      }
+    }
+
     for (final r in _revisions) {
       final before = r.before;
       final after = r.after;
+      final money = r.refundCashMinorUnits + r.refundBankMinorUnits;
+      if (money > 0) {
+        givenBack(
+          r.refundCashMinorUnits,
+          r.refundBankMinorUnits,
+          r.refundBankName,
+          r.editedAt,
+          'items returned · ${r.editedByName ?? '—'}',
+        );
+        continue;
+      }
       for (final (method, delta) in [
         ('CASH', after.cashMinorUnits - before.cashMinorUnits),
         ('BANK', after.bankMinorUnits - before.bankMinorUnits),
@@ -450,13 +491,33 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         );
       }
     }
+    for (final p in _pickupRows ?? const <PickupHistoryRow>[]) {
+      if (p.kind != 'CANCEL' || p.refundMethod == 'LOAN') continue;
+      final byBank = p.refundMethod == 'BANK';
+      givenBack(
+        byBank ? 0 : p.refundMinorUnits,
+        byBank ? p.refundMinorUnits : 0,
+        p.bankName,
+        p.createdAt,
+        'ቀሪ እቃ refund',
+      );
+    }
+    if (sale.voidedAt case final at?) {
+      givenBack(
+        sale.refundCashMinorUnits,
+        sale.refundBankMinorUnits,
+        sale.refundBankName,
+        at,
+        'sale voided',
+      );
+    }
     return _listCard(rows, empty: 'No payments');
   }
 
   Widget _pickupsTab() {
     final rows = _pickupRows;
     if (rows == null) {
-      return _listCard(const [], empty: 'Loading pickups');
+      return _listCard(const [], empty: 'Loading ቀሪ እቃ');
     }
     final collected = <String, int>{};
     final cancelled = <String, int>{};
@@ -478,7 +539,17 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
             collectedMilliunits: got,
             cancelledMilliunits: gone,
           );
-          String q(int m) => MoneyUtils.milliunitsToString(m);
+          // In the unit it was sold in ("2 carton"); a part of one is counted
+          // in the item's smallest unit ("5 of 36").
+          final factor = item.unitFactorMilliunits ?? 1000;
+          final unit = item.quantityText
+              .replaceFirst(RegExp(r'^[\d.,\s]+'), '')
+              .trim();
+          String q(int m) => factor > 0 && m * 1000 % factor == 0
+              ? '${MoneyUtils.milliunitsToString(m * 1000 ~/ factor)} $unit'
+                    .trim()
+              : '${MoneyUtils.milliunitsToString(m)} of '
+                    '${MoneyUtils.milliunitsToString(out)}';
           return _line(
             item.productNameSnapshot,
             'Collected ${q(got)}'
@@ -531,7 +602,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         Text(
           'Cash ${formatMoney(s.cashMinorUnits)} · '
           'Bank ${formatMoney(s.bankMinorUnits)} · '
-          'Credit ${formatMoney(s.loanMinorUnits)}',
+          'Loan ${formatMoney(s.loanMinorUnits)}',
           style: TextStyle(
             color: AppDesign.textMuted,
             fontSize: 11.5,

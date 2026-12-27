@@ -1,4 +1,4 @@
-// Stage 4.1 / audit H1 regression tests for the sync gateway.
+// Regression tests for the sync gateway.
 //
 // Proves that a valid licensed device can NO LONGER turn a pushed payload
 // into an owner-authorized transition: pos_void_sale / pos_approve_void /
@@ -22,6 +22,9 @@ Deno.env.set(
 Deno.env.set("SYNC_LICENSE_PUBLIC_KEY", pubHex);
 
 const { handleSyncRequest } = await import("../index.ts");
+
+// The clean-up after a push runs by chance; keep it out of these tests.
+Math.random = () => 1;
 
 // --- Minimal PostgREST-style mock -----------------------------------------
 type Row = Record<string, unknown>;
@@ -395,6 +398,44 @@ Deno.test("push: ordinary sale creation still flows through pos_sync_apply", asy
   }
 });
 
+Deno.test("push: a decided entry sent again brings the cloud's rows again", async () => {
+  const db = seededDb();
+  const row = (id: string, status: string) => ({
+    customer_id: "cust-1",
+    entity_type: "purchase_edit",
+    entity_id: id,
+    device_id: "fp-1",
+    apply_status: status,
+    apply_error: status === "REJECTED" ? "changed" : null,
+    received_at: "2026-01-01T00:00:00Z",
+  });
+  db.mirrorRows = [
+    row("no", "REJECTED"),
+    row("yes", "APPLIED"),
+    row("other", "APPLIED"),
+  ];
+  const res = await handleSyncRequest(
+    post({
+      action: "push",
+      license: await makeLicense(),
+      entries: ["no", "yes"].map((id) => ({
+        entryId: id,
+        entityType: "purchase_edit",
+        entityId: id,
+        operation: "upsert",
+        payload: {},
+      })),
+    }),
+    db,
+  );
+  await res.json();
+  // A new received_at is what sends the rows again.
+  const old = db.mirrorRows.filter((r: any) =>
+    r.received_at === "2026-01-01T00:00:00Z"
+  ).map((r: any) => r.entity_id);
+  if (old.join() !== "other") throw new Error(JSON.stringify(db.mirrorRows));
+});
+
 Deno.test("push: inventory conflict remains deferred, never applied", async () => {
   const db = seededDb();
   db.applyVerdicts.set("sale-conflict", {
@@ -556,7 +597,7 @@ Deno.test("push: invalid license is rejected before any staging", async () => {
   if (db.mirrorRows.length !== 0) throw new Error("rows staged without auth");
 });
 
-// SEC-07: a database failure during apply is logged server-side; the device
+// A database failure during apply is logged server-side; the device
 // receives a generic code, never the raw Postgres text.
 Deno.test("push: raw database errors are never returned to the device", async () => {
   const db = seededDb();

@@ -4,14 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'actor_grant_store.dart';
 import 'sync_status.dart';
 
 /// The one place the sync engine's cadence is written down.
 ///
-/// A flat 3-second loop pulls nine cloud tables every three seconds, which is
-/// 28,800 pulls a day per till — on a shop with three registers and a phone
-/// that is ~90k requests a day to move nothing at all overnight, and it is the
-/// battery drain that makes a cashier turn sync off. So the cadence is
+/// Every round costs one server call, and the free server plan has 500,000 a
+/// month. A flat 3-second loop is 864,000 a month for one till that moves
+/// nothing at all, and it is the battery drain that makes a cashier turn sync
+/// off. So the cadence is
 /// adaptive: [cycle] is the floor a busy till runs at, and an idle one climbs
 /// [backoffRungs] instead, to [max] at worst.
 ///
@@ -124,7 +125,7 @@ class SyncService {
   /// adaptive cadence ([nextDelay] never goes below it).
   ///
   /// Pushing is cheap and event-driven (one call, only when the outbox holds
-  /// rows); pulling costs one request per cloud table, so it follows the
+  /// rows); pulling costs one request every round, so it follows the
   /// adaptive interval rather than a fixed one: sign-in still forces it
   /// ([syncNow] with `forcePull`), which is the moment the operator actually
   /// expects the whole shop's history.
@@ -211,6 +212,10 @@ class SyncService {
   /// already queued but not yet acked; both are prevented here.
   bool _inFlight = false;
 
+  /// Sends the owner's voids, between the push that brings their sales to the
+  /// cloud and the pull that brings the result back.
+  final Future<void> Function()? releaseVoids;
+
   /// Set by [halt]. A halted service never pushes or pulls again in this
   /// process (UI-04: after a backup restore the database no longer matches
   /// the cursors and session the running loop holds, so the app must be
@@ -231,6 +236,7 @@ class SyncService {
     this._backend, {
     this.puller,
     this.pullInterval = SyncIntervals.cycle,
+    this.releaseVoids,
     @visibleForTesting DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
        status = ValueNotifier(SyncStatus(configured: _backend.isConfigured));
@@ -258,6 +264,12 @@ class SyncService {
       } catch (error) {
         failure = error;
         remaining = await _queuedSafely();
+      }
+      try {
+        if (failure == null) await releaseVoids?.call();
+      } catch (error) {
+        // They stay recorded and are tried again.
+        AppLogger.warn('Owner voids not sent yet: $error');
       }
       try {
         applied = await _pull(force: forcePull);
@@ -376,7 +388,13 @@ class SyncService {
       var take = 0;
       var bytes = 0;
       while (take < queue.length) {
-        final next = sizes[queue[take].id]!;
+        final entry = queue[take];
+        if (take > 0 && queue.take(take).any((prior) =>
+            prior.entityType == entry.entityType && prior.entityId == entry.entityId &&
+            ActorGrantStore.actorIdOf(prior) != ActorGrantStore.actorIdOf(entry))) {
+          break;
+        }
+        final next = sizes[entry.id]!;
         if (take > 0 && bytes + next > maxBatchBytes) break;
         bytes += next;
         take++;
@@ -406,7 +424,7 @@ class SyncService {
     // retryable and still-stored rows stay queued, and permanent refusals
     // move to durable quarantine with their payload and server reason —
     // a rejected business record is never acked, never pruned, never lost
-    // (Request 3 acceptance).
+    //.
     final outcome = await _backend.push(batch);
     await _outbox.markSynced(outcome.acked.toList());
     // SYNC-06: back deferred rows off so they stop holding the front of the

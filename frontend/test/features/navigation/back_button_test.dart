@@ -5,7 +5,6 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
-import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -82,22 +81,30 @@ void main() {
       );
       await pumpFrames();
 
-      // Nav-tab SalesScreen embeds NewSaleScreen with showBack: false.
+      // The POS tab has no back button.
       expect(find.text('New sale'), findsOneWidget);
       final tabBar = tester.widget<AppTopBar>(find.byType(AppTopBar));
       expect(tabBar.showBack, isFalse);
 
-      // Push NewSaleScreen as a full route: it shows the back button.
+      // A swap opens as its own page: it shows the back button.
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       navigator.push(
         MaterialPageRoute<void>(
-          builder: (_) => NewSaleScreen(
+          builder: (_) => SalesScreen(
             saleRepository: SqfliteSaleRepository(db),
             shiftRepository: SqfliteShiftRepository(db),
             inventoryRepository: inventory,
             creditRepository: SqfliteCreditRepository(db),
             deviceId: 'test-device',
             currentUser: owner,
+            swap: SaleSwapRequest(
+              saleId: 'waiting',
+              cancelMilliunits: const {},
+              refundMinor: 0,
+              customerId: 'c-1',
+              customerName: 'Selam',
+              pickups: SqflitePickupRepository(db),
+            ),
           ),
         ),
       );

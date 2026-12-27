@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
 import 'form_kit.dart';
+import 'phone_kit.dart';
 
 /// One column of a [LinesTable]: either a fixed [width] or a [flex] share.
 class LinesTableColumn {
@@ -18,10 +19,11 @@ class LinesTableColumn {
   });
 }
 
-/// The editor items table every Round 3 editor shares (POS cart look):
+/// The editor items table every editor shares (POS cart look):
 /// tinted header row, numbered rows separated by hairlines, and an optional
 /// last row (usually the item search). Below [phoneBreakpoint] each row is
-/// rendered by [phoneRow] instead, stacked.
+/// rendered by [phoneRow] instead, stacked. Without a [phoneRow] the table
+/// stays a table and scrolls sideways below that width.
 ///
 /// [cells] must return one widget per column (the "No." column is added
 /// automatically in front).
@@ -29,20 +31,32 @@ class LinesTable extends StatelessWidget {
   final List<LinesTableColumn> columns;
   final int rowCount;
   final List<Widget> Function(int index) cells;
-  final Widget Function(int index) phoneRow;
+  final Widget Function(int index)? phoneRow;
+
+  /// Opens a row; the whole row is pressable.
+  final void Function(int index)? onRowTap;
   final Widget? lastRow;
   final double phoneBreakpoint;
   final String emptyText;
+
+  /// The last row is a total: it gets no number.
+  final bool totalRow;
+
+  /// [phoneRow] brings its own padding (a [PhoneRow] or [PhoneLine]).
+  final bool flushPhoneRows;
 
   const LinesTable({
     super.key,
     required this.columns,
     required this.rowCount,
     required this.cells,
-    required this.phoneRow,
+    this.phoneRow,
+    this.onRowTap,
     this.lastRow,
     this.phoneBreakpoint = 640,
     this.emptyText = '',
+    this.totalRow = false,
+    this.flushPhoneRows = false,
   });
 
   Widget _sized(LinesTableColumn c, Widget child) {
@@ -57,10 +71,18 @@ class LinesTable extends StatelessWidget {
       padding: EdgeInsets.zero,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final phoneRow = this.phoneRow;
           if (constraints.maxWidth < phoneBreakpoint) {
+            if (phoneRow == null) {
+              return _SideScroll(
+                child: SizedBox(width: phoneBreakpoint, child: _table()),
+              );
+            }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (lastRow != null && isPhone(context))
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12), child: lastRow),
                 for (var i = 0; i < rowCount; i++)
                   Container(
                     decoration: BoxDecoration(
@@ -68,15 +90,24 @@ class LinesTable extends StatelessWidget {
                         bottom: BorderSide(color: AppDesign.hairline),
                       ),
                     ),
-                    padding: const EdgeInsets.all(12),
+                    padding: isPhone(context) && flushPhoneRows
+                        ? null
+                        : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     child: phoneRow(i),
                   ),
                 if (rowCount == 0 && emptyText.isNotEmpty) _empty(),
-                if (lastRow != null)
-                  Padding(padding: const EdgeInsets.all(12), child: lastRow),
+                if (lastRow != null && !isPhone(context))
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12), child: lastRow),
               ],
             );
           }
+          return _table();
+        },
+      ),
+    );
+  }
+
+  Widget _table() {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -100,7 +131,7 @@ class LinesTable extends StatelessWidget {
                 ),
               ),
               for (var i = 0; i < rowCount; i++)
-                Container(
+                _pressable(i, Container(
                   decoration: BoxDecoration(
                     border: Border(
                       bottom: BorderSide(color: AppDesign.hairline),
@@ -112,7 +143,12 @@ class LinesTable extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      SizedBox(width: 34, child: _no(i + 1, strong: true)),
+                      SizedBox(
+                        width: 34,
+                        child: totalRow && i == rowCount - 1
+                            ? null
+                            : _no(i + 1, strong: true),
+                      ),
                       ...() {
                         final row = cells(i);
                         assert(row.length == columns.length);
@@ -125,7 +161,7 @@ class LinesTable extends StatelessWidget {
                       }(),
                     ],
                   ),
-                ),
+                )),
               if (rowCount == 0 && emptyText.isNotEmpty) _empty(),
               if (lastRow != null)
                 Padding(
@@ -139,10 +175,11 @@ class LinesTable extends StatelessWidget {
                 ),
             ],
           );
-        },
-      ),
-    );
   }
+
+  Widget _pressable(int i, Widget row) => onRowTap == null
+      ? row
+      : InkWell(onTap: () => onRowTap!(i), child: row);
 
   Widget _no(int n, {bool strong = false}) => Text(
     '$n',
@@ -163,6 +200,39 @@ class LinesTable extends StatelessWidget {
         fontSize: 13,
         fontFamily: AppDesign.fontBody,
       ),
+    ),
+  );
+}
+
+/// Scrolls sideways with a bar that always shows, so it is clear that there
+/// are more columns, and a mouse can drag it.
+class _SideScroll extends StatefulWidget {
+  final Widget child;
+
+  const _SideScroll({required this.child});
+
+  @override
+  State<_SideScroll> createState() => _SideScrollState();
+}
+
+class _SideScrollState extends State<_SideScroll> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+    controller: _controller,
+    thumbVisibility: true,
+    child: SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(bottom: 10),
+      child: widget.child,
     ),
   );
 }

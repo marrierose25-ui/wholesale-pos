@@ -57,11 +57,6 @@ class PicklistStatusChip extends StatelessWidget {
 /// device's local day first.
 String formatPicklistDate(DateTime dt) => formatDayShortCore(dt.toLocal());
 
-/// Units offered in the shop's New Sale dialog. The warehouse list uses the
-/// same four so a shop worker can never invent a unit the warehouse does not
-/// recognise, and a picker sees the exact words the POS already uses.
-const List<String> kPicklistUnits = ['Karton', 'Kuntal', 'Derzen', 'Fre'];
-
 /// '6 November 2026' — the day heading used by Warehouse History, matching the
 /// Sales History drill-down.
 String formatPicklistDay(DateTime day) {

@@ -135,4 +135,56 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
         ),
     ];
   }
+
+  @override
+  Future<PurchaseVoidCheck> purchaseVoidCheck(String purchaseId) async {
+    final res = await _api.call('purchase_void_check', {
+      'purchase_id': purchaseId,
+    });
+    return PurchaseVoidCheck.fromMap(
+      Map<String, dynamic>.from(res['check'] as Map),
+    );
+  }
+
+  @override
+  Future<void> requestPurchaseVoid(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  }) => _api.call('request_purchase_void', {
+    'purchase_id': purchaseId,
+    'request_id': _uuid.v4(),
+    'reason': reason,
+  });
+
+  @override
+  Future<void> voidPurchase(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  }) => _api.call('void_purchase', {
+    'purchase_id': purchaseId,
+    'reason': reason,
+  });
+
+  @override
+  Future<void> approvePurchaseVoid(
+    String requestId, {
+    required String userId,
+  }) => _api.call('approve_purchase_void', {'request_id': requestId});
+
+  @override
+  Future<void> rejectPurchaseVoid(
+    String requestId, {
+    required String userId,
+  }) => _api.call('reject_purchase_void', {'request_id': requestId});
+
+  @override
+  Future<List<DirectPurchase>> pendingPurchaseVoids() async {
+    final res = await _api.call('list_direct_purchases', {
+      'void_pending': true,
+      'limit': 200,
+    });
+    return [for (final r in rows(res['purchases'])) purchaseFrom(r)];
+  }
 }

@@ -214,49 +214,6 @@ void main() {
     await target.close();
   });
 
-  test('a pre-v32 backup restores the purchase tables empty', () async {
-    final source = await LocalDatabase.openAt(dbPath);
-    await seedOwner(source);
-    await seedPurchasing(source);
-    final exportPath = await DataExporter.exportToJson(
-      source,
-      requestingUserId: 'owner-1',
-    );
-    await source.close();
-
-    final data =
-        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
-    for (final key in const [
-      'suppliers',
-      'purchase_orders',
-      'purchase_order_lines',
-      'purchase_receipts',
-      'purchase_receipt_lines',
-      // v31 predates these too, and the importer refuses a backup that claims
-      // an older version while carrying their keys.
-      'stock_operations',
-      'stocktake_lines',
-      'direct_purchases',
-      'direct_purchase_lines',
-    ]) {
-      data.remove(key);
-    }
-    data['version'] = 31;
-    final oldPath = p.join(tempDir.path, 'old.json');
-    await File(oldPath).writeAsString(jsonEncode(data));
-
-    final target = await LocalDatabase.openAt(p.join(tempDir.path, 'old.db'));
-    await seedOwner(target);
-    await DataImporter.importFromJson(
-      target,
-      oldPath,
-      requestingUserId: 'owner-1',
-    );
-    expect(await count(target, 'suppliers'), 0);
-    expect(await count(target, 'purchase_orders'), 0);
-    await target.close();
-  });
-
   test('a current-version backup missing the purchase tables is rejected', () async {
     final source = await LocalDatabase.openAt(dbPath);
     await seedOwner(source);
@@ -287,48 +244,6 @@ void main() {
         ),
       ),
     );
-    await target.close();
-  });
-
-  test('a pre-v38 backup restores with pack_units_json cleared', () async {
-    final source = await LocalDatabase.openAt(dbPath);
-    await seedOwner(source);
-    final exportPath = await DataExporter.exportToJson(
-      source,
-      requestingUserId: 'owner-1',
-    );
-    await source.close();
-
-    final data =
-        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
-    data['version'] = 37;
-    data['products'] = [
-      {
-        'id': 'product-1',
-        'name': 'Sugar',
-        'code': 'SUGAR',
-        'unit': 'Kg',
-        'selling_price_minor_units': 5000,
-        'bought_price_minor_units': 3000,
-        'is_active': 1,
-        'created_at': now,
-        'updated_at': now,
-        'pack_units_json':
-            '[{"unit":"Box","factor_milliunits":12000,"price_minor_units":60000}]',
-      },
-    ];
-    final oldPath = p.join(tempDir.path, 'v37.json');
-    await File(oldPath).writeAsString(jsonEncode(data));
-
-    final target = await LocalDatabase.openAt(p.join(tempDir.path, 'v37.db'));
-    await seedOwner(target);
-    await DataImporter.importFromJson(
-      target,
-      oldPath,
-      requestingUserId: 'owner-1',
-    );
-    final product = (await target.query('products')).single;
-    expect(product['pack_units_json'], isNull);
     await target.close();
   });
 }

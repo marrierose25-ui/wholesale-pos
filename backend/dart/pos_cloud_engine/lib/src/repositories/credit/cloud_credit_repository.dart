@@ -27,18 +27,6 @@ class CloudCreditRepository implements CreditRepository {
             : DateTime.parse(row['deleted_at'] as String),
       );
 
-  static CreditRepayment _repaymentFromJson(Map<String, dynamic> row) =>
-      CreditRepayment(
-        id: row['id'] as String,
-        customerId: row['customer_id'] as String,
-        cashMinorUnits: (row['cash_minor_units'] as num).toInt(),
-        bankMinorUnits: (row['bank_minor_units'] as num).toInt(),
-        note: row['note'] as String?,
-        shiftId: row['shift_id'] as String?,
-        createdBy: row['created_by'] as String,
-        createdAt: DateTime.parse(row['created_at'] as String),
-      );
-
   @override
   Future<List<PosCustomer>> listCustomers() async {
     final res = await _api.call('list_credit_customers');
@@ -48,23 +36,6 @@ class CloudCreditRepository implements CreditRepository {
         .whereType<Map<String, dynamic>>()
         .map(_customerFromJson)
         .toList();
-  }
-
-  @override
-  Future<List<CustomerCredit>> listCustomerCredits() async {
-    final res = await _api.call('list_credit_customer_credits');
-    final rows = res['credits'];
-    if (rows is! List) return const [];
-    return rows.whereType<Map<String, dynamic>>().map((row) {
-      final customer = _customerFromJson(
-        Map<String, dynamic>.from(row['customer'] as Map),
-      );
-      return CustomerCredit(
-        customer: customer,
-        outstandingMinorUnits:
-            (row['outstanding_minor_units'] as num).toInt(),
-      );
-    }).toList();
   }
 
   @override
@@ -82,77 +53,4 @@ class CloudCreditRepository implements CreditRepository {
     'actor_user_id': actorUserId,
   }).then((_) {});
 
-  @override
-  Future<int> customerDebtMinorUnits(String customerId) async {
-    final res = await _api.call('credit_customer_balance', {
-      'customer_id': customerId,
-    });
-    return ((res['debt_minor_units'] as num?) ?? 0).toInt();
-  }
-
-  @override
-  Future<int> customerRepaidMinorUnits(String customerId) async {
-    final res = await _api.call('credit_customer_balance', {
-      'customer_id': customerId,
-    });
-    return ((res['repaid_minor_units'] as num?) ?? 0).toInt();
-  }
-
-  @override
-  Future<int> customerOutstandingMinorUnits(String customerId) async {
-    final res = await _api.call('credit_customer_balance', {
-      'customer_id': customerId,
-    });
-    return ((res['outstanding_minor_units'] as num?) ?? 0).toInt();
-  }
-
-  @override
-  Future<Map<String, int>> loanCancelCredits(String customerId) async {
-    final res = await _api.call('loan_cancel_credits', {
-      'customer_id': customerId,
-    });
-    final raw = res['credits'];
-    if (raw is! Map) return const {};
-    return {
-      for (final e in raw.entries)
-        e.key.toString(): (e.value as num).toInt(),
-    };
-  }
-
-  @override
-  Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
-    final res = await _api.call('list_credit_repayments', {
-      if (customerId != null) 'customer_id': customerId,
-    });
-    final rows = res['repayments'];
-    if (rows is! List) return const [];
-    return rows
-        .whereType<Map<String, dynamic>>()
-        .map(_repaymentFromJson)
-        .toList();
-  }
-
-  @override
-  Future<void> recordRepayment({
-    required String id,
-    required String customerId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    String? note,
-    String? shiftId,
-    required String createdBy,
-    required DateTime createdAt,
-  }) =>
-      _api.call('record_credit_repayment', {
-        'repayment': {
-          'id': id,
-          'customer_id': customerId,
-          'cash_minor_units': cashMinorUnits,
-          'bank_minor_units': bankMinorUnits,
-          'note': note,
-          'shift_id': shiftId,
-          'created_by': createdBy,
-          'created_at': createdAt.toIso8601String(),
-        },
-      }).then((_) {});
 }

@@ -6,7 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-/// Owner decision 2026-12-13 (replaces CR-08 / assumption A2): a void that
+/// Owner decision 2026-12-13: a void that
 /// would leave the customer with a negative balance needs the owner to
 /// confirm a refund. Unconfirmed, nothing changes; confirmed, the excess is
 /// paid out of the open shift as a negative collection and the balance returns
@@ -143,7 +143,7 @@ void main() {
       'sale-1',
       'user-1',
       'Mistake',
-      refundConfirmed: true,
+      refund: RefundWay.cash,
     );
 
     final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
@@ -171,7 +171,7 @@ void main() {
     await db.update('shifts', {'status': 'CLOSED'});
 
     await expectLater(
-      repository.voidSale('sale-1', 'user-1', 'Mistake', refundConfirmed: true),
+      repository.voidSale('sale-1', 'user-1', 'Mistake', refund: RefundWay.cash),
       throwsA(predicate((e) => e.toString().contains('Open a shift'))),
     );
     final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
@@ -223,7 +223,7 @@ void main() {
     await repository.approveVoidRequest(
       'req-1',
       'user-1',
-      refundConfirmed: true,
+      refund: RefundWay.cash,
     );
     sale = (await db.query('sales', where: "id = 'sale-5'")).single;
     expect(sale['status'], 'VOIDED');

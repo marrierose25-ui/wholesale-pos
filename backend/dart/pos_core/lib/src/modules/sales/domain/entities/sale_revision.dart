@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// R3: one immutable edit of a sale (kind ITEMS, PAYMENTS or RETURN).
+/// One immutable edit of a sale (kind ITEMS, PAYMENTS or RETURN).
 /// [beforeJson]/[afterJson] hold `{lines, payments, totals}` snapshots so
 /// the Changes tab can show the old and new version side by side.
 class SaleRevision {
@@ -15,6 +15,11 @@ class SaleRevision {
   final String afterJson;
   final String? note;
 
+  /// Money given back with a RETURN, and the bank of the bank part.
+  final int refundCashMinorUnits;
+  final int refundBankMinorUnits;
+  final String? refundBankName;
+
   const SaleRevision({
     required this.id,
     required this.saleId,
@@ -26,6 +31,9 @@ class SaleRevision {
     required this.beforeJson,
     required this.afterJson,
     this.note,
+    this.refundCashMinorUnits = 0,
+    this.refundBankMinorUnits = 0,
+    this.refundBankName,
   });
 
   factory SaleRevision.fromMap(Map<String, Object?> map) {
@@ -42,6 +50,9 @@ class SaleRevision {
       beforeJson: text(map['before_json']),
       afterJson: text(map['after_json']),
       note: map['note'] as String?,
+      refundCashMinorUnits: (map['refund_cash_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankMinorUnits: (map['refund_bank_minor_units'] as num?)?.toInt() ?? 0,
+      refundBankName: map['refund_bank_name'] as String?,
     );
   }
 
