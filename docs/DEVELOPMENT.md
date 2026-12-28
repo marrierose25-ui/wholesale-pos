@@ -69,9 +69,10 @@ code; `functions/tsconfig.json` and `deno_shim.d.ts` only keep an editor quiet.
 Nothing goes to a real project without the owner's yes. Then, for a **new,
 empty** project:
 
-1. `supabase db push` builds the database.
-2. Set the functions' secrets: `POS_API_JWT_SECRET`, `LICENSE_SIGNING_SEED_B64URL`
-   and `SYNC_LICENSE_PUBLIC_KEY` (`docs/LICENSING.md`).
+1. `supabase db push --remote` builds the database.
+2. Set the functions' secrets: `POS_API_JWT_SECRET`, `LICENSE_SIGNING_SEED_B64URL`,
+   and the public key twice, as `SYNC_LICENSE_PUBLIC_KEY` and
+   `POS_API_LICENSE_PUBLIC_KEY` (`docs/LICENSING.md`).
 3. `supabase functions deploy <name> --no-verify-jwt` for `licensing`, `pos-api`
    and `sync`. They check their callers themselves.
 

@@ -64,12 +64,12 @@ class PhoneFrameState extends State<PhoneFrame> {
   List<int> get _bar {
     final keys = [for (final d in widget.destinations) d.key];
     if (keys.length <= 5) return [for (var i = 0; i < keys.length; i++) i];
-    const daily = ['dashboard', 'pos', 'bulk_orders', 'register'];
+    const daily = ['dashboard', 'pos', 'bulk_orders', 'register', 'salesman'];
     final first = [
       for (final k in daily)
         if (keys.contains(k)) keys.indexOf(k),
     ];
-    for (var i = 0; i < keys.length && first.length < 4; i++) {
+    for (var i = 0; i < keys.length && first.length < 5; i++) {
       if (!first.contains(i)) first.add(i);
     }
     return first;

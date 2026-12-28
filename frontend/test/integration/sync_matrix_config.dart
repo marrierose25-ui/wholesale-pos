@@ -20,9 +20,12 @@ class SyncMatrixConfig {
   final String user;
   final String password;
 
-  /// The production Supabase project ref. The matrix WRITES to its tenant
+  /// The shop's Supabase projects, also the old one. The matrix WRITES, so it is
   /// refused before a single network call is made.
-  static const productionRef = 'trcthxyyuapwavzeisvm';
+  static const productionRefs = [
+    'eccfeathpeimrypvzxga',
+    'trcthxyyuapwavzeisvm',
+  ];
 
   static const refusalMessage =
       'Refusing to run the live sync matrix against production.';
@@ -39,7 +42,7 @@ class SyncMatrixConfig {
   /// Null when any of the six MATRIX_* variables is absent or blank — the
   /// whole group then skips, so a live run can never be mistaken for a
   /// passing offline suite. Throws [StateError] with [refusalMessage] when a
-  /// supplied URL contains [productionRef].
+  /// supplied URL contains one of [productionRefs].
   static SyncMatrixConfig? fromEnvironment([
     Map<String, String>? env,
   ]) {
@@ -50,7 +53,7 @@ class SyncMatrixConfig {
     final apiUrl = read('MATRIX_API_URL');
     final syncUrl = read('MATRIX_SYNC_URL');
     for (final url in [licensingUrl, apiUrl, syncUrl]) {
-      if (url.contains(productionRef)) {
+      if (productionRefs.any(url.contains)) {
         throw StateError(refusalMessage);
       }
     }

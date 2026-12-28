@@ -117,6 +117,14 @@ void main() {
     );
     expect(find.byIcon(CupertinoIcons.line_horizontal_3), findsOneWidget);
     expect(find.byType(Drawer), findsNothing);
+    // The bar the owner asked for (Dec 28 2026), in this order.
+    var left = -1.0;
+    for (final label in ['Dashboard', 'POS', 'Faktur', 'Register', 'Salesman']) {
+      final at = tester.getCenter(find.text(label).hitTestable().last);
+      expect(at.dy, greaterThan(760), reason: label);
+      expect(at.dx, greaterThan(left), reason: label);
+      left = at.dx;
+    }
     final menu = find.byKey(const ValueKey('phone_menu')).hitTestable();
     final drawer = find.byType(Drawer);
     Future<void> settle() async {
@@ -136,6 +144,7 @@ void main() {
     Finder row(String label) =>
         find.descendant(of: drawer, matching: find.text(label));
     expect(row('POS'), findsNothing);
+    expect(row('Salesman'), findsNothing);
     expect(row('Stores'), findsOneWidget);
     expect(
       tester.getTopLeft(row('Settings')).dy,

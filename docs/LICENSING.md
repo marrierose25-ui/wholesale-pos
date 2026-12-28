@@ -30,7 +30,7 @@ activation screen says why.
 | Key | What it proves | Where it lives |
 | --- | --- | --- |
 | License seed (Ed25519) | A license is ours | Outside the repository, backed up; and as a secret of the `licensing` function |
-| Its public half | | In every build (`WHOLESALE_POS_LICENSE_PUBLIC_KEY`) and as `SYNC_LICENSE_PUBLIC_KEY` for `sync` |
+| Its public half | | In every build (`WHOLESALE_POS_LICENSE_PUBLIC_KEY`) and as `SYNC_LICENSE_PUBLIC_KEY` for `sync` and `POS_API_LICENSE_PUBLIC_KEY` for `pos-api` |
 | Android upload keystore | An APK is an update of our app | `android/key.properties` and the keystore, both ignored by git. Lose it and no update installs over the old app. |
 
 From `frontend/`:

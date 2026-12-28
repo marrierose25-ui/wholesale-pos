@@ -364,11 +364,11 @@ void main() {
 
     // A robot presses at random. Pages of Android itself (print, camera,
     // files) would cover the app, so it leaves those alone. So would "API
-    // Demos", an app on the emulator that Android 7 adds to the copy menu.
+    // Demos" and "Assist", which Android 7's emulator adds to the copy menu.
     final random = Random(const int.fromEnvironment('SEED', defaultValue: 7));
     final outside = RegExp(
       'print|pdf|photo|camera|gallery|scan|upload|share|drive|file|backup|'
-      'import|export|restore|logout|log out|web|api demos',
+      'import|export|restore|logout|log out|web|api demos|assist',
       caseSensitive: false,
     );
     for (var i = 0; i < 500; i++) {

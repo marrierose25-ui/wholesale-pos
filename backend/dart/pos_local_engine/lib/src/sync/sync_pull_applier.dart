@@ -1883,7 +1883,10 @@ class SyncPullApplier {
       final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'bulk_order_payments', id)) continue;
+      // Two devices that undo the same payment make the same row: the one the
+      // cloud kept says who did it and when.
+      final known = await _exists(txn, 'bulk_order_payments', id);
+      if (known && !id.startsWith('undo:')) continue;
       final orderId = _str(row['order_id']);
       final createdBy = _str(row['created_by']);
       final kind = (_str(row['kind']) ?? '').toUpperCase();
@@ -1900,6 +1903,20 @@ class SyncPullApplier {
         _noteOrphan(table, i, row);
         break;
       }
+      final createdAt = _localIso(row['created_at']) ?? _nowIso();
+      if (known) {
+        await _withoutGuard(
+          txn,
+          'bulk_order_payments_no_update',
+          () => txn.update(
+            'bulk_order_payments',
+            {'created_by': createdBy, 'created_at': createdAt},
+            where: 'id = ?',
+            whereArgs: [id],
+          ),
+        );
+        continue;
+      }
       created += await _insert(txn, 'bulk_order_payments', {
         'id': id,
         'order_id': orderId,
@@ -1912,7 +1929,7 @@ class SyncPullApplier {
         'group_id': _str(row['group_id']),
         'shift_id': _str(row['shift_id']),
         'created_by': createdBy,
-        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'created_at': createdAt,
       });
     }
     return (created, skipped);
@@ -2188,8 +2205,18 @@ class SyncPullApplier {
   }
 
   /// The ledger has a guard against deleting; it is put back at once.
-  Future<void> _deleteFromLedger(Transaction txn, String table, String id) async {
-    final guard = '${table}_no_delete';
+  Future<void> _deleteFromLedger(Transaction txn, String table, String id) =>
+      _withoutGuard(
+        txn,
+        '${table}_no_delete',
+        () => txn.delete(table, where: 'id = ?', whereArgs: [id]),
+      );
+
+  Future<void> _withoutGuard(
+    Transaction txn,
+    String guard,
+    Future<void> Function() body,
+  ) async {
     final sql = (await txn.query(
       'sqlite_master',
       columns: ['sql'],
@@ -2197,7 +2224,7 @@ class SyncPullApplier {
       whereArgs: [guard],
     )).firstOrNull?['sql'] as String?;
     if (sql != null) await txn.execute('DROP TRIGGER $guard');
-    await txn.delete(table, where: 'id = ?', whereArgs: [id]);
+    await body();
     if (sql != null) await txn.execute(sql);
   }
 

@@ -159,6 +159,40 @@ void main() {
     );
   });
 
+  test('a payment undone on two devices keeps the date the cloud kept', () async {
+    Map<String, dynamic> pay(String id, String kind, String at) => {
+      'id': id,
+      'order_id': 'bo-1',
+      'kind': kind,
+      'method': 'CASH',
+      'amount_minor_units': 9000,
+      'items_part_minor_units': 9000,
+      'workers_part_minor_units': 0,
+      'created_by': 'owner-1',
+      'created_at': at,
+    };
+    Future<void> pull(List<Map<String, dynamic>> payments) =>
+        SyncPullApplier(db).apply(
+          SyncPullResult(changes: {
+            'bulk_orders': [orderRow()],
+            'bulk_order_payments': payments,
+          }),
+        );
+    await pull([pay('pay-1', 'PAYMENT', '2026-12-12T09:00:00Z')]);
+    await SqfliteBulkOrderRepository(db).undoPayment('pay-1', userId: 'owner-1');
+    await pull([
+      pay('pay-1', 'PAYMENT', '2026-12-12T10:00:00Z'),
+      pay('undo:pay-1', 'UNDO', '2026-12-12T11:00:00Z'),
+    ]);
+    final rows = await db.query('bulk_order_payments', orderBy: 'id');
+    expect(
+      [for (final r in rows) DateTime.parse('${r['created_at']}').toUtc().hour],
+      [9, 11],
+    );
+    // The ledger still refuses every other change.
+    await expectLater(db.delete('bulk_order_payments'), throwsA(anything));
+  });
+
   test('pull applies all four bulk tables in one page', () async {
     final applier = SyncPullApplier(db);
     final report = await applier.apply(

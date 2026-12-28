@@ -43,6 +43,11 @@ if [ $# -gt 0 ]; then
 fi
 
 fresh pos_test template0 || exit 1
+# A new Supabase project with "automatic RLS" already has these two.
+psql -q -d pos_test -v ON_ERROR_STOP=1 -c "CREATE FUNCTION public.rls_auto_enable()
+  RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'" \
+  -c "CREATE EVENT TRIGGER ensure_rls ON ddl_command_end WHEN TAG IN ('CREATE TABLE')
+  EXECUTE FUNCTION public.rls_auto_enable()" || exit 1
 PGDATABASE=pos_test bash backend/supabase/scripts/replay_migrations.sh || exit 1
 results=$(find backend/supabase/tests -name '*_test.sql' -o -name '*concurrency.sh' |
   sort | xargs -P 4 -n 1 bash backend/supabase/scripts/run_sql_suites.sh)

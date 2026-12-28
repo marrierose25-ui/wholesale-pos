@@ -14188,6 +14188,11 @@ begin
 end;
 $$;
 
+-- Supabase makes this function and its trigger itself when "automatic RLS" was
+-- chosen for the new project. Then its own stay.
+DO $make$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NULL THEN
 CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -14217,6 +14222,8 @@ BEGIN
   END LOOP;
 END;
 $$;
+  END IF;
+END $make$;
 
 CREATE FUNCTION public.tg_pos_users_bump_token_on_disable() RETURNS trigger
     LANGUAGE plpgsql
@@ -16477,9 +16484,14 @@ ALTER TABLE public.void_requests ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.workers_pay_entries ENABLE ROW LEVEL SECURITY;
 
-CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
-         WHEN TAG IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
-   EXECUTE FUNCTION public.rls_auto_enable();
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_event_trigger WHERE evtname = 'ensure_rls') THEN
+    CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
+      WHEN TAG IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+      EXECUTE FUNCTION public.rls_auto_enable();
+  END IF;
+END $$;
 
 -- When the shop started to count profit.
 INSERT INTO public.pos_cost_tracking DEFAULT VALUES;

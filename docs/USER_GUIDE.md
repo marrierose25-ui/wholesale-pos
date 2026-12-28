@@ -6,7 +6,8 @@ pages the owner ticked for them under **Users**.
 ## Moving around
 
 - On a computer or tablet the pages are in the menu on the left.
-- On a phone the four pages you use most are at the bottom; **☰** opens all.
+- On a phone Dashboard, POS, Faktur, Register and Salesman are at the bottom;
+  **☰** opens the others.
 - **↻** brings what other devices did and shows the page again.
 - **⋮** holds the less used buttons of a page: history, print, stores.
 
