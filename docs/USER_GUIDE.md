@@ -162,6 +162,11 @@ name. **demo** is for practice; its sales do not count.
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password
   from the owner. A backup from another version of the app is refused.
+- **Add items and customers** (owner): puts the items, stores, stock, customers
+  and faktur cities of a backup file **into** the shop and sends them to all
+  devices. Nothing is replaced, and what the shop has already (same item name,
+  same customer name and phone) is skipped. Photos, users and sales are not
+  taken. Do it on one device only, not on the web.
 - **Google Drive backup** (owner): a copy every day.
 
 ## When something is wrong

@@ -123,6 +123,15 @@ Restore replaces everything in one transaction:
 **After a restore** the app must be closed and opened again, the device must be
 activated again and everybody signs in again. The app says so.
 
+### Adding a list to a running shop
+
+A restore clears the outbox, so what it brings never leaves that device.
+Settings > Add items and customers
+(`frontend/lib/features/settings/add_from_backup.dart`) reads the same file and
+saves its items, stores, stock, customers and faktur cities through the normal
+repositories instead. They go through the outbox to every device, nothing is
+replaced, and the same file can be used again after it stopped half way.
+
 ### Every day to Google Drive
 
 `frontend/lib/core/backup/drive_backup.dart` puts the same file, compressed, in
