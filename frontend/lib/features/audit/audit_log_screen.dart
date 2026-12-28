@@ -348,7 +348,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Audit logs',
-        showBack: Navigator.of(context).canPop(),
+        showBack: openedOverAPage(context),
         actions: [
           PeriodButton(controller: _period),
           RefreshButton(onRefresh: _loadLogs),

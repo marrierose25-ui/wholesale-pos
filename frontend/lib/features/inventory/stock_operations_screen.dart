@@ -970,6 +970,8 @@ class _StocktakeTabState extends State<_StocktakeTab> {
   /// Per-product entry-unit override; absent means the smallest stock
   /// unit, which keeps the expected-quantity prefill exact.
   final Map<String, int> _countUnitIndex = {};
+  int _countUnit(Product product) =>
+      _countUnitIndex[product.id] ?? product.unitOptionCount - 1;
   String? _error;
 
   /// Blind count hides the expected quantity so the operator counts what is
@@ -1055,7 +1057,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           () => _error = 'A counted product is no longer listed.',
         );
       }
-      final unitIndex = _entryUnitIndex(product, _countUnitIndex[entry.key]);
+      final unitIndex = _countUnit(product);
       counted[entry.key] = _stockMilliunitsForEntry(product, qty, unitIndex);
     }
     if (counted.isEmpty) {
@@ -1275,26 +1277,24 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       child: Row(
         children: [
           Expanded(
-            flex: 3,
-            child: Text(
-              item.product.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.product.name,
+                  style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+                ),
+                if (!_blindCount)
+                  Text(
+                    'exp ${item.product.formatStockBreakdown(stock.onHandMilliunits)}',
+                    style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+                  ),
+              ],
             ),
           ),
-          if (!_blindCount)
-            Flexible(
-              child: Text(
-                'exp ${item.product.formatStockBreakdown(stock.onHandMilliunits)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-              ),
-            ),
           const SizedBox(width: 10),
           SizedBox(
-            width: 90,
+            width: 116,
             // Typing replaces the expected number instead of joining it.
             child: Focus(
               canRequestFocus: false,
@@ -1328,7 +1328,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
   /// clears the typed count — a number quoted in one unit must never be
   /// silently reinterpreted as another.
   Widget _countUnitPicker(Product product) {
-    final unitIndex = _entryUnitIndex(product, _countUnitIndex[product.id]);
+    final unitIndex = _countUnit(product);
     return Builder(
       builder: (anchorContext) => Pressable(
         onTap: () async {

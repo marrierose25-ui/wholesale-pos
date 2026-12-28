@@ -170,8 +170,26 @@ class CloudUserRepository implements UserRepository {
 
   @override
   Future<User?> getById(String id) async {
-    for (final user in await getAllUsers()) {
-      if (user.id == id) return user;
+    // Asks for the signed-in account first: only an account with the Users
+    // right may read the list, and every reopening of the browser comes here.
+    try {
+      final row = (await _api.call('me'))['user'];
+      if (row is Map<String, dynamic> && row['id'] == id) {
+        return _userFromRow(row);
+      }
+    } on CloudApiTimeoutException {
+      rethrow;
+    } on CloudApiException {
+      // Refused, or a server without this action: the list still knows.
+    }
+    try {
+      for (final user in await getAllUsers()) {
+        if (user.id == id) return user;
+      }
+    } on CloudApiTimeoutException {
+      rethrow;
+    } on CloudApiException {
+      // Not allowed to read the list: not known here.
     }
     return null;
   }

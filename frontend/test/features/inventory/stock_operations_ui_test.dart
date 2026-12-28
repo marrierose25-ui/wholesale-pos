@@ -618,6 +618,59 @@ void main() {
     expect(typed.selection.end, typed.text.length);
   });
 
+  testWidgets('an untouched stocktake counts what the app expects', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final now = DateTime(2026);
+    final packInv = FakeInventoryRepo(
+      stores: [_store('s1', 'Main')],
+      items: [
+        InventoryItem(
+          product: Product(
+            id: 'oil',
+            name: 'Cooking Oil',
+            code: '',
+            unit: 'Carton',
+            packUnits: const [
+              ProductPackUnit(unit: 'Piece', factorMilliunits: 12000),
+            ],
+            sellingPriceMinorUnits: 100,
+            boughtPriceMinorUnits: 60,
+            createdAt: now,
+            updatedAt: now,
+          ),
+          stocks: [
+            StoreStock(
+              storeId: 's1',
+              storeName: 'Main',
+              onHandMilliunits: 300000,
+              reorderMilliunits: 0,
+            ),
+          ],
+        ),
+      ],
+    );
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, packInv));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+    await _pickAppDropdown(tester, 0, 'Main');
+
+    // 300 pieces are shown as pieces, never as 300 cartons.
+    expect(find.text('Piece'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Start stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Start stocktake'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(ops.lastDraft!.lines.single.countedMilliunits, 300000);
+  });
+
   testWidgets('stocktake start → review → confirm lifecycle', (tester) async {
     bigScreen(tester);
     final ops = FakeStockOpsRepo();

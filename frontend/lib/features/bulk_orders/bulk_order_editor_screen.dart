@@ -54,6 +54,9 @@ class BulkOrderEditorScreen extends StatefulWidget {
 }
 
 class _LineEdit {
+  /// The line's id until it is saved. One id for every press, or a save whose
+  /// answer got lost adds the line twice.
+  final String newId = const Uuid().v4();
   BulkOrderLine? original;
   Product? product;
   int? billedUnitIndex = 0;
@@ -110,7 +113,9 @@ class _LineEdit {
 }
 
 class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
-  static const _uuid = Uuid();
+  /// The new faktur's id, the same for every press: a save whose answer got
+  /// lost must not make a second faktur.
+  final String _newId = const Uuid().v4();
 
   BulkOrder? _order;
   List<BulkOrder> _customerOrders = const [];
@@ -304,7 +309,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final now = DateTime.now();
     final base = _order;
     return BulkOrder(
-      id: base?.id ?? _uuid.v4(),
+      id: base?.id ?? _newId,
       orderNo: base?.orderNo,
       customerId: _customer?.id ?? '',
       storeId: _store?.id ?? '',
@@ -345,7 +350,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       no++;
       out.add(
         BulkOrderLine(
-          id: original?.id ?? _uuid.v4(),
+          id: original?.id ?? e.newId,
           orderId: orderId,
           lineNo: no,
           productId: e.productId,
@@ -1619,7 +1624,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 if (editable)
                   QtyStepper(
                     controller: e.qty,
-                    max: 1 << 40,
                     hint: '0',
                     onChanged: (_) => setState(() {}),
                   )
@@ -1677,7 +1681,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             : QtyStepper(
                 fieldKey: ValueKey('bulk_qty_$i'),
                 controller: e.qty,
-                max: 1 << 40,
                 hint: '0',
                 fieldWidth: 110,
                 autofocus: qty.isEmpty && !noUnit,

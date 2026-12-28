@@ -1062,7 +1062,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             ? null
             : QtyStepper(
                 controller: row.quantity,
-                max: 1 << 40,
                 hint: '0',
                 fieldWidth: 110,
                 autofocus: qty.isEmpty,
@@ -1100,7 +1099,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           children: [
             QtyStepper(
               controller: row.quantity,
-              max: 1 << 40,
               hint: '0',
               onChanged: (_) => setState(() {}),
             ),

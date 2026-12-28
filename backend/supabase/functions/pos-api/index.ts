@@ -197,6 +197,7 @@ export const ACTIONS: Record<string, Handler> = {
   pay_workers: register.payWorkers,
 
   // Users
+  me: users.me,
   list_users: users.listUsers,
   create_user: users.createUser,
   set_user_permissions: users.setUserPermissions,

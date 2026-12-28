@@ -116,6 +116,11 @@ class ProductWizard extends StatefulWidget {
 
 class _ProductWizardState extends State<ProductWizard> {
   static const _uuid = Uuid();
+
+  /// The new item's id and time, the same for every press: a save whose
+  /// answer got lost must not add the item twice.
+  final String _newId = _uuid.v4();
+  final DateTime _openedAt = DateTime.now();
   static const _defaultUnits = [
     'Pieces',
     'Boxes',
@@ -803,7 +808,7 @@ class _ProductWizardState extends State<ProductWizard> {
       }
 
       final product = Product(
-        id: _uuid.v4(),
+        id: _newId,
         name: _nameController.text.trim(),
         code: _skuController.text.trim(),
         category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
@@ -831,8 +836,8 @@ class _ProductWizardState extends State<ProductWizard> {
             : (_imageIds[_images.indexWhere((image) => image != null)] ??
                   'primary'),
         isActive: true,
-        createdAt: now,
-        updatedAt: now,
+        createdAt: _openedAt,
+        updatedAt: _openedAt,
       );
 
       // Quantities may be entered in any configured unit; each row carries

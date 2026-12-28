@@ -1,6 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:printing/printing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
@@ -11,7 +12,6 @@ import '../../core/printing/monthly_report_loader.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
-import '../../core/printing/save_pdf.dart';
 import '../../core/printing/templates/monthly_report_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -1537,21 +1537,14 @@ class ReportsScreenState extends State<ReportsScreen> {
         '${selected.year}-${selected.month.toString().padLeft(2, '0')}',
         date: selected,
       );
-      if (action == 'save') {
-        final doc = await buildMonthlyReportPrint(model: model, header: header);
-        await savePdfFile(await doc.save(), fileName);
-      } else {
-        await Printing.layoutPdf(
-          onLayout: (format) async {
-            final doc = await buildMonthlyReportPrint(
-              model: model,
-              header: header,
-            );
-            return doc.save();
-          },
-          name: fileName,
-        );
+      Future<Uint8List> build() async =>
+          (await buildMonthlyReportPrint(model: model, header: header)).save();
+      if (action != 'save') {
+        if (mounted) await printPdf(context, build, fileName);
+        return;
       }
+      final bytes = await build();
+      if (mounted) await savePdf(context, bytes, fileName);
     } catch (e) {
       if (!mounted) return;
       await showResult(

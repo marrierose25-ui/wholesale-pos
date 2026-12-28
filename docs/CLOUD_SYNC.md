@@ -13,6 +13,12 @@ SQLite + sync_outbox  ── push ──►  sync function  ─► PostgreSQL �
 A device sells without internet. A browser has no copy of its own and works only
 online.
 
+**A browser whose internet blinks.** A request that is dropped is sent once more
+by itself after a second. What a press makes (a sale, a payment, a faktur, an
+item) carries an id that stays the same until an answer comes, so pressing again
+after "No answer from the server" counts once. While a page could not be read,
+the line "No internet. Numbers may be old or missing." stands over it.
+
 ## The device's side
 
 - **Outbox.** Every change writes one `sync_outbox` row in the same transaction.

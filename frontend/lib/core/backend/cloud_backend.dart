@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 import 'package:pos_core/inventory.dart';
@@ -72,6 +73,7 @@ class CloudBackend extends AppBackend {
     // per device under a shared, live-synced tenant.
     _api.deviceId = _deviceId;
     _api.onSessionInvalid = () => _sessionInvalidated.value++;
+    _api.onMissing = (missing) => _dataMissing.value = missing;
     printHeaderLoader = () async =>
         PrintHeader.fromProfile(await _shopProfile.get());
     bankListLoader = () async =>
@@ -82,6 +84,14 @@ class CloudBackend extends AppBackend {
 
   @override
   Listenable get sessionInvalidated => _sessionInvalidated;
+
+  final ValueNotifier<bool> _dataMissing = ValueNotifier<bool>(false);
+
+  @override
+  ValueListenable<bool> get dataMissing => _dataMissing;
+
+  @override
+  void startPage() => _api.startPage();
 
   String _resolveDeviceId() {
     final existing = webRead(_deviceKey);

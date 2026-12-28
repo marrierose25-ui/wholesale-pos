@@ -98,5 +98,11 @@ void main() {
     );
     final entries = await source.load(DateRange.thisMonth());
     expect(entries, hasLength(3));
+
+    // A read that fails keeps what is on the page, not a day of 0.
+    expect(source.summarize(entries).items.first.label, contains('3'));
+    await db.execute('ALTER TABLE direct_purchases RENAME TO gone');
+    await expectLater(source.load(DateRange.thisMonth()), throwsA(anything));
+    expect(source.summarize(entries).items.first.label, contains('3'));
   });
 }

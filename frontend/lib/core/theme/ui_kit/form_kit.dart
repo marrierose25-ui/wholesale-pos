@@ -249,7 +249,8 @@ class QtyStepper extends StatefulWidget {
     required this.controller,
     required this.onChanged,
     this.min = 0,
-    required this.max,
+    // Not `1 << 40`: a browser shifts 32 bits, so that is 0 there.
+    this.max = 1000000000000,
     this.step = 1000,
     this.fieldWidth = 74,
     this.fieldKey,
@@ -302,7 +303,12 @@ class _QtyStepperState extends State<QtyStepper> {
 
   void _set(int value) {
     final clamped = value.clamp(min, max < min ? min : max);
-    controller.text = MoneyUtils.milliunitsToString(clamped);
+    final text = MoneyUtils.milliunitsToString(clamped);
+    // Without a caret a browser selects the whole box.
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
     widget.onChanged(clamped);
   }
 
@@ -928,7 +934,16 @@ class KitDialog extends StatelessWidget {
     ),
     child: Align(
       alignment: Alignment.bottomCenter,
-      child: Material(
+      child: CustomPaint(
+        // showDialog keeps the sheet above the home bar; its colour goes on
+        // to the edge of the screen.
+        painter: _HomeBarStrip(
+          MediaQuery.paddingOf(
+            Navigator.of(context, rootNavigator: true).context,
+          ).bottom,
+          AppDesign.card,
+        ),
+        child: Material(
         color: AppDesign.card,
         clipBehavior: Clip.antiAlias,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -1007,6 +1022,7 @@ class KitDialog extends StatelessWidget {
           ],
         ),
       ),
+      ),
     ),
   );
 
@@ -1084,6 +1100,22 @@ class KitDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+class _HomeBarStrip extends CustomPainter {
+  final double height;
+  final Color color;
+  const _HomeBarStrip(this.height, this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRect(
+    Rect.fromLTWH(0, size.height - 1, size.width, height + 1),
+    Paint()..color = color,
+  );
+
+  @override
+  bool shouldRepaint(_HomeBarStrip old) =>
+      old.height != height || old.color != color;
 }
 
 /// White KPI tile with a coloured letter badge, label, big value and an

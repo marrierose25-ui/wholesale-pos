@@ -195,7 +195,9 @@ class PurchaseHistorySource implements HistorySource {
         // Store names are decoration; the purchase still shows.
       }
     }
-    _byId.clear();
+    // Kept aside until everything is read: a failed read leaves the old
+    // purchases on the page instead of a day of 0.
+    final byId = <String, DirectPurchase>{};
     final out = <HistoryEntry>[];
     var offset = 0;
     // Newest first: page through every page (purchased_at is stored in two
@@ -206,12 +208,15 @@ class PurchaseHistorySource implements HistorySource {
       for (final p in page) {
         if (p.purchasedAt.isBefore(range.start)) continue;
         if (!p.purchasedAt.isBefore(range.end)) continue;
-        _byId[p.id] = p;
+        byId[p.id] = p;
         out.add(_entryFor(p));
       }
       if (page.length < _pageSize) break;
       offset += _pageSize;
     }
+    _byId
+      ..clear()
+      ..addAll(byId);
     return out;
   }
 

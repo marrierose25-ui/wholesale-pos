@@ -399,6 +399,15 @@ Deno.test("an owner reaches the profit reports without ticks", async () => {
   assertEquals(r.json.ok, true);
 });
 
+Deno.test("a worker reads itself with me, and nobody else", async () => {
+  const db = cashierDb(["pos"]);
+  const r = await cashierCall(db, "me", { id: OWNER_ID });
+  assertEquals(r.status, 200);
+  const user = r.json.user as Row;
+  assertEquals(user.id, CASHIER_ID);
+  assertEquals(user.permissions, ["pos"]);
+  assertEquals((await cashierCall(db, "list_users")).status, 403);
+});
 Deno.test("OWNER bypasses feature gates", async () => {
   const db = createMockDb(baseSeed());
   const r = await ownerCall(db, "list_picklists");
@@ -987,6 +996,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "close_shift",
   "add_cash_movement",
   "list_cash_movements",
+  "me",
   "list_users",
   "create_user",
   "set_user_permissions",

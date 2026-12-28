@@ -267,6 +267,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   request_void: ["pos", "history", "register_history"],
   // Reports
   report_summary: ["reports", "dashboard"],
+  // Any signed-in account may read itself.
+  me: [],
   // Users (read-only list; mutations are OWNER_ONLY above)
   list_users: ["users"],
   // Audit

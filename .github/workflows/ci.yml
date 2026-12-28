@@ -44,6 +44,17 @@ jobs:
       - name: Test
         run: flutter test
 
+      # Whole numbers work differently in a browser: money and quantities are
+      # tested there too.
+      - name: Test in a browser
+        shell: bash
+        run: >-
+          flutter test --platform chrome
+          test/core/theme/qty_stepper_test.dart
+          test/core/money_edges_test.dart
+          test/core/utils/money_utils_test.dart
+          test/core/utils/date_range_test.dart
+
       # The PWA is a separate entry point (lib/main_web.dart, no dart:io). Tests
       # cover the shared code, so only a build proves the web graph still links.
       # No license key or backend URL is baked in here: this build is validated,

@@ -337,6 +337,17 @@ void main() {
       expect(offenders, isEmpty, reason: offenders.join('\n'));
     });
 
+    test('no shift of 31 bits or more: a browser gives 0 or less for it', () {
+      final wide = RegExp(
+        r'^(?!\s*//).*<<\s*(3[1-9]|[4-9]\d)\b',
+        multiLine: true,
+      );
+      expect([
+        for (final f in reachableFrom('lib/main_web.dart'))
+          if (wide.hasMatch(f.readAsStringSync())) rel(f),
+      ], isEmpty);
+    });
+
     test('native entry graph reaches the local engine', () {
       final graph = reachableFrom('lib/main.dart');
       final reachesEngine = graph.any(

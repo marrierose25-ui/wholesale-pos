@@ -5,6 +5,12 @@ import '../app_design.dart';
 import 'phone_kit.dart';
 import 'round_icon_button.dart';
 
+/// True when this page was opened over another one, so it needs a way back.
+/// `Navigator.canPop()` asks about the page on top instead: a menu page that
+/// refreshed behind an open page then kept a back arrow and lost its menu.
+bool openedOverAPage(BuildContext context) =>
+    !(ModalRoute.of(context)?.isFirst ?? true);
+
 /// Shared inner-screen top bar: round back button, title, optional status
 /// chips, then right-side actions. 64 px tall on desktop, 60 px on phone,
 /// white with a bottom hairline. Implements [PreferredSizeWidget] so it can

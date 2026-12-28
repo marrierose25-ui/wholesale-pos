@@ -1,6 +1,5 @@
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/salesman.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../api/cloud_api_client.dart';
 
@@ -11,8 +10,6 @@ class CloudSalesmanRepository implements SalesmanRepository {
   final CloudApiClient _api;
 
   CloudSalesmanRepository(this._api);
-
-  static String _newId() => const Uuid().v4();
 
   @override
   Future<SalesmanBook> book({required String userId}) async =>
@@ -37,16 +34,15 @@ class CloudSalesmanRepository implements SalesmanRepository {
     required int quantityMilliunits,
     required String userId,
   }) async {
-    final itemId = id ?? _newId();
-    await _api.call('save_salesman_item', {
-      'id': itemId,
+    final json = await _api.call('save_salesman_item', {
+      'id': ?id,
       'name': name,
       'unit': unit,
       'bought_price_minor_units': ?boughtPriceMinorUnits,
       'price_minor_units': sellingPriceMinorUnits,
       'quantity_milliunits': quantityMilliunits,
-    });
-    return itemId;
+    }, id == null ? 'id' : null);
+    return id ?? json['id'] as String;
   }
 
   @override
@@ -56,11 +52,10 @@ class CloudSalesmanRepository implements SalesmanRepository {
     required String reason,
     required String userId,
   }) => _api.call('adjust_salesman_item', {
-    'id': _newId(),
     'item_id': itemId,
     'quantity_milliunits': deltaMilliunits,
     'reason': reason,
-  });
+  }, 'id');
 
   @override
   Future<String> saveSale({
@@ -71,18 +66,18 @@ class CloudSalesmanRepository implements SalesmanRepository {
     required int unitPriceMinorUnits,
     required String userId,
   }) async {
-    final id = saleId ?? _newId();
-    await _api.call(
+    final json = await _api.call(
       saleId == null ? 'create_salesman_sale' : 'edit_salesman_sale',
       {
-        'id': id,
+        'id': ?saleId,
         'item_id': itemId,
         'customer_name': customerName,
         'quantity_milliunits': quantityMilliunits,
         'price_minor_units': unitPriceMinorUnits,
       },
+      saleId == null ? 'id' : null,
     );
-    return id;
+    return saleId ?? json['id'] as String;
   }
 
   @override
@@ -98,8 +93,6 @@ class CloudSalesmanRepository implements SalesmanRepository {
       _api.call('cancel_salesman_sale', {'id': saleId});
 
   @override
-
-  @override
   Future<void> pay(
     String saleId, {
     required int cashMinor,
@@ -108,9 +101,8 @@ class CloudSalesmanRepository implements SalesmanRepository {
     required String userId,
   }) => _api.call('pay_salesman_sale', {
     'id': saleId,
-    'payment_id': _newId(),
     'cash_minor_units': cashMinor,
     'bank_minor_units': bankMinor,
     'bank_name': ?bankName,
-  });
+  }, 'payment_id');
 }
