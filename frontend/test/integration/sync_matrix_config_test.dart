@@ -45,16 +45,19 @@ void main() {
   });
 
   test('the production project ref in any URL refuses the run', () {
-    for (final key in [
-      'MATRIX_LICENSE_URL',
-      'MATRIX_API_URL',
-      'MATRIX_SYNC_URL',
+    for (final (key, ref) in [
+      for (final ref in SyncMatrixConfig.productionRefs)
+        for (final key in [
+          'MATRIX_LICENSE_URL',
+          'MATRIX_API_URL',
+          'MATRIX_SYNC_URL',
+        ])
+          (key, ref),
     ]) {
       expect(
         () => SyncMatrixConfig.fromEnvironment(
           fullEnv({
-            key:
-                'https://trcthxyyuapwavzeisvm.supabase.co/functions/v1/x',
+            key: 'https://$ref.supabase.co/functions/v1/x',
           }),
         ),
         throwsA(

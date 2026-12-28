@@ -17,7 +17,8 @@ the database. A page gets everything it needs from `AppBackend`
 (`lib/core/backend/app_backend.dart`), whose contract is in `pos_contracts`.
 
 Below 600 points wide the frame is `core/shell/phone_frame.dart`: a bottom pill
-with four pages, a ☰ menu with every page, one header per page.
+with five pages (Dashboard, POS, Faktur, Register, Salesman), a ☰ menu with the
+other pages, one header per page.
 `core/shell/typing_room.dart` keeps a page usable with the keyboard open on a
 sideways phone.
 

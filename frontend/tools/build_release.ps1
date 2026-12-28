@@ -35,8 +35,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Shop constants — public values, safe to keep in the repo.
-$LicensePublicKey = 'bc56555ab7cdad93ad73b1d3bb18725b4e5f739c283d7690213a75ef7b78be5e'
-$LicenseFnUrl     = 'https://trcthxyyuapwavzeisvm.supabase.co/functions/v1/licensing'
+$LicensePublicKey = '86a3b6b91bba3124e09af480cc6903e5ad2fa00bfa52d8b52c51c7efa8074b81'
+$LicenseFnUrl     = 'https://eccfeathpeimrypvzxga.supabase.co/functions/v1/licensing'
 
 # The browser/PWA build talks only to the pos-api Edge Function (no device
 # license, no SQLite). It lives on the SAME Supabase host as the licensing
