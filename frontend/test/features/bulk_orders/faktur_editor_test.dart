@@ -242,7 +242,7 @@ BulkOrderLine _line(String id, String name, int qty, int price, int workers,
       updatedAt: _now,
     );
 
-BulkOrder _order() => BulkOrder(
+BulkOrder _order({DateTime? archivedAt}) => BulkOrder(
   id: 'f2',
   orderNo: 12,
   customerId: 'c-1',
@@ -252,6 +252,7 @@ BulkOrder _order() => BulkOrder(
   updatedAt: _now,
   checkedAt: _now,
   checkedBy: 'owner-1',
+  archivedAt: archivedAt,
   customerName: 'Aymen Tahir',
   lines: [
     _line('sugar', 'sugar', 50000, 850000, 3000),
@@ -488,6 +489,42 @@ void main() {
     expect(repo.paid, (cash: 0, bank: 100, name: 'Awash', full: false));
     await tester.pump(const Duration(seconds: 3));
   });
+
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('a faktur in history still takes a payment at $width', (
+      tester,
+    ) async {
+      final order = _order(archivedAt: _now);
+      final repo = _FakeBulk()..orders = [order];
+      await _pump(
+        tester,
+        BulkOrderEditorScreen(
+          repository: repo,
+          currentUser: _owner,
+          creditRepository: FakeCreditRepository(),
+          posInventory: FakePosInventoryRepository(),
+          order: order,
+        ),
+        width: width,
+      );
+      expect(find.text('Save to history'), findsNothing);
+      expect(find.byKey(const Key('bulk_step_release')), findsNothing);
+      final markPaid = find.byKey(const Key('bulk_step_paid'));
+      expect(tester.widget<BusyButton>(markPaid).onPressed, isNotNull);
+      await tester.ensureVisible(find.byKey(const Key('bulk_step_paid')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('bulk_step_paid')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(find.byKey(const Key('bulk_pay_cash')), '100');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('bulk_pay_save')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(repo.paid, (cash: 10000, bank: 0, name: null, full: false));
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Cancel faktur asks Cash/Bank and retries with it', (
     tester,

@@ -619,6 +619,28 @@ void main() {
     expect(moved.itemsTotal, 20000);
   });
 
+  test('a faktur in history is still paid, in parts and up to its rest', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'worker-1');
+    await bulk.leaveForPickup(orderId: 'bo-1', userId: 'worker-1');
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: 1000, bankMinor: 0, full: false, userId: 'owner-1');
+    await bulk.archive('bo-1', userId: 'worker-1');
+    final archivedAt = (await fresh('bo-1')).archivedAt;
+    Future<void> pay(int cash, int bank, {bool full = false, String by = 'owner-1'}) => bulk.payFaktur(
+      orderId: 'bo-1', cashMinor: cash, bankMinor: bank, bankName: 'CBE', full: full, userId: by);
+    await pay(5000, 0);
+    expect((await fresh('bo-1')).balance, 15000);
+    await expectLater(pay(1000, 0, by: 'worker-1'), throwsA(isA<Exception>()));
+    await expectLater(pay(15001, 0), throwsA(isA<Exception>()));
+    await pay(4000, 11000, full: true);
+    final o = await fresh('bo-1');
+    expect((o.balance, o.totals.paid, o.archivedAt), (0, 21000, archivedAt));
+    await expectLater(pay(1, 0), throwsA(isA<Exception>()));
+    // A payment stays a note: the drawer does not move.
+    expect(await db.query('cash_movements'), isEmpty);
+    expect((await db.query('bulk_order_payments', columns: ['shift_id'])).map((r) => r['shift_id']), everyElement(isNull));
+  });
+
   test('a pickups cashier can refund cancelled later goods by bank', () async {
     await db.update('users', {'permissions': jsonEncode(['pickups'])}, where: 'id = ?', whereArgs: ['taker-1']);
     await bulk.save(order: order(), userId: 'worker-1');

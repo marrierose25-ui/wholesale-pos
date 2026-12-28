@@ -1332,7 +1332,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     return _db.transaction((txn) async {
       await _requireOwner(txn, userId);
       var order = await _hydrate(txn, await _orderRow(txn, orderId));
-      if (order.archivedAt != null || order.restMovedAt != null || order.isCancelled) throw Exception('This faktur cannot be paid.');
+      if (order.restMovedAt != null || order.isCancelled) throw Exception('This faktur cannot be paid.');
       final amount = cashMinor + bankMinor;
       if (cashMinor < 0 || bankMinor < 0 || amount <= 0 || amount > order.balance ||
           (full && amount != order.balance)) throw Exception('Enter an amount within this faktur’s balance.');

@@ -3,17 +3,17 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
-## The code as it is now — 2026-12-27
+## The code as it is now — 2026-12-28
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test`, in five parts | **1,745 passed, 0 failed** |
+| Flutter suite | `flutter test`, in five parts | **1,748 passed, 0 failed** |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **95**, pos_contracts **1** passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **192 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
 | Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,064 break-in tries, 0 got through |
-| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 22 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 28 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
 | Random presses | `whole_app_test.dart` in the test engine, 320x640, 360x740, 412x915 and 1366x768, turned with and without keyboard | 4 runs of 500 presses passed |
 | Turning the phone | random presses on the Transfer page, turned about every fifth press, with the keyboard and the copy menu | 21 runs, about 7,700 presses: no error of the app; one 0.4 pixel overflow inside Flutter's own date window |
 | Web build | `flutter build web --release -t lib/main_web.dart` | built |

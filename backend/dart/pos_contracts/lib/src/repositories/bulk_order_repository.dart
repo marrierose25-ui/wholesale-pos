@@ -121,7 +121,7 @@ abstract class BulkOrderRepository {
     required String userId,
   });
 
-  /// Owner: payment belongs to one faktur.
+  /// Owner: payment belongs to one faktur, also one in history.
   Future<String> payFaktur({
     required String orderId,
     required int cashMinor,

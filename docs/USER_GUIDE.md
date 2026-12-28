@@ -69,8 +69,9 @@ For big orders that are paid over time.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
-5. **Save to history** when all is given or waits in **ቀሪ እቃ**. A faktur in
-   history takes no more payments.
+5. **Save to history** when all is given or waits in **ቀሪ እቃ**. If the
+   customer still owes, open the faktur from the history and press **Mark paid**,
+   for all of the rest or a part, as often as needed.
 
 In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
 that had goods left, and what became of them: Waiting, Given or Refunded.
@@ -82,7 +83,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 
 - **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
   to a warehouse, refund them or swap them. **Refund** gives the money back and
-  puts the goods in stock again, for all that is left or only what you choose.
+  puts the goods in stock again. Every amount starts at 0: type what comes back,
+  or press **All items**.
   On a faktur the full value of the goods goes back, or nothing with **No money
   back**, and its sale gets smaller. Cash comes out of the Register, although a
   payment marked on a faktur never goes into it.

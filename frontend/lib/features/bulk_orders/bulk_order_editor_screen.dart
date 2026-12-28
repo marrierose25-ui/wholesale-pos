@@ -1757,17 +1757,18 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   /// "Mark paid" and "Release": in the steps card on a computer, at the
-  /// bottom of the page on a phone.
+  /// bottom of the page on a phone. A faktur in history can still be paid.
   List<Widget> _payAndRelease(BulkOrder order) => [
-    if (order.isOpen && order.archivedAt == null) ...[
+    if (order.isOpen) ...[
       if (order.balance > 0 && _isOwner)
         BusyButton(
           key: const Key('bulk_step_paid'),
           label: 'Mark paid',
           style: BusyButtonStyle.outline,
-          onPressed: _dirty ? null : _markPaid,
+          // In history nothing is edited; its store or customer may be gone.
+          onPressed: _dirty && order.archivedAt == null ? null : _markPaid,
         ),
-      if (!order.isReleased)
+      if (!order.isReleased && order.archivedAt == null)
         BusyButton(
           key: const Key('bulk_step_release'),
           label: 'Release',
@@ -1872,9 +1873,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               current: !order.isCancelled && i == next,
               last: i == steps.length - 1,
             ),
-          if (order.isOpen && order.archivedAt == null) ...[
+          if (order.isOpen) ...[
             const SizedBox(height: 10),
-            if (_isOwner || widget.currentUser.can('bulk_orders')) ...[
+            if (order.archivedAt == null &&
+                (_isOwner || widget.currentUser.can('bulk_orders'))) ...[
               BusyButton(
                 label: 'Save to history',
                 style: BusyButtonStyle.outline,

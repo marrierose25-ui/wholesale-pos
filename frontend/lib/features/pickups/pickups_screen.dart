@@ -824,11 +824,9 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
         if (_left(l) > 0) l,
     ];
     if (lines.isEmpty) return;
-    // Starts with what was chosen on the page, or with everything left.
-    final chosen = lines.any((l) => _value(l) > 0);
+    // Starts with what was chosen on the page, else with 0.
     final boxes = {
-      for (final l in lines)
-        l.id: TextEditingController(text: _q(chosen ? _value(l) : _left(l))),
+      for (final l in lines) l.id: TextEditingController(text: _q(_value(l))),
     };
     final choice = MoneyBackChoice();
     var quantities = <String, int>{};
@@ -1376,19 +1374,9 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     String? storeId = _warehouseStores.any((s) => s.id == _order.saleStoreId)
         ? _order.saleStoreId
         : _warehouseStores.firstOrNull?.id;
-    final initialQty = <String, int>{
-      for (final l in lines)
-        if (start(l) > 0) l.saleItemId: start(l),
-    };
-    final initialRefund = refund ? _previewRefund(initialQty) : 0;
     final hasLoan = refund && _order.loanMinorUnits > 0;
     final choice = MoneyBackChoice(
-      method:
-          hasLoan &&
-              initialRefund > 0 &&
-              initialRefund <= _order.loanAvailableMinorUnits
-          ? 'LOAN'
-          : 'CASH',
+      method: hasLoan && _order.loanAvailableMinorUnits > 0 ? 'LOAN' : 'CASH',
     );
     final result = await showDialog<bool>(
       context: context,
@@ -1408,7 +1396,6 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           final refundMinor = refund && !invalid ? _previewRefund(map) : 0;
           final loanFits =
               hasLoan &&
-              refundMinor > 0 &&
               refundMinor <= _order.loanAvailableMinorUnits;
           if (choice.method == 'LOAN' && !loanFits) choice.method = 'CASH';
 
@@ -1445,6 +1432,18 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                         onChanged: (_) => setLocal(() {}),
                       ),
                     ],
+                  ),
+                ),
+              if (refund && lines.length > 1)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setLocal(() {
+                      for (final l in lines) {
+                        controllers[l.saleItemId]!.text = _q(maxOf(l));
+                      }
+                    }),
+                    child: const Text('All items'),
                   ),
                 ),
               if (refund) ...[
@@ -1570,7 +1569,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       title: 'Refund ቀሪ እቃ',
       confirmLabel: 'Refund',
       maxOf: (l) => l.waitingMilliunits,
-      start: (l) => l.waitingMilliunits,
+      start: (_) => 0,
       refund: true,
     );
     if (picked == null || !mounted) return;

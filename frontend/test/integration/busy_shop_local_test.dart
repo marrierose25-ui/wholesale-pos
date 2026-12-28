@@ -2169,8 +2169,8 @@ class _BusyShop {
           AND NOT (given > 0 AND asked * 1000
                    = sold * COALESCE(i.unit_factor_milliunits, 1000))
           AND NOT (given = asked AND (asked > sold
-              -- The store stopped using lists before the sale grew.
-              OR (SELECT auto_picklist FROM stores
+              -- The store stopped selling or using lists before the sale grew.
+              OR (SELECT auto_picklist AND pos_direct_deduction FROM stores
                    WHERE id = i.stock_store_id) = 0))''');
     await none('goods given from a list still wait in ቀሪ እቃ', '''
       SELECT s.receipt_number, p.sale_item_id,

@@ -1703,7 +1703,7 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM public.bulk_order_payments WHERE customer_id=p_customer AND id=v_id) THEN RETURN; END IF;
-  IF NOT p_from_sync AND (v_order.archived_at IS NOT NULL OR v_order.rest_moved_at IS NOT NULL) THEN
+  IF NOT p_from_sync AND v_order.rest_moved_at IS NOT NULL THEN
     RAISE EXCEPTION 'This faktur cannot be paid.';
   END IF;
   v_totals := public.pos_bulk_order_totals(p_customer, v_order_id);
@@ -4151,7 +4151,7 @@ DECLARE t jsonb; due bigint; amount bigint := COALESCE(p_cash,0)+COALESCE(p_bank
 BEGIN
   IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
   PERFORM 1 FROM public.bulk_orders WHERE customer_id=p_customer AND id=p_order_id
-    AND status='OPEN' AND archived_at IS NULL AND rest_moved_at IS NULL FOR UPDATE;
+    AND status='OPEN' AND rest_moved_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'This faktur cannot be paid.'; END IF;
   t := public.pos_bulk_order_totals(p_customer,p_order_id);
   due := (t->>'balance')::bigint;
