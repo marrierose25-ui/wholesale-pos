@@ -167,7 +167,11 @@ name. **demo** is for practice; its sales do not count.
   devices. Nothing is replaced, and what the shop has already (same item name,
   same customer name and phone) is skipped. Photos, users and sales are not
   taken. Do it on one device only, not on the web.
-- **Google Drive backup** (owner): a copy every day.
+- **Google Drive backup** (owner): one file with the whole shop, updated every
+  day. For the shop as it was some days ago, open Google Drive on a computer,
+  right click on the file and choose **Manage versions**; Google keeps them for
+  about 30 days. Connect Drive on one device only: every device that is
+  connected has its own file.
 
 ## When something is wrong
 

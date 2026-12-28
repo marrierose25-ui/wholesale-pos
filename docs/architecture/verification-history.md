@@ -8,7 +8,7 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test`, in five parts | **1,752 passed, 0 failed** |
+| Flutter suite | `flutter test`, in five parts | **1,753 passed, 0 failed** |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **95**, pos_contracts **1** passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **192 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |

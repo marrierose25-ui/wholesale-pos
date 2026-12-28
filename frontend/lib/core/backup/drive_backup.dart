@@ -10,9 +10,15 @@ import 'package:pos_contracts/pos_contracts.dart';
 /// The daily backup in the owner's own Google Drive.
 ///
 /// Once a day, while the owner is signed in, the normal backup file is made,
-/// compressed and put in the Drive folder [folderName]; the newest [keep]
-/// files stay. The app asks only for `drive.file`: it sees the files it made
-/// itself and nothing else in that Drive.
+/// compressed and put in the Drive folder [folderName]. It is one file, updated
+/// every day: each backup holds the whole shop, so the newest is enough, and
+/// Google keeps the older versions of a file for a while.
+///
+/// The id of the file is kept in the shop's database. A new or emptied device
+/// has no id and starts its own file, so it can never write over a good backup.
+///
+/// The app asks only for `drive.file`: it sees the files it made itself and
+/// nothing else in that Drive.
 ///
 /// Signing in uses Google's flow for TVs (a short code typed on any phone or
 /// computer), so one Google client serves Windows and Android and the app
@@ -25,7 +31,7 @@ class DriveBackup {
   static const available = _clientId != '' && _clientSecret != '';
 
   static const folderName = 'Wholesale POS backups';
-  static const keep = 30;
+  static const fileName = 'wholesale_pos_backup.json.gz';
   static const _settingKey = 'drive_backup';
 
   final LocalDataOps ops;
@@ -54,6 +60,7 @@ class DriveBackup {
       email: m['email'] as String?,
       lastAt: DateTime.tryParse(m['last_at'] as String? ?? ''),
       error: m['error'] as String?,
+      fileId: m['file_id'] as String?,
     );
   }
 
@@ -66,6 +73,7 @@ class DriveBackup {
         'email': next.email,
         'last_at': next.lastAt?.toIso8601String(),
         'error': next.error,
+        'file_id': next.fileId,
       }),
     );
   }
@@ -125,7 +133,13 @@ class DriveBackup {
         // Only a label; the connection stands without it.
       }
       _lastTry = null;
-      await _save(DriveBackupState(refreshToken: token, email: email));
+      await _save(
+        DriveBackupState(
+          refreshToken: token,
+          email: email,
+          fileId: state.value.fileId,
+        ),
+      );
       return true;
     }
     switch (m['error']) {
@@ -141,7 +155,7 @@ class DriveBackup {
 
   Future<void> disconnect() async {
     final token = state.value.refreshToken;
-    await _save(const DriveBackupState());
+    await _save(DriveBackupState(fileId: state.value.fileId));
     if (token == null) return;
     try {
       await _oauth('/revoke', {'token': token});
@@ -189,7 +203,6 @@ class DriveBackup {
     final before = state.value;
     try {
       final access = await _accessToken(before.refreshToken!);
-      final folder = await _folder(access);
       final path = await ops.exportBackup(userId: ownerId);
       final Uint8List bytes;
       try {
@@ -197,16 +210,8 @@ class DriveBackup {
       } finally {
         await File(path).delete();
       }
-      String two(int n) => '$n'.padLeft(2, '0');
-      await _upload(
-        access,
-        folder,
-        'wholesale_pos_backup_${started.year}-${two(started.month)}-'
-        '${two(started.day)}.json.gz',
-        bytes,
-      );
-      await _save(before.copyWith(lastAt: started, error: null));
-      await _removeOld(access, folder);
+      final id = await _upload(access, before.fileId, bytes);
+      await _save(before.copyWith(lastAt: started, error: null, fileId: id));
     } catch (e) {
       // Disconnected meanwhile: nothing to report.
       if (state.value.connected) {
@@ -263,12 +268,32 @@ class DriveBackup {
     );
   }
 
+  /// False when the owner removed the file, or another Google account is
+  /// connected now.
+  Future<bool> _exists(String access, String id) async {
+    try {
+      final r = await _drive(
+        'GET',
+        _file(_files, id).replace(queryParameters: {'fields': 'trashed'}),
+        access,
+      );
+      return jsonDecode(r.body)['trashed'] != true;
+    } on DriveException catch (e) {
+      if (e.status == 404) return false;
+      rethrow;
+    }
+  }
+
+  static Uri _file(Uri files, String id) =>
+      files.replace(path: '${files.path}/$id');
+
   static http.Response _ok(http.Response r) {
     if (r.statusCode < 300) return r;
     throw DriveException(
       r.body.contains('storageQuotaExceeded')
           ? 'Google Drive is full. Make some room in it.'
           : 'Google Drive refused the backup (${r.statusCode}).',
+      status: r.statusCode,
     );
   }
 
@@ -299,23 +324,23 @@ class DriveBackup {
     return jsonDecode(made.body)['id'] as String;
   }
 
-  Future<void> _upload(
-    String access,
-    String folder,
-    String name,
-    Uint8List bytes,
-  ) async {
+  /// Gives the id of the file. A cut upload leaves the old content in place:
+  /// Google swaps it only when the last byte has arrived.
+  Future<String> _upload(String access, String? id, Uint8List bytes) async {
+    final update = id != null && await _exists(access, id);
+    final files = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {
+      'uploadType': 'resumable',
+      'fields': 'id',
+    });
     // Resumable: the simple upload stops at 5 MB.
     final session = await _drive(
-      'POST',
-      Uri.https('www.googleapis.com', '/upload/drive/v3/files', {
-        'uploadType': 'resumable',
-      }),
+      update ? 'PATCH' : 'POST',
+      update ? _file(files, id) : files,
       access,
       json: {
-        'name': name,
+        'name': fileName,
         'mimeType': 'application/gzip',
-        'parents': [folder],
+        if (!update) 'parents': [await _folder(access)],
       },
     );
     final location = session.headers['location'];
@@ -324,38 +349,12 @@ class DriveBackup {
     }
     // shortcut: one PUT, a cut connection starts again in an hour; send it in
     // parts if a shop's file grows past what its line can send in one go.
-    _ok(
+    final done = _ok(
       await _http
           .put(Uri.parse(location), body: bytes)
           .timeout(const Duration(minutes: 30)),
     );
-  }
-
-  Future<void> _removeOld(String access, String folder) async {
-    try {
-      final list = await _drive(
-        'GET',
-        _files.replace(
-          queryParameters: {
-            'q': "'$folder' in parents and trashed = false",
-            'orderBy': 'createdTime desc',
-            'pageSize': '100',
-            'fields': 'files(id)',
-          },
-        ),
-        access,
-      );
-      final files = jsonDecode(list.body)['files'] as List;
-      for (final file in files.skip(keep)) {
-        await _drive(
-          'DELETE',
-          _files.replace(path: '${_files.path}/${file['id']}'),
-          access,
-        );
-      }
-    } catch (_) {
-      // Today's backup is safe; the old ones go tomorrow.
-    }
+    return jsonDecode(done.body)['id'] as String;
   }
 }
 
@@ -382,11 +381,15 @@ class DriveBackupState {
   final DateTime? lastAt;
   final String? error;
 
+  /// The one file in Drive that this shop's database writes to.
+  final String? fileId;
+
   const DriveBackupState({
     this.refreshToken,
     this.email,
     this.lastAt,
     this.error,
+    this.fileId,
   });
 
   bool get connected => (refreshToken ?? '').isNotEmpty;
@@ -395,17 +398,20 @@ class DriveBackupState {
     String? refreshToken,
     required DateTime? lastAt,
     required String? error,
+    String? fileId,
   }) => DriveBackupState(
     refreshToken: refreshToken ?? this.refreshToken,
     email: email,
     lastAt: lastAt,
     error: error,
+    fileId: fileId ?? this.fileId,
   );
 }
 
 class DriveException implements Exception {
   final String message;
-  const DriveException(this.message);
+  final int? status;
+  const DriveException(this.message, {this.status});
   @override
   String toString() => 'Exception: $message';
 }
