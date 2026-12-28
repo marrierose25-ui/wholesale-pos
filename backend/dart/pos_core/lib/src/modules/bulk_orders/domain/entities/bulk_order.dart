@@ -332,7 +332,8 @@ class BulkOrderPayment {
   final String id;
   final String orderId;
 
-  /// PAYMENT or REFUND.
+  /// PAYMENT, REFUND, or UNDO: a payment typed wrong, taken back. Its id is
+  /// [undoId] of that payment and no money moves.
   final String kind;
 
   /// CASH or BANK.
@@ -363,9 +364,11 @@ class BulkOrderPayment {
 
   bool get isPayment => kind == 'PAYMENT';
   bool get isRefund => kind == 'REFUND';
+  static String undoId(String paymentId) => 'undo:$paymentId';
   bool get isCash => method == 'CASH';
 
-  /// What this row adds to the paid money; below zero for a refund.
+  /// What this row adds to the paid money; below zero for a refund
+  /// and for a payment taken back.
   int get paidEffect =>
       (isPayment ? 1 : -1) * (itemsPartMinorUnits + workersPartMinorUnits);
 

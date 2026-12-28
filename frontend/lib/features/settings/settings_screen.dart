@@ -16,6 +16,7 @@ import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
+import 'add_from_backup.dart';
 import 'banks_section.dart';
 import 'devices_screen.dart';
 import 'drive_backup_tile.dart';
@@ -53,6 +54,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isExporting = false;
   bool _isImporting = false;
+  bool _isAdding = false;
   bool _rememberLogin = true;
   bool _isSyncing = false;
   int _pendingOwnerActions = 0;
@@ -247,6 +249,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  Future<void> _addFromFile() async {
+    final file = await openFile(
+      acceptedTypeGroups: [
+        XTypeGroup(label: 'Backup', extensions: ['json', 'gz']),
+      ],
+    );
+    if (file == null || !mounted) return;
+    final go = await confirmAction(
+      context,
+      title: 'Add items and customers?',
+      message:
+          'The items, stores, stock and customers of this file are added to '
+          'your shop and reach all devices. Nothing is replaced or deleted. '
+          'What you have already is skipped. Do this on one device only.',
+      confirmLabel: 'Add',
+    );
+    if (!go || !mounted) return;
+    setState(() => _isAdding = true);
+    try {
+      final added = await addFromBackup(
+        widget.backend,
+        await file.readAsBytes(),
+        schemaVersion: (widget.backend as LocalDataOpsProvider)
+            .localDataOps
+            .schemaVersion,
+        userId: widget.currentUser.id,
+      );
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: true,
+        title: 'Added',
+        detail: '${added.items} items · ${added.customers} customers',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not everything was added',
+        detail:
+            '${friendlyError(e)} You can use the same file again: nothing is '
+            'added twice.',
+      );
+    } finally {
+      if (mounted) setState(() => _isAdding = false);
     }
   }
 
@@ -768,6 +819,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       )
                     : const Icon(CupertinoIcons.chevron_right),
                 onTap: _isExporting ? null : _exportData,
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                key: const Key('settings_add_from_file'),
+                leading: Icon(
+                  CupertinoIcons.plus_square_on_square,
+                  color: AppDesign.accent,
+                ),
+                title: const Text('Add items and customers'),
+                subtitle: const Text(
+                  'From a backup file, for all devices. Nothing is replaced.',
+                ),
+                trailing: _isAdding
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(CupertinoIcons.chevron_right),
+                onTap: _isAdding ? null : () => once(this, _addFromFile),
               ),
               const Divider(height: 1, indent: 56),
               ListTile(

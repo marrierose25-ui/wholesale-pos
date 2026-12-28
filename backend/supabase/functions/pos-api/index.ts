@@ -144,6 +144,7 @@ export const ACTIONS: Record<string, Handler> = {
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
   untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
   faktur_pay: bulkOrders.fakturPay,
+  faktur_undo_payment: bulkOrders.fakturUndoPayment,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_order_leave_for_pickup: bulkOrders.leaveBulkOrderForPickup,
   bulk_orders_report: bulkOrders.bulkOrdersReport,

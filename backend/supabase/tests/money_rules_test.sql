@@ -482,16 +482,26 @@ BEGIN
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',true);
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',true);
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',false);
-  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2050,4950,true,'e-web-pay');
   INSERT INTO public.bulk_order_takes(customer_id,id,order_id,line_id,kind,quantity_milliunits,created_by,created_at)
     VALUES(t,'e-web-take','e-b','e-line-b','TAKE',100000,'e-owner',now());
   PERFORM public.pos_bulk_order_archive(t,'e-owner','e-b');
+  -- A faktur in history can still be paid, in parts, but not past its rest.
+  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2000,0,false,'e-web-part');
+  BEGIN
+    PERFORM public.pos_faktur_pay(t,'e-owner','e-b',5001,0,false,'e-web-over');
+    RAISE EXCEPTION 'overpaid';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%balance%' THEN RAISE; END IF;
+  END;
+  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',50,4950,true,'e-web-pay');
+  IF (public.pos_bulk_order_totals(t,'e-b')->>'balance')::bigint <> 0
+    THEN RAISE EXCEPTION 'faktur in history not settled'; END IF;
   IF (SELECT array_agg(a.action||split_part(a.details,'for Customer',2) ORDER BY a.action,a.details)
       FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.action LIKE 'FAKTUR%') IS DISTINCT FROM ARRAY[
-      'FAKTUR_ARCHIVED to history.','FAKTUR_PAYMENT.','FAKTUR_REST_MOVED: 70 Br.',
+      'FAKTUR_ARCHIVED to history.','FAKTUR_PAYMENT.','FAKTUR_PAYMENT.','FAKTUR_REST_MOVED: 70 Br.',
       'FAKTUR_REST_UNDONE: 70 Br.','FAKTUR_REST_UNDONE: 70 Br.']
     OR NOT EXISTS(SELECT 1 FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.user_id='e-owner'
-      AND a.details LIKE 'Paid 70 Br on faktur F-%')
+      AND a.details LIKE 'Paid 50 Br on faktur F-%')
   THEN RAISE EXCEPTION 'C9 web lines wrong: %', (SELECT jsonb_agg(a.action||'|'||a.details) FROM public.pos_audit_logs a WHERE a.customer_id=t); END IF;
   IF public.pos_format_br(-123456705) <> '-1,234,567.05 Br' OR public.pos_format_br(50) <> '0.50 Br' THEN
     RAISE EXCEPTION 'C9 money text wrong'; END IF;

@@ -123,14 +123,33 @@ Restore replaces everything in one transaction:
 **After a restore** the app must be closed and opened again, the device must be
 activated again and everybody signs in again. The app says so.
 
+### Adding a list to a running shop
+
+A restore clears the outbox, so what it brings never leaves that device.
+Settings > Add items and customers
+(`frontend/lib/features/settings/add_from_backup.dart`) reads the same file and
+saves its items, stores, stock, customers and faktur cities through the normal
+repositories instead. They go through the outbox to every device, nothing is
+replaced, and the same file can be used again after it stopped half way.
+
 ### Every day to Google Drive
 
 `frontend/lib/core/backup/drive_backup.dart` puts the same file, compressed, in
-the owner's Google Drive: folder "Wholesale POS backups", once a day while an
-owner is signed in, the newest 30. After a failure it tries again an hour later;
-after a week without a backup the owner gets a message. To restore, download the
-file and pick it in Settings > Restore Data. A restore forgets the connection,
-so connect Drive again.
+the owner's Google Drive: folder "Wholesale POS backups", file
+`wholesale_pos_backup.json.gz`, updated once a day while an owner is signed in.
+Every backup holds the whole shop, so there is one file and not one a day. After
+a failure it tries again an hour later; after a week without a backup the owner
+gets a message. To restore, download the file and pick it in Settings > Restore
+Data. A restore forgets the connection, so connect Drive again.
+
+What keeps a bad backup from replacing the only good one:
+
+- Google swaps the content only when the whole new file has arrived.
+- The id of the file is in the shop's database. A new, emptied or restored
+  device does not have it and starts a second file with the same name, so an
+  empty app never writes over the shop's backup.
+- Google keeps the older versions for about 30 days: right click on the file in
+  Google Drive, then **Manage versions**.
 
 The app can see only the files it made itself. A build without a Google client
 (`docs/DEVELOPMENT.md`) does not show the setting.

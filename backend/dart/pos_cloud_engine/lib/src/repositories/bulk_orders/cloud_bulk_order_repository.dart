@@ -245,6 +245,10 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
   }
 
   @override
+  Future<void> undoPayment(String paymentId, {required String userId}) =>
+      _api.call('faktur_undo_payment', {'payment_id': paymentId}).then((_) {});
+
+  @override
   Future<void> leaveForPickup({
     required String orderId,
     List<String>? lineIds,

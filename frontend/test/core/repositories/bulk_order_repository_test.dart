@@ -619,6 +619,53 @@ void main() {
     expect(moved.itemsTotal, 20000);
   });
 
+  test('a faktur in history is still paid, in parts and up to its rest', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'worker-1');
+    await bulk.leaveForPickup(orderId: 'bo-1', userId: 'worker-1');
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: 1000, bankMinor: 0, full: false, userId: 'owner-1');
+    await bulk.archive('bo-1', userId: 'worker-1');
+    final archivedAt = (await fresh('bo-1')).archivedAt;
+    Future<void> pay(int cash, int bank, {bool full = false, String by = 'owner-1'}) => bulk.payFaktur(
+      orderId: 'bo-1', cashMinor: cash, bankMinor: bank, bankName: 'CBE', full: full, userId: by);
+    await pay(5000, 0);
+    expect((await fresh('bo-1')).balance, 15000);
+    await expectLater(pay(1000, 0, by: 'worker-1'), throwsA(isA<Exception>()));
+    await expectLater(pay(15001, 0), throwsA(isA<Exception>()));
+    await pay(4000, 11000, full: true);
+    final o = await fresh('bo-1');
+    expect((o.balance, o.totals.paid, o.archivedAt), (0, 21000, archivedAt));
+    await expectLater(pay(1, 0), throwsA(isA<Exception>()));
+    // A payment stays a note: the drawer does not move.
+    expect(await db.query('cash_movements'), isEmpty);
+    expect((await db.query('bulk_order_payments', columns: ['shift_id'])).map((r) => r['shift_id']), everyElement(isNull));
+  });
+
+  test('a wrong payment is taken back, also in history, and counts once', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'worker-1');
+    await bulk.leaveForPickup(orderId: 'bo-1', userId: 'worker-1');
+    await bulk.archive('bo-1', userId: 'worker-1');
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: 6000, bankMinor: 15000, bankName: 'CBE', full: true, userId: 'owner-1');
+    final bank = (await fresh('bo-1')).payments.firstWhere((p) => !p.isCash);
+    await expectLater(bulk.undoPayment(bank.id, userId: 'worker-1'), throwsA(isA<Exception>()));
+    await expectLater(bulk.undoPayment('nothing', userId: 'owner-1'), throwsA(isA<Exception>()));
+    await bulk.undoPayment(bank.id, userId: 'owner-1');
+    await bulk.undoPayment(bank.id, userId: 'owner-1');
+    final o = await fresh('bo-1');
+    expect((o.balance, o.totals.paid, o.payments.length), (15000, 6000, 3));
+    expect(o.archivedAt, isNotNull);
+    expect(await db.query('cash_movements'), isEmpty);
+    expect(await db.query('sync_outbox', where: "entity_id = 'undo:${bank.id}'"), hasLength(1));
+    // The right amount can be paid now.
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: 0, bankMinor: 5000, bankName: 'CBE', full: false, userId: 'owner-1');
+    expect((await fresh('bo-1')).balance, 10000);
+    // Money given back for goods can not be taken off a second time.
+    final cash = o.payments.firstWhere((p) => p.isCash);
+    await bulk.cancelLines(orderId: 'bo-1', quantitiesMilliunits: {'line-1': 1000}, refundMethod: 'BANK', userId: 'owner-1');
+    await expectLater(bulk.undoPayment(cash.id, userId: 'owner-1'), throwsA(isA<Exception>()));
+  });
+
   test('a pickups cashier can refund cancelled later goods by bank', () async {
     await db.update('users', {'permissions': jsonEncode(['pickups'])}, where: 'id = ?', whereArgs: ['taker-1']);
     await bulk.save(order: order(), userId: 'worker-1');

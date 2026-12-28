@@ -87,6 +87,7 @@ const OWNER_ONLY = new Set([
   "set_bulk_order_rest_moved",
   "untake_bulk_order_line",
   "faktur_pay",
+  "faktur_undo_payment",
   // Only the owner edits the bulk-order customer list/prices.
   "save_bulk_customer",
   "remove_bulk_customer",

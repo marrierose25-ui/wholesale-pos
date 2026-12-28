@@ -192,6 +192,9 @@ class _FakeBulkRepo implements BulkOrderRepository {
   Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {}
 
   @override
+  Future<void> undoPayment(String paymentId, {required String userId}) async {}
+
+  @override
   Future<String> payFaktur({
     required String orderId,
     required int cashMinor,

@@ -577,10 +577,6 @@ class ReportsScreenState extends State<ReportsScreen> {
     var fakturTotal = 0;
     for (final row in fakturs) {
       fakturTotal += row.itemsTotalMinorUnits;
-      final tender = BulkOrderMath.itemsTender(row.order);
-      cashTotal += tender.cash;
-      bankTotal += tender.bank;
-      loanTotal += tender.loan;
       byDay.add((
         row.order.checkedAt ?? row.order.createdAt,
         row.itemsTotalMinorUnits,
@@ -729,6 +725,7 @@ class ReportsScreenState extends State<ReportsScreen> {
           cash: cashTotal,
           bank: bankTotal,
           credit: loanTotal,
+          faktur: fakturTotal,
         ),
         const SizedBox(height: 12),
         KitCard(
@@ -1257,12 +1254,6 @@ class ReportsScreenState extends State<ReportsScreen> {
       from: range.start,
       to: range.end,
     );
-    int rowBalance(BulkOrderReportRow r) => r.balanceMinorUnits;
-    var unpaidBalance = 0;
-    for (final r in report.rows) {
-      final b = rowBalance(r);
-      if (b > 0) unpaidBalance += b;
-    }
     final rows = <DataListRow>[
       for (final r in report.rows)
         DataListRow(
@@ -1273,7 +1264,6 @@ class ReportsScreenState extends State<ReportsScreen> {
           values: [
             _money(r.itemsTotalMinorUnits),
             _money(r.paidMinorUnits),
-            _money(rowBalance(r)),
           ],
         ),
     ];
@@ -1299,13 +1289,6 @@ class ReportsScreenState extends State<ReportsScreen> {
           tone: StatusTone.green,
         ),
         _KpiSpec(
-          'U',
-          'Unpaid balance',
-          formatMoney(unpaidBalance),
-          tone: StatusTone.amber,
-          valueColor: unpaidBalance > 0 ? AppDesign.amountAmber : null,
-        ),
-        _KpiSpec(
           'W',
           "Workers' price",
           formatMoney(report.workersPaidMinorUnits),
@@ -1328,7 +1311,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       sections: [
         _SectionSpec(
           title: 'Orders',
-          columns: const ['Items', 'Paid', 'Balance'],
+          columns: const ['Items', 'Paid'],
           rows: rows,
           emptyText: 'No fakturs in this period',
         ),
@@ -1917,22 +1900,24 @@ class ReportsScreenState extends State<ReportsScreen> {
   }
 }
 
-/// "How customers paid": one stacked horizontal bar (Cash / Bank / Credit)
-/// with a legend carrying the amounts.
+/// "How customers paid": one stacked horizontal bar (Cash / Bank / Loan of the
+/// normal sales, then the fakturs) with a legend carrying the amounts.
 class _PaymentBarCard extends StatelessWidget {
   final int cash;
   final int bank;
   final int credit;
+  final int faktur;
 
   const _PaymentBarCard({
     required this.cash,
     required this.bank,
     required this.credit,
+    required this.faktur,
   });
 
   @override
   Widget build(BuildContext context) {
-    final total = cash + bank + credit;
+    final total = cash + bank + credit + faktur;
     Widget seg(int amount, Color color) {
       if (amount <= 0 || total <= 0) return const SizedBox.shrink();
       return Expanded(flex: amount, child: Container(color: color));
@@ -1980,6 +1965,7 @@ class _PaymentBarCard extends StatelessWidget {
                         seg(cash, AppDesign.primary),
                         seg(bank, AppDesign.blue),
                         seg(credit, AppDesign.amountAmber),
+                        seg(faktur, AppDesign.chipPurpleText),
                       ],
                     ),
             ),
@@ -1992,6 +1978,7 @@ class _PaymentBarCard extends StatelessWidget {
               legend('Cash', cash, AppDesign.primary),
               legend('Bank', bank, AppDesign.blue),
               legend('Loan', credit, AppDesign.amountAmber),
+              legend('Faktur', faktur, AppDesign.chipPurpleText),
             ],
           ),
         ],

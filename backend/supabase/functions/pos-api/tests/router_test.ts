@@ -750,6 +750,7 @@ Deno.test("bulk order money actions are owner-only", async () => {
   for (
     const action of [
       "faktur_pay",
+      "faktur_undo_payment",
       "set_bulk_order_rest_moved",
       "unrelease_bulk_order",
       "untake_bulk_order_line",
@@ -1096,6 +1097,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "delete_faktur_city",
   "move_bulk_customer",
   "faktur_pay",
+  "faktur_undo_payment",
   "bulk_order_leave_for_pickup",
   // Shop profile
   "get_shop_profile",

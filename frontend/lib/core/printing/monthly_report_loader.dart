@@ -261,17 +261,12 @@ Future<MonthlyReportModel> loadMonthlyReport({
       bulkItemsTotal = report.itemsTotalMinorUnits;
       bulkWorkersPaid = report.workersPaidMinorUnits;
       for (final row in report.rows) {
-        final tender = BulkOrderMath.itemsTender(row.order);
-        cashMinor += tender.cash;
-        bankMinor += tender.bank;
-        creditMinor += tender.loan;
         bulkRows.add(
           MonthlyBulkOrderRow(
             number: row.order.numberLabel,
             customer: row.order.customerName ?? 'Customer',
             itemsTotal: _money(row.itemsTotalMinorUnits),
             paid: _money(row.paidMinorUnits),
-            balance: _money(row.balanceMinorUnits),
           ),
         );
       }

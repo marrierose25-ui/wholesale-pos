@@ -25,6 +25,8 @@ class _Google {
   bool offline = false;
   final folders = <String>[];
   final files = <String, List<int>>{};
+  final trashed = <String>{};
+  bool cutUpload = false;
   final calls = <String>[];
 
   http.Response _json(Object body, [int status = 200]) =>
@@ -66,14 +68,16 @@ class _Google {
           'user': {'emailAddress': 'owner@shop.test'},
         });
       case ('GET', '/drive/v3/files'):
-        final names = r.url.queryParameters['q']!.contains('in parents')
-            ? files.keys.toList().reversed
-            : folders;
         return _json({
           'files': [
-            for (final n in names) {'id': n},
+            for (final n in folders) {'id': n},
           ],
         });
+      case ('GET', final path):
+        final id = path.split('/').last;
+        return files.containsKey(id)
+            ? _json({'trashed': trashed.contains(id)})
+            : _json({}, 404);
       case ('POST', '/drive/v3/files'):
         folders.add('folder');
         return _json({'id': 'folder'});
@@ -83,14 +87,23 @@ class _Google {
         return http.Response(
           '',
           200,
-          headers: {'location': 'https://www.googleapis.com/up/${meta['name']}'},
+          headers: {
+            'location': 'https://www.googleapis.com/up/file${files.length + 1}',
+          },
+        );
+      case ('PATCH', final path):
+        expect(jsonDecode(r.body), isNot(contains('parents')));
+        return http.Response(
+          '',
+          200,
+          headers: {
+            'location': 'https://www.googleapis.com/up/${path.split('/').last}',
+          },
         );
       case ('PUT', final path):
+        if (cutUpload) throw http.ClientException('cut');
         files[path.split('/').last] = r.bodyBytes;
-        return _json({});
-      case ('DELETE', final path):
-        files.remove(path.split('/').last);
-        return http.Response('', 204);
+        return _json({'id': path.split('/').last});
     }
     return _json({}, 404);
   }
@@ -138,8 +151,7 @@ void main() {
     expect(await drive.checkConnect(code), isTrue);
   }
 
-  test('one compressed backup a day, the newest 30 stay, nothing is left on '
-      'the device', () async {
+  test('one file, updated once a day, nothing is left on the device', () async {
     await drive.backUpIfDue('owner');
     expect(google.calls, isEmpty, reason: 'not connected');
 
@@ -151,11 +163,8 @@ void main() {
       now = now.add(const Duration(days: 1));
     }
     expect(google.folders, hasLength(1));
-    expect(google.files, hasLength(30));
-    expect(
-      google.files.keys.last,
-      'wholesale_pos_backup_2027-01-26.json.gz',
-    );
+    expect(google.files, hasLength(1));
+    expect(google.calls.where((c) => c.startsWith('PUT')), hasLength(33));
     expect(dir.listSync(), isEmpty);
     expect(drive.state.value.error, isNull);
   });
@@ -179,6 +188,46 @@ void main() {
       requestingUserId: 'owner',
     );
     expect(await db.query('users', where: "id = 'cash'"), hasLength(1));
+  });
+
+  test('a good backup is never lost', () async {
+    await connect();
+    await drive.backUpNow('owner');
+    final good = google.files['file1'];
+
+    // A cut upload leaves it as it was.
+    google.cutUpload = true;
+    await expectLater(drive.backUpNow('owner'), throwsException);
+    expect(google.files['file1'], same(good));
+    google.cutUpload = false;
+
+    // Connected again: still the same file.
+    await drive.disconnect();
+    google
+      ..revoked = false
+      ..saidYes = false;
+    await connect();
+    await drive.backUpNow('owner');
+    expect(google.files.keys, ['file1']);
+
+    // A new or emptied device does not know the file and makes its own.
+    final kept = google.files['file1'];
+    await LocalDatabase.setSetting(db, 'drive_backup', '');
+    drive = DriveBackup(
+      SqliteLocalDataOps(db),
+      client: MockClient(google.handle),
+      now: () => now,
+    );
+    google.saidYes = false;
+    await connect();
+    await drive.backUpNow('owner');
+    expect(google.files.keys, ['file1', 'file2']);
+    expect(google.files['file1'], same(kept));
+
+    // In the bin at Google: a new file, not one that disappears.
+    google.trashed.add('file2');
+    await drive.backUpNow('owner');
+    expect(google.files.keys, ['file1', 'file2', 'file3']);
   });
 
   test('no line: selling goes on and it tries again after an hour', () async {

@@ -77,7 +77,7 @@ class _DriveBackupTileState extends State<DriveBackupTile> {
       context,
       title: 'Disconnect Google Drive?',
       message:
-          'The daily backup stops. The backups already in Google Drive stay '
+          'The daily backup stops. The file already in Google Drive stays '
           'there.',
       confirmLabel: 'Disconnect',
       danger: true,

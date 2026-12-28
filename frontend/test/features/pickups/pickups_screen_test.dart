@@ -100,6 +100,18 @@ User _user({String role = 'OWNER', List<String> permissions = const []}) => User
   permissions: permissions,
 );
 
+/// A refund window starts with nothing chosen.
+Future<void> _fill(WidgetTester tester, String quantity) async {
+  final box = find.byKey(const ValueKey('pickup_dialog_item-1'));
+  expect(tester.widget<QtyStepper>(find.ancestor(of: box, matching: find.byType(QtyStepper))).controller.text, '0');
+  expect(
+    tester.widget<BusyButton>(find.byKey(const Key('pickup_dialog_confirm'))).onPressed,
+    isNull,
+  );
+  await tester.enterText(box, quantity);
+  await tester.pump();
+}
+
 WaitingPickupOrder _order({int loanMinorUnits = 0, int loanAvailableMinorUnits = 0}) =>
     WaitingPickupOrder(
   saleId: 'sale-1',
@@ -272,6 +284,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pickup_refund')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await _fill(tester, '8');
 
     // Waiting 8000 of 10000 ordered on a 20000 revenue line -> share 16000
     // minor units, shown in the dialog before anything is written.
@@ -303,6 +316,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pickup_refund')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await _fill(tester, '8');
 
     expect(find.text('Cash'), findsWidgets);
     expect(find.text('Bank'), findsOneWidget);
@@ -335,6 +349,7 @@ void main() {
     }
 
     await tap(find.byKey(const Key('pickup_refund')));
+    await _fill(tester, '8');
     await tap(find.byKey(const ValueKey('pickup_refund_BANK')));
     await tap(find.byKey(const Key('pickup_dialog_confirm')));
     expect(repo.lastCancel, isNull);
@@ -355,6 +370,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pickup_refund')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await _fill(tester, '8');
 
     expect(find.text('Off the loan'), findsNothing);
     await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
@@ -378,6 +394,7 @@ void main() {
     await tester.tap(find.byKey(const Key('pickup_refund')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await _fill(tester, '8');
 
     expect(find.text('Off the loan'), findsOneWidget);
     await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));

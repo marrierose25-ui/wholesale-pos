@@ -1671,6 +1671,18 @@ BEGIN
   v_id := v_pay->>'id';
   v_order_id := v_pay->>'order_id';
   v_kind := upper(COALESCE(v_pay->>'kind', ''));
+  -- Taking a payment back copies the payment itself, never what was sent. One
+  -- id for each payment, so undoing it twice counts once.
+  IF v_kind = 'UNDO' THEN
+    SELECT v_pay || jsonb_build_object('method', bp.method, 'bank_name', bp.bank_name,
+        'amount_minor_units', bp.amount_minor_units, 'items_part_minor_units', bp.items_part_minor_units,
+        'workers_part_minor_units', bp.workers_part_minor_units, 'group_id', bp.group_id)
+      INTO v_pay
+      FROM public.bulk_order_payments bp
+     WHERE bp.customer_id = p_customer AND bp.order_id = v_order_id
+       AND bp.kind = 'PAYMENT' AND 'undo:' || bp.id = v_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'This payment was not found.'; END IF;
+  END IF;
   v_method := upper(COALESCE(v_pay->>'method', ''));
   v_amount := COALESCE((v_pay->>'amount_minor_units')::bigint, 0);
   v_items_part := COALESCE((v_pay->>'items_part_minor_units')::bigint, 0);
@@ -1682,7 +1694,7 @@ BEGIN
   IF v_id IS NULL OR v_order_id IS NULL OR v_amount <= 0 THEN
     RAISE EXCEPTION 'Faktur payment payload is incomplete.';
   END IF;
-  IF v_kind NOT IN ('PAYMENT', 'REFUND')
+  IF v_kind NOT IN ('PAYMENT', 'REFUND', 'UNDO')
      OR v_method NOT IN ('CASH', 'BANK') THEN
     RAISE EXCEPTION 'Faktur payment kind or method is invalid.';
   END IF;
@@ -1703,7 +1715,7 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM public.bulk_order_payments WHERE customer_id=p_customer AND id=v_id) THEN RETURN; END IF;
-  IF NOT p_from_sync AND (v_order.archived_at IS NOT NULL OR v_order.rest_moved_at IS NOT NULL) THEN
+  IF NOT p_from_sync AND v_order.rest_moved_at IS NOT NULL THEN
     RAISE EXCEPTION 'This faktur cannot be paid.';
   END IF;
   v_totals := public.pos_bulk_order_totals(p_customer, v_order_id);
@@ -1714,6 +1726,10 @@ BEGIN
     END IF;
     v_items_bal := (v_totals->>'items_total')::bigint
                  - (v_totals->>'items_paid')::bigint;
+  ELSIF v_kind = 'UNDO' THEN
+    IF v_amount > (v_totals->>'paid')::bigint THEN
+      RAISE EXCEPTION 'Money of this payment was given back already.';
+    END IF;
   ELSE
     IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN
       IF v_amount > (v_totals->>'overpaid')::bigint AND
@@ -1771,6 +1787,12 @@ BEGIN
     PERFORM public.pos_faktur_payment_log(
       p_customer, p_actor, v_order_id,
       COALESCE(NULLIF(v_pay->>'group_id', ''), v_id), v_created_at);
+  ELSIF v_kind = 'UNDO' THEN
+    INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details, created_at)
+    VALUES ('f' || v_id, p_customer, p_actor, 'FAKTUR_PAYMENT_UNDONE',
+      'Undid the payment of ' || public.pos_format_br(v_amount) || ' on faktur '
+        || public.pos_faktur_sentence(p_customer, v_order_id) || '.', v_created_at)
+    ON CONFLICT (customer_id, id) DO NOTHING;
   END IF;
 END;
 $$;
@@ -4151,7 +4173,7 @@ DECLARE t jsonb; due bigint; amount bigint := COALESCE(p_cash,0)+COALESCE(p_bank
 BEGIN
   IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
   PERFORM 1 FROM public.bulk_orders WHERE customer_id=p_customer AND id=p_order_id
-    AND status='OPEN' AND archived_at IS NULL AND rest_moved_at IS NULL FOR UPDATE;
+    AND status='OPEN' AND rest_moved_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'This faktur cannot be paid.'; END IF;
   t := public.pos_bulk_order_totals(p_customer,p_order_id);
   due := (t->>'balance')::bigint;
@@ -4171,6 +4193,20 @@ BEGIN
     END IF;
   END LOOP;
   RETURN g;
+END; $$;
+
+CREATE FUNCTION public.pos_faktur_undo_pay(p_customer uuid, p_actor text, p_payment_id text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE v_order text;
+BEGIN
+  IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
+  SELECT order_id INTO v_order FROM public.bulk_order_payments
+   WHERE customer_id=p_customer AND id=p_payment_id AND kind='PAYMENT';
+  IF NOT FOUND THEN RAISE EXCEPTION 'This payment was not found.'; END IF;
+  PERFORM public.pos_bulk_order_pay_core(p_customer,p_actor,jsonb_build_object('bulk_order_payment',
+    jsonb_build_object('id','undo:'||p_payment_id,'order_id',v_order,'kind','UNDO','created_at',now())));
 END; $$;
 
 CREATE FUNCTION public.pos_faktur_payment_log(p_customer uuid, p_actor text, p_order_id text, p_group text, p_at timestamp with time zone) RETURNS void
@@ -7060,7 +7096,7 @@ BEGIN
   -- Takes p_qty of a ቀሪ እቃ line off its lists and returns what it could not.
   -- Goods already given stay on their list.
   FOR v_row IN
-    SELECT pi.id, pi.picklist_id, pi.taken_qty, pi.pickup_milliunits,
+    SELECT pi.id, pi.picklist_id, pi.taken_qty, pi.requested_qty, pi.pickup_milliunits,
            pi.pickup_milliunits
              - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty AS untaken
     FROM public.picklist_items pi
@@ -7074,11 +7110,15 @@ BEGIN
   LOOP
     EXIT WHEN p_qty <= 0;
     v_take := LEAST(v_row.untaken, p_qty);
-    -- A list that was partly given is only closed, never made smaller.
-    CONTINUE WHEN v_row.taken_qty > 0 AND v_take < v_row.untaken;
+    -- What was given must stay what it is, so a list that was partly given
+    -- gets smaller by whole pieces of it only.
+    CONTINUE WHEN v_row.taken_qty > 0 AND v_take < v_row.untaken
+      AND v_take * v_row.requested_qty % v_row.pickup_milliunits <> 0;
     UPDATE public.picklist_items pi SET
       pickup_milliunits = v_row.pickup_milliunits - v_take,
-      requested_qty = CASE WHEN v_row.taken_qty > 0 THEN v_row.taken_qty
+      requested_qty = CASE WHEN v_row.taken_qty > 0 AND v_take = v_row.untaken THEN v_row.taken_qty
+        WHEN v_row.taken_qty > 0
+          THEN v_row.requested_qty - v_take * v_row.requested_qty / v_row.pickup_milliunits
         WHEN v_take < v_row.untaken THEN a.qty ELSE pi.requested_qty END,
       unit = CASE WHEN v_row.taken_qty = 0 AND v_take < v_row.untaken
         THEN a.unit ELSE pi.unit END,
@@ -9870,6 +9910,20 @@ DECLARE
   -- the cloud's own rows while it waited.
   v_all boolean := NEW.apply_status = 'REJECTED' OR NEW.apply_status = OLD.apply_status;
 BEGIN
+  -- Voided, closed, decided or deleted by somebody else before the device heard
+  -- that its own entry arrived.
+  IF v_all THEN
+    v_table := COALESCE(v_table, CASE NEW.entity_type
+      WHEN 'direct_purchase' THEN 'direct_purchases'
+      WHEN 'shift' THEN 'shifts'
+      WHEN 'void_request' THEN 'void_requests'
+    END);
+    IF NEW.entity_type = 'product_image' THEN
+      UPDATE public.product_images SET received_at = now()
+      WHERE customer_id = NEW.customer_id
+        AND NEW.entity_id IN (product_id, image_id, product_id || ':' || image_id);
+    END IF;
+  END IF;
   IF v_table IS NOT NULL THEN
     EXECUTE format('UPDATE public.%I SET received_at = now() WHERE customer_id = $1 AND id = $2', v_table)
       USING NEW.customer_id, NEW.entity_id;
@@ -11235,7 +11289,12 @@ BEGIN
         IF NOT EXISTS (
           SELECT 1 FROM public.bulk_orders o
           WHERE o.customer_id = p_customer AND o.id = bp->>'order_id'
-        ) THEN
+        ) OR (bp->>'kind' = 'UNDO' AND EXISTS (
+          -- The payment it takes back is still waiting itself.
+          SELECT 1 FROM public.sync_mirror m
+          WHERE m.customer_id = p_customer AND m.entity_type = 'bulk_order_payment'
+            AND 'undo:' || m.entity_id = rec.entity_id AND m.apply_status = 'PENDING'
+        )) THEN
           UPDATE public.sync_mirror
           SET apply_error = 'DEFERRED: bulk order has not landed yet.',
               received_at = now()
@@ -14318,7 +14377,7 @@ CREATE TABLE public.bulk_order_payments (
     shift_id text,
     CONSTRAINT bulk_order_payments_amount_minor_units_check CHECK ((amount_minor_units > 0)),
     CONSTRAINT bulk_order_payments_items_part_minor_units_check CHECK ((items_part_minor_units >= 0)),
-    CONSTRAINT bulk_order_payments_kind_check CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text]))),
+    CONSTRAINT bulk_order_payments_kind_check CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text, 'UNDO'::text]))),
     CONSTRAINT bulk_order_payments_method_check CHECK ((method = ANY (ARRAY['CASH'::text, 'BANK'::text]))),
     CONSTRAINT bulk_order_payments_parts_check CHECK ((((items_part_minor_units + workers_part_minor_units) = amount_minor_units) OR ((kind = 'REFUND'::text) AND ((items_part_minor_units + workers_part_minor_units) < amount_minor_units)))),
     CONSTRAINT bulk_order_payments_workers_part_minor_units_check CHECK ((workers_part_minor_units >= 0))

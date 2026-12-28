@@ -127,14 +127,12 @@ class MonthlyBulkOrderRow {
   final String customer;
   final String itemsTotal;
   final String paid;
-  final String balance;
 
   const MonthlyBulkOrderRow({
     required this.number,
     required this.customer,
     required this.itemsTotal,
     required this.paid,
-    required this.balance,
   });
 }
 
@@ -233,6 +231,10 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
           ['Cash sales', MoneyUtils.formatBr(s.cashMinor)],
           ['Bank sales', MoneyUtils.formatBr(s.bankMinor)],
           ['Loan sales', MoneyUtils.formatBr(s.creditMinor)],
+          [
+            'Faktur items total',
+            MoneyUtils.formatBr(s.bulkOrdersItemsTotalMinorUnits),
+          ],
           ['Gross profit', _moneyOrDash(s.grossProfitMinor)],
           ['Given away', MoneyUtils.formatBr(s.giveawayCostMinor)],
           ['Stock loss', MoneyUtils.formatBr(s.stockLossMinor)],
@@ -240,10 +242,6 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
           ['Margin', _margin(s.marginBasisPoints)],
           ['Purchases total', MoneyUtils.formatBr(s.purchasesTotalMinorUnits)],
           ['Faktur count', '${s.bulkOrdersCount}'],
-          [
-            'Faktur items total',
-            MoneyUtils.formatBr(s.bulkOrdersItemsTotalMinorUnits),
-          ],
           [
             "Workers' price collected",
             MoneyUtils.formatBr(s.bulkOrdersWorkersPaidMinorUnits),
@@ -314,10 +312,10 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
     PrintSection(
       heading: 'Faktur',
       table: _table(
-        const ['Number', 'Customer', 'Items total', 'Paid', 'Balance'],
+        const ['Number', 'Customer', 'Items total', 'Paid'],
         [
           for (final row in model.bulkOrders)
-            [row.number, row.customer, row.itemsTotal, row.paid, row.balance],
+            [row.number, row.customer, row.itemsTotal, row.paid],
         ],
       ),
     ),

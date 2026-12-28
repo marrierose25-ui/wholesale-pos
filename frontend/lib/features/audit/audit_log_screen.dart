@@ -153,6 +153,8 @@ String _plainActionLegacy(String action, String details) {
       return 'Cancelled faktur lines$suffix';
     case 'FAKTUR_PAYMENT':
       return 'Faktur payment$suffix';
+    case 'FAKTUR_PAYMENT_UNDONE':
+      return 'Undid faktur payment$suffix';
     case 'FAKTUR_ARCHIVED':
       return 'Saved faktur to history$suffix';
     case 'FAKTUR_REST_MOVED':

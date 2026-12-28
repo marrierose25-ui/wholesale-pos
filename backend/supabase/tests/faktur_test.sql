@@ -700,6 +700,41 @@ BEGIN
                  ->>'items_balance')::bigint = 37600));
 END $$;
 
+-- A payment typed wrong is taken back once, however often it is pressed.
+DO $$
+DECLARE
+  tenant uuid := '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+  v_pay text;
+  v_paid bigint := (public.pos_bulk_order_totals(tenant, 'r5-pay-b')->>'paid')::bigint;
+BEGIN
+  SELECT id INTO v_pay FROM public.bulk_order_payments
+   WHERE customer_id = tenant AND group_id = 'r5-group-1' AND method = 'CASH';
+  PERFORM public.pos_faktur_undo_pay(tenant, 'r5-owner', v_pay);
+  PERFORM public.pos_faktur_undo_pay(tenant, 'r5-owner', v_pay);
+  PERFORM pg_temp.expect_true('C7 undo takes the payment back once',
+    (public.pos_bulk_order_totals(tenant, 'r5-pay-b')->>'paid')::bigint = v_paid - 300000
+    AND (SELECT count(*) FROM public.bulk_order_payments
+          WHERE customer_id = tenant AND id = 'undo:' || v_pay AND shift_id IS NULL) = 1
+    AND (SELECT count(*) FROM public.pos_audit_logs
+          WHERE customer_id = tenant AND action = 'FAKTUR_PAYMENT_UNDONE') = 1);
+  -- What a device sends as the amount does not matter.
+  PERFORM public.pos_faktur_pay(tenant, 'r5-owner', 'r5-pay-b', 300000, 0, false, 'r5-group-2');
+  SELECT id INTO v_pay FROM public.bulk_order_payments
+   WHERE customer_id = tenant AND group_id = 'r5-group-2';
+  PERFORM public.pos_bulk_order_pay_core(tenant, 'r5-owner', jsonb_build_object(
+    'bulk_order_payment', jsonb_build_object('id', 'undo:' || v_pay, 'order_id', 'r5-pay-b',
+      'kind', 'UNDO', 'method', 'BANK', 'amount_minor_units', 1,
+      'items_part_minor_units', 1, 'workers_part_minor_units', 0)), true);
+  PERFORM pg_temp.expect_true('C7 undo copies the payment itself',
+    (public.pos_bulk_order_totals(tenant, 'r5-pay-b')->>'paid')::bigint = v_paid - 300000);
+  PERFORM public.pos_faktur_pay(tenant, 'r5-owner', 'r5-pay-b', 300000, 0, false, 'r5-group-3');
+END $$;
+
+SELECT pg_temp.expect_error('C7 undo of nothing refused',
+  $q$SELECT public.pos_faktur_undo_pay(
+       '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', 'none')$q$,
+  'not found');
+
 SELECT pg_temp.expect_error('C7 overpay refused',
   $q$SELECT public.pos_faktur_pay(
        '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',

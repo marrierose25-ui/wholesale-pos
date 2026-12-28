@@ -1,0 +1,220 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/features/settings/add_from_backup.dart';
+import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
+
+void main() {
+  late Database db;
+  late NativeBackend backend;
+  const at = '2026-12-01T08:00:00.000';
+
+  Map<String, Object?> item(String id, String name, String code) => {
+    'id': id,
+    'name': name,
+    'code': code,
+    'category': 'Others',
+    'unit': 'pcs',
+    'selling_price_minor_units': 5000,
+    'bought_price_minor_units': 4000,
+    'is_active': 1,
+    'created_at': at,
+    'updated_at': at,
+  };
+  Map<String, Object?> stock(String product, int onHand) => {
+    'store_id': 's-file',
+    'product_id': product,
+    'on_hand_milliunits': onHand,
+    'reorder_milliunits': 1000,
+  };
+  final file = <String, Object?>{
+    'version': LocalDatabase.schemaVersion,
+    'stores': [
+      {
+        'id': 's-file',
+        'name': 'Main Store',
+        'pos_direct_deduction': 1,
+        'auto_picklist': 0,
+      },
+    ],
+    'products': [
+      item('p-soap', 'Soap', 'SKU-00001'),
+      item('p-rice', 'RICE ', 'SKU-00002'),
+      item('p-oil', 'Oil', 'SKU-00003'),
+      {...item('p-old', 'Old thing', 'SKU-00004'), 'is_active': 0},
+    ],
+    'store_inventory': [stock('p-soap', 7000), stock('p-rice', 9000)],
+    'pos_customers': [
+      {'id': 'walk-in', 'name': 'Berari'},
+      {'id': 'giveaway', 'name': 'Home/Giveaway'},
+      {'id': 'c-1', 'name': 'Almaz', 'phone': '0911000001'},
+      {'id': 'c-2', 'name': 'Almaz', 'phone': '0911000002'},
+      {'id': 'c-3', 'name': 'Bekele', 'phone': null},
+      {'id': 'c-4', 'name': 'Gone', 'phone': null, 'deleted_at': at},
+    ],
+    'faktur_cities': [
+      {'id': 'city-1', 'name': 'Adama'},
+    ],
+    'bulk_customers': [
+      {'customer_id': 'c-1', 'city_id': 'city-1'},
+      {'customer_id': 'c-3', 'city_id': 'city-1'},
+    ],
+  };
+
+  Future<({int items, int customers})> add([Object? data]) => addFromBackup(
+    backend,
+    gzip.encode(utf8.encode(jsonEncode(data ?? file))),
+    schemaVersion: LocalDatabase.schemaVersion,
+    userId: 'u-owner',
+  );
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    await db.insert('users', {
+      'id': 'u-owner',
+      'username': 'owner',
+      'password_hash': 'x',
+      'salt': 'y',
+      'role': 'OWNER',
+      'created_at': at,
+    });
+    backend = NativeBackend(
+      db: db,
+      deviceId: 'test-device',
+      users: SqfliteUserRepository(db),
+    );
+    // What the shop has already.
+    await backend.inventory!.createProductWithStockMulti(
+      product: Product.fromMap(item('mine', 'Rice', 'SKU-00001')),
+      storeStocks: const [],
+    );
+    await backend.credit.saveCustomer(
+      PosCustomer(id: 'own', name: 'bekele', createdAt: DateTime.now()),
+    );
+    await db.delete('sync_outbox');
+  });
+
+  tearDown(() => db.close());
+
+  test('adds what is missing, keeps the rest and queues it for the others', () async {
+    expect(await add(), (items: 2, customers: 2));
+
+    final products = {
+      for (final p in await backend.products.getAllActive()) p.id: p,
+    };
+    expect(products.keys, unorderedEquals(['mine', 'p-soap', 'p-oil']));
+    // SKU-00001 belongs to the shop's own rice.
+    expect(products['p-soap']!.code, 'SKU-00002');
+    expect(products['p-soap']!.sellingPriceMinorUnits, 5000);
+    final store = (await db.query('stores', where: "name = 'Main Store'"))
+        .single;
+    expect(store['pos_direct_deduction'], 1);
+    final stocks = await db.query(
+      'store_inventory',
+      where: 'store_id = ? AND on_hand_milliunits <> 0',
+      whereArgs: [store['id']],
+    );
+    expect(stocks.single['product_id'], 'p-soap');
+    expect(stocks.single['on_hand_milliunits'], 7000);
+
+    final names = [
+      for (final c in await backend.credit.listCustomers())
+        if (c.id != 'walk-in' && c.id != 'giveaway') c.id,
+    ];
+    expect(names, unorderedEquals(['own', 'c-1', 'c-2']));
+    // The shop's own Bekele goes on the faktur list, not a second one.
+    expect(
+      [for (final b in await backend.bulkOrders.listBulkCustomers()) b.customer.id],
+      unorderedEquals(['own', 'c-1']),
+    );
+
+    final queued = {
+      for (final r in await db.query('sync_outbox')) r['entity_id'],
+    };
+    expect(queued, containsAll(['p-soap', 'p-oil', 'c-1', 'c-2', store['id']]));
+    expect(queued, isNot(contains('mine')));
+  });
+
+  test('the same file again adds nothing', () async {
+    await add();
+    await db.delete('sync_outbox');
+    expect(await add(), (items: 0, customers: 0));
+    expect(await db.query('sync_outbox'), isEmpty);
+  });
+
+  test('another file or another version changes nothing', () async {
+    for (final bad in [
+      'hello',
+      {'version': LocalDatabase.schemaVersion},
+      {...file, 'version': LocalDatabase.schemaVersion + 1},
+    ]) {
+      await expectLater(add(bad), throwsException);
+    }
+    expect(await db.query('sync_outbox'), isEmpty);
+  });
+
+  testWidgets('the owner presses it in Settings and is asked first', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('add_from_backup');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/list.json';
+    File(path).writeAsStringSync(jsonEncode(file));
+    const channel = MethodChannel('plugins.flutter.io/file_selector');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (_) async => [path],
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    Future<void> until(Finder finder) async {
+      for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(finder, findsWidgets);
+    }
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsScreen(
+            currentUser: User(
+              id: 'u-owner',
+              username: 'owner',
+              passwordHash: 'x',
+              salt: 'y',
+              role: 'OWNER',
+            ),
+            backend: backend,
+            isDarkMode: false,
+            onToggleTheme: () {},
+            onLogout: () {},
+          ),
+        ),
+      );
+      final tile = find.byKey(const Key('settings_add_from_file'));
+      await until(tile);
+      await tester.tap(tile);
+      await until(find.text('Add items and customers?'));
+      expect((await backend.products.getAllActive()).length, 1);
+      await tester.tap(find.text('Add'));
+      await until(find.text('2 items · 2 customers'));
+    });
+    expect(tester.takeException(), isNull);
+  });
+}

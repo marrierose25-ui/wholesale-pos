@@ -69,8 +69,11 @@ For big orders that are paid over time.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
-5. **Save to history** when all is given or waits in **ቀሪ እቃ**. A faktur in
-   history takes no more payments.
+5. **Save to history** when all is given or waits in **ቀሪ እቃ**. If the
+   customer still owes, open the faktur from the history and press **Mark paid**,
+   for all of the rest or a part, as often as needed.
+6. A payment typed wrong: the owner presses the arrow next to it on the faktur,
+   also in history, and it is owed again. The Register does not change.
 
 In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
 that had goods left, and what became of them: Waiting, Given or Refunded.
@@ -82,7 +85,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 
 - **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
   to a warehouse, refund them or swap them. **Refund** gives the money back and
-  puts the goods in stock again, for all that is left or only what you choose.
+  puts the goods in stock again. Every amount starts at 0: type what comes back,
+  or press **All items**.
   On a faktur the full value of the goods goes back, or nothing with **No money
   back**, and its sale gets smaller. Cash comes out of the Register, although a
   payment marked on a faktur never goes into it.
@@ -121,7 +125,8 @@ then shows which.
 - **Customers** keeps names, phones and notes.
 - **Reports** shows sales, purchases, inventory, profit, expenses, faktur and
   ቀሪ እቃ for any period, against the one before it. Bought prices and profit are
-  only for the owner and people with the **Costs & profit** tick.
+  only for the owner and people with the **Costs & profit** tick. What a faktur
+  still owes is not in Reports: see and pay it on the faktur, also in history.
 - **Dashboard** is the short version for today.
 
 ## Salesman
@@ -160,7 +165,16 @@ name. **demo** is for practice; its sales do not count.
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password
   from the owner. A backup from another version of the app is refused.
-- **Google Drive backup** (owner): a copy every day.
+- **Add items and customers** (owner): puts the items, stores, stock, customers
+  and faktur cities of a backup file **into** the shop and sends them to all
+  devices. Nothing is replaced, and what the shop has already (same item name,
+  same customer name and phone) is skipped. Photos, users and sales are not
+  taken. Do it on one device only, not on the web.
+- **Google Drive backup** (owner): one file with the whole shop, updated every
+  day. For the shop as it was some days ago, open Google Drive on a computer,
+  right click on the file and choose **Manage versions**; Google keeps them for
+  about 30 days. Connect Drive on one device only: every device that is
+  connected has its own file.
 
 ## When something is wrong
 

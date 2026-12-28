@@ -341,7 +341,9 @@ void main() {
     final list = (await picklists.getPicklists()).single;
     final item = (await picklists.getItems(list.id)).single;
     await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 10)]);
-    await refund(15000);
+    await refund(5000);
+    expect(await lists(), ['10/20 kg 4000 PARTIAL']);
+    await refund(10000);
     expect(await lists(), ['10/10 kg 2000 COMPLETED']);
     expect(await pickups.listWaiting(), isEmpty);
   });

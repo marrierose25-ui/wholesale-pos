@@ -636,6 +636,26 @@ BEGIN
   IF v_new <> now() OR v_new = p.received_at THEN
     RAISE EXCEPTION 'the refused edit did not bring the purchase again';
   END IF;
+  -- The purchase itself, sent again after its answer got lost: a void made
+  -- elsewhere in between must still reach the device that made it.
+  ALTER TABLE public.direct_purchases DISABLE TRIGGER touch_received_at;
+  UPDATE public.direct_purchases SET received_at = now() - interval '1 hour'
+   WHERE customer_id = p.customer_id AND id = p.id;
+  ALTER TABLE public.direct_purchases ENABLE TRIGGER touch_received_at;
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     apply_status, received_at)
+  VALUES (p.customer_id, 'direct_purchase', p.id, 'UPSERT', 'fp-r4',
+    '{}'::jsonb, 'APPLIED', now() - interval '1 hour')
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE
+    SET apply_status = 'APPLIED', received_at = now() - interval '1 hour';
+  UPDATE public.sync_mirror SET received_at = now()
+   WHERE customer_id = p.customer_id AND entity_type = 'direct_purchase'
+     AND entity_id = p.id;
+  IF (SELECT received_at FROM public.direct_purchases
+       WHERE customer_id = p.customer_id AND id = p.id) <> now() THEN
+    RAISE EXCEPTION 'the purchase sent twice was not brought again';
+  END IF;
 END $$;
 
 -- Clean up this suite's tenant so later suites that truncate shared tables

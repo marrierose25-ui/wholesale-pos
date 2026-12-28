@@ -369,11 +369,8 @@ void main() {
         await frames(tester);
         BusyButton confirm() =>
             tester.widget(find.byKey(const Key('faktur_refund_confirm')));
-        await tester.enterText(
-          find.byKey(const ValueKey('faktur_refund_line')),
-          '',
-        );
-        await frames(tester, 3);
+        // Nothing is chosen until the person chooses it.
+        expect(find.text('Money back'), findsOneWidget);
         expect(confirm().onPressed, isNull);
         await tester.enterText(
           find.byKey(const ValueKey('faktur_refund_line')),
@@ -455,6 +452,11 @@ void main() {
       await frames(tester, 60);
       await tester.tap(find.byKey(const Key('faktur_refund')));
       await frames(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '15',
+      );
+      await frames(tester);
       await tester.tap(find.byKey(const ValueKey('pickup_refund_REST')));
       await frames(tester);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
@@ -481,6 +483,11 @@ void main() {
       );
       await openAlmaz(tester);
       await tester.tap(find.byKey(const Key('faktur_refund')));
+      await frames(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '20',
+      );
       await frames(tester);
       // 20 left are worth 1,000. All of it goes back, though only 500 is
       // marked as paid.
