@@ -69,7 +69,8 @@ online.
   stays. **The same faktur:** both changes are kept, but goods are given once.
   The second device that gives them is refused, and an edit or a cancel that
   comes after goods were given can not go below them. A Warehouse list of a
-  ቀሪ እቃ sale never says more was given than the sale does.
+  ቀሪ እቃ sale never says more was given than the sale does. The same payment
+  undone on two devices counts once, with the name and time the server kept.
 - **Void.** An owner may void offline. The device sends it with the owner's
   grant (`owner_void_session`), without asking the password again. If the shop
   decided otherwise meanwhile, the void is undone here and stands in the refused
