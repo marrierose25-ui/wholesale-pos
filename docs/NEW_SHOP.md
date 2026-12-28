@@ -58,3 +58,4 @@ Its devices stop syncing and the browser refuses it. The shop's data stays.
 | Cloud Sync says the device is not activated | **Activate this device** in the same row; nothing on the device is lost |
 | A second device offers to make an owner | Activate it first, then sign in |
 | The browser shows the old version | Close every tab of it and open it again |
+| The app on an iPhone has an old icon, or an empty strip at the bottom | Remove it from the home screen, open the page in Safari, Share, Add to Home Screen |

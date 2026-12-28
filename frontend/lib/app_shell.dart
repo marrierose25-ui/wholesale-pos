@@ -87,6 +87,8 @@ class _PosRootState extends State<PosRoot> {
     );
     return MaterialApp(
       title: 'Wholesale POS',
+      // Tells the web page that the theme changed (web/index.html).
+      color: AppDesign.card,
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_tapGuard],
       builder: (_, child) => TapGuard(child: TypingRoom(child: child)),

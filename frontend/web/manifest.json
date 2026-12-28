@@ -6,7 +6,7 @@
     "background_color": "#0A0E1A",
     "theme_color": "#0A0E1A",
     "description": "Cloud point-of-sale for wholesale tills. Sign in, ring up sales, and track money from any browser.",
-    "orientation": "landscape",
+    "orientation": "any",
     "categories": ["business", "finance", "productivity"],
     "prefer_related_applications": false,
     "icons": [
