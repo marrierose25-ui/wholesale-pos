@@ -1,6 +1,5 @@
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../api/cloud_api_client.dart';
 
@@ -13,9 +12,8 @@ import '../../api/cloud_api_client.dart';
 /// share the same deterministic `wp:pay:<movementId>` key.
 class CloudWorkersPayRepository implements WorkersPayRepository {
   final CloudApiClient _api;
-  final Uuid _uuid;
 
-  CloudWorkersPayRepository(this._api) : _uuid = const Uuid();
+  CloudWorkersPayRepository(this._api);
 
   @override
   Future<int> balance() async {
@@ -76,8 +74,7 @@ class CloudWorkersPayRepository implements WorkersPayRepository {
       'note': ?note,
       // The deterministic PAYOUT key: the server core inserts
       // 'wp:pay:<movementId>' with exactly this id.
-      'movement_id': _uuid.v4(),
-    });
+    }, 'movement_id');
     return (json['id'] as String?) ?? '';
   }
 }

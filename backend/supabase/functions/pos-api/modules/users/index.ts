@@ -1,4 +1,4 @@
-export { listUsers } from "./list_users.ts";
+export { listUsers, me } from "./list_users.ts";
 export {
   createUser,
   deleteUser,

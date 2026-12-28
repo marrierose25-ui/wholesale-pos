@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -62,6 +64,41 @@ class _PrintActionsState extends State<PrintActions> {
   }
 }
 
+/// Opens the print dialog, or the share sheet where that is what prints.
+Future<void> printPdf(
+  BuildContext context,
+  Future<Uint8List> Function() build,
+  String fileName,
+) async {
+  if (!printsFromShareSheet) {
+    await Printing.layoutPdf(onLayout: (_) => build(), name: fileName);
+    return;
+  }
+  final bytes = await build();
+  if (context.mounted) await savePdf(context, bytes, fileName);
+}
+
+/// [savePdfFile], asking for one more press when the browser wants it. False
+/// when the person cancelled.
+Future<bool> savePdf(
+  BuildContext context,
+  Uint8List bytes,
+  String fileName,
+) async {
+  try {
+    return await savePdfFile(bytes, fileName);
+  } on PdfNeedsTap {
+    if (!context.mounted) return false;
+    final open = await confirmAction(
+      context,
+      title: 'The PDF is ready',
+      message: fileName,
+      confirmLabel: 'Open',
+    );
+    return open && await savePdfFile(bytes, fileName);
+  }
+}
+
 /// Sends the document to the system print dialog (Windows / Android /
 /// browser). A failure shows the ✗ card with the plain reason.
 Future<void> printDocument(
@@ -70,12 +107,10 @@ Future<void> printDocument(
   String fileName,
 ) async {
   try {
-    await Printing.layoutPdf(
-      onLayout: (format) async {
-        final doc = await buildDocument();
-        return doc.save();
-      },
-      name: fileName,
+    await printPdf(
+      context,
+      () async => (await buildDocument()).save(),
+      fileName,
     );
   } catch (e) {
     if (context.mounted) {
@@ -98,8 +133,9 @@ Future<void> savePdfDocument(
   try {
     final doc = await buildDocument();
     final bytes = await doc.save();
-    await savePdfFile(bytes, fileName);
-    if (context.mounted) {
+    if (!context.mounted) return;
+    final saved = await savePdf(context, bytes, fileName);
+    if (saved && context.mounted) {
       await showResult(context, ok: true, title: 'PDF saved', detail: fileName);
     }
   } catch (e) {

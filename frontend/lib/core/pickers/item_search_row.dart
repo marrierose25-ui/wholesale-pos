@@ -200,7 +200,10 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
     if (_searching && _results.isEmpty) {
       body = const Padding(
         padding: EdgeInsets.all(16),
-        child: Center(child: CupertinoActivityIndicator()),
+        child: Center(
+          heightFactor: 1,
+          child: CupertinoActivityIndicator(),
+        ),
       );
     } else if (_error != null || _results.isEmpty) {
       body = Padding(
@@ -364,6 +367,9 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
               _submit();
               _focus.requestFocus();
             },
+            // Item names are not dictionary words: no correcting, no contacts.
+            autocorrect: false,
+            enableSuggestions: false,
             textInputAction: TextInputAction.search,
             style: TextStyle(
               color: AppDesign.textStrong,

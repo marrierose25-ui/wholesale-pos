@@ -8,6 +8,7 @@ import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
 import 'core/shell/phone_frame.dart';
 import 'core/shell/typing_room.dart';
+import 'core/shell/missing_data_notice.dart';
 import 'core/shell/refreshable_tab.dart';
 import 'phone_shortcuts.dart';
 import 'core/theme/app_design.dart';
@@ -15,6 +16,7 @@ import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
+import 'core/theme/ui_kit/ui_kit.dart';
 import 'features/inventory/inventory_screen.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/salesman/salesman_screen.dart';
@@ -91,7 +93,16 @@ class _PosRootState extends State<PosRoot> {
       color: AppDesign.card,
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_tapGuard],
-      builder: (_, child) => TapGuard(child: TypingRoom(child: child)),
+      builder: (_, child) {
+        final missing = widget.backend.dataMissing;
+        return TapGuard(
+          child: TypingRoom(
+            child: missing == null || child == null
+                ? child
+                : MissingDataNotice(missing: missing, child: child),
+          ),
+        );
+      },
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -126,6 +137,10 @@ class _AuthGateState extends State<AuthGate> {
   User? _currentUser;
   bool _restoring = true;
 
+  /// The saved sign-in is still good, but the server did not answer.
+  bool _noAnswer = false;
+  bool _refused = false;
+
   @override
   void initState() {
     super.initState();
@@ -154,6 +169,7 @@ class _AuthGateState extends State<AuthGate> {
   /// treat it as signed out so the user lands on the login screen instead of
   /// a shell where every action fails (WEB-03).
   void _onSessionInvalidated() {
+    if (_restoring) _refused = true;
     if (_currentUser == null) return;
     _onLogout();
   }
@@ -167,17 +183,18 @@ class _AuthGateState extends State<AuthGate> {
   /// so an expired/invalid session, a revoked account, or a flaky/offline
   /// network would otherwise throw out of this async body BEFORE `_restoring`
   /// is cleared — leaving the app stuck on an infinite loading spinner after a
-  /// reopen. Any failure (or a hang, via the timeout) falls through to the
-  /// login screen instead. The persisted session is left intact so a later
-  /// launch can retry; a successful login overwrites it with a fresh token.
+  /// reopen. No answer (or a hang, via the timeout) offers to try again: bad
+  /// internet must not ask for the password. A refusal goes to the login screen.
   Future<void> _restoreSession() async {
     User? restored;
+    SessionData? session;
+    _refused = false;
     try {
       final remember = await widget.backend.getSetting(
         SessionStore.rememberKey,
       );
       if (remember != '0') {
-        final session = await widget.backend.session.load();
+        session = await widget.backend.session.load();
         if (session != null) {
           restored = await widget.backend.users
               .getById(session.userId)
@@ -193,7 +210,12 @@ class _AuthGateState extends State<AuthGate> {
         }
       }
     } catch (_) {
-      restored = null;
+      if (!mounted) return;
+      setState(() {
+        _noAnswer = session != null && !_refused;
+        _restoring = false;
+      });
+      return;
     }
     if (!mounted) return;
     setState(() {
@@ -201,6 +223,49 @@ class _AuthGateState extends State<AuthGate> {
       _restoring = false;
     });
   }
+
+  Widget _noAnswerPage() => Scaffold(
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Could not reach the server',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppDesign.textStrong,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Check the internet. You are still signed in.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppDesign.textMuted),
+            ),
+            const SizedBox(height: 20),
+            BusyButton(
+              label: 'Try again',
+              onPressed: () async {
+                setState(() {
+                  _noAnswer = false;
+                  _restoring = true;
+                });
+                await _restoreSession();
+              },
+            ),
+            TextButton(
+              onPressed: () => setState(() => _noAnswer = false),
+              child: const Text('Sign in with a password'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _onLoginSuccess(User user) async {
     setState(() => _currentUser = user);
@@ -226,6 +291,7 @@ class _AuthGateState extends State<AuthGate> {
     if (_restoring) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    if (_noAnswer) return _noAnswerPage();
     // Web must capture the shop's activation code (its tenant identity) before
     // any login attempt; native tills are already licensed when we get here.
     if (!widget.backend.isProvisioned) {
@@ -351,6 +417,7 @@ class MainScaffoldState extends State<MainScaffold> {
   /// account can not see is ignored.
   void _loadScreen(int index) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
+    widget.backend.startPage();
     final key = _navFeatureKeys[index];
     if (key == 'pos') {
       _salesKey.currentState?.refresh();

@@ -8,9 +8,11 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test` | **1,759 passed, 2 skipped, 0 failed** |
+| Flutter suite | `flutter test` | **1,768 passed, 2 skipped, 0 failed** |
+| Numbers in a real browser | `flutter test --platform chrome` on quantity box, money, amounts and dates | **27 passed, 0 failed** |
+| Web app with answers cut on purpose | the release build in Chromium, phone and 1280 wide, on the real `pos-api` and a local database | each sale, faktur, payment and item counted once; every page opened as owner and worker without an error |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **94**, pos_contracts **1** passed |
-| Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **192 passed, 0 failed** |
+| Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **193 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
 | Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,089 break-in tries, 0 got through |
 | Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 44 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
@@ -39,6 +41,6 @@ The tables are the same, so these still say what to expect.
 
 - A live or staging server: `20261226000000_schema.sql` and the functions are
   not applied anywhere.
-- The browser version on a real iPhone after the full screen change; it was seen
+- The browser version on a real iPhone (full screen, typing, printing); it was seen
   in Chromium at iPhone sizes only.
 - A real tablet, a receipt printer, a real Google account for the Drive backup.

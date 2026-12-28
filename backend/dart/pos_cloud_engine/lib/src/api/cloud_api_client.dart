@@ -47,8 +47,22 @@ class CloudApiClient {
   /// caller string-matches error messages (WEB-03).
   void Function()? onSessionInvalid;
 
+  /// Actions whose last request got no answer: what they would show is old or
+  /// missing. [onMissing] tells the shell when there are some and when not.
+  final _missing = <String>{};
+  var _missingBefore = const <String>{};
+  void Function(bool missing)? onMissing;
+
+  /// Another page loads now. What the page before could not read is dropped
+  /// with the first answer, so the notice does not blink while there is none.
+  void startPage() => _missingBefore = {..._missing};
+
+  /// The wait before a dropped request is sent a second time.
+  final Duration retryDelay;
+
   CloudApiClient({
     String? url,
+    this.retryDelay = const Duration(seconds: 1),
     http.Client? client,
     this.activationCode = '',
     this.deviceId = '',
@@ -107,9 +121,14 @@ class CloudApiClient {
   }
 
   /// Performs one `pos-api` action and returns the decoded body on success.
+  ///
+  /// [newId] names the body field that carries the id of what this press
+  /// makes. The id is made here and kept while the answer is missing, so the
+  /// same press again makes nothing twice. It comes back under the same name.
   Future<Map<String, dynamic>> call(
     String action, [
     Map<String, dynamic>? body,
+    String? newId,
   ]) async {
     if (!isConfigured) {
       throw CloudApiException(
@@ -122,34 +141,65 @@ class CloudApiClient {
     // supplied one (an explicit body device_id always wins). Harmless on the
     // unauthenticated calls, which ignore it.
     if (deviceId.isNotEmpty) payload['device_id'] ??= deviceId;
-    final press = _countsOnce.contains(action) ? jsonEncode(payload) : null;
+    final keyField = newId ?? 'request_key';
+    final press = newId != null || _countsOnce.contains(action)
+        ? jsonEncode(payload)
+        : null;
     if (press != null) {
       // After ten minutes the same amount again is meant as a second one.
       _unanswered.removeWhere(
         (_, e) => DateTime.now().difference(e.$2).inMinutes >= 10,
       );
-      payload['request_key'] = _unanswered[press]?.$1 ?? const Uuid().v4();
+      payload[keyField] = _unanswered[press]?.$1 ?? const Uuid().v4();
     }
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (token != null && token!.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
     }
-    final http.Response res;
+    final sent = jsonEncode(_withZone(payload));
+    Future<http.Response> send() => _client
+        .post(Uri.parse(url), headers: headers, body: sent)
+        .timeout(const Duration(seconds: 20));
+    http.Response res;
+    var resent = false;
     try {
-      res = await _client
-          .post(Uri.parse(url), headers: headers, body: jsonEncode(_withZone(payload)))
-          .timeout(const Duration(seconds: 20));
+      try {
+        res = await send();
+      } on http.ClientException {
+        // An iPhone drops the first request after the app was in the
+        // background, and shop internet blinks. The very same request again
+        // is safe: what it makes carries its own id, and a change that was
+        // already made is refused (see `resent` below).
+        resent = true;
+        await Future<void>.delayed(retryDelay);
+        res = await send();
+      }
     } catch (_) {
       // A timeout or a dropped connection: the server may or may not have
       // acted on the request. Callers that write must check before retrying
       // (WEB-01); everyone else can treat it as any other failure.
       if (press != null) {
         _unanswered[press] = (
-          payload['request_key'] as String,
+          payload[keyField] as String,
           _unanswered[press]?.$2 ?? DateTime.now(),
         );
       }
-      throw CloudApiTimeoutException();
+      if (isSignedIn) {
+        _missing.add(action);
+        onMissing?.call(true);
+      }
+      throw CloudApiTimeoutException(
+        press == null
+            ? null
+            : 'No answer from the server. Press again, it counts only once.',
+      );
+    }
+    if (_missing.isNotEmpty) {
+      _missing
+        ..remove(action)
+        ..removeAll(_missingBefore);
+      _missingBefore = const {};
+      onMissing?.call(_missing.isNotEmpty);
     }
     if (press != null && res.statusCode != 425) _unanswered.remove(press);
     final dynamic decoded;
@@ -161,9 +211,18 @@ class CloudApiClient {
     if (decoded is! Map<String, dynamic>) {
       throw CloudApiException('Unexpected response from server.');
     }
-    if (decoded['ok'] == true) return decoded;
+    if (decoded['ok'] == true) {
+      if (newId != null) decoded[newId] ??= payload[newId];
+      return decoded;
+    }
+    final reason = (decoded['error'] as String?) ?? 'Request failed.';
     final error = CloudApiException(
-      (decoded['error'] as String?) ?? 'Request failed.',
+      // The first request may have done it, and then the second is refused.
+      resent && press == null && decoded['error'] is String &&
+              res.statusCode != 401 && res.statusCode != 403
+          ? '$reason The internet was cut for a moment, so it may already be '
+                'saved. Refresh and look.'
+          : reason,
       statusCode: res.statusCode,
       response: decoded,
     );
@@ -217,7 +276,8 @@ class CloudApiException implements Exception {
 /// unknown: the server may have committed it. A subclass so every existing
 /// `on CloudApiException` still catches it (WEB-01).
 class CloudApiTimeoutException extends CloudApiException {
-  CloudApiTimeoutException() : super('Could not reach the server.');
+  CloudApiTimeoutException([String? message])
+    : super(message ?? 'Could not reach the server.');
 }
 
 /// Serializes an instant for a `timestamptz` parameter as UTC ISO-8601.

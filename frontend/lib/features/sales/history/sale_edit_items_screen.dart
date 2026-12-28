@@ -565,7 +565,6 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
           unit: r.product.unitOptionCount <= 1 ? null : unitSelect,
           qty: QtyStepper(
             controller: r.qty,
-            max: 1 << 40,
             hint: '0',
             fieldWidth: 110,
             autofocus: text.isEmpty,

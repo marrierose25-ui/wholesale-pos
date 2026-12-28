@@ -537,11 +537,13 @@ void main() {
         final repo = serverThatDrops(booked: booked, actions: actions);
 
         await repo.saveSale(webSale('s-web'));
-        // A retry of the same draft is answered as a duplicate.
+        // The dropped request is sent once more, and the server answers that
+        // it has the sale. So is a retry of the same draft.
+        expect(actions, ['insert_sale', 'insert_sale']);
         await repo.saveSale(webSale('s-web'));
 
         expect(booked, {'s-web'});
-        expect(actions, ['insert_sale', 'get_sale', 'insert_sale']);
+        expect(actions, ['insert_sale', 'insert_sale', 'insert_sale']);
       },
     );
 
@@ -565,7 +567,7 @@ void main() {
         throwsA(isA<CloudApiTimeoutException>()),
       );
       expect(booked, isEmpty);
-      expect(actions, ['insert_sale', 'get_sale']);
+      expect(actions, ['insert_sale', 'insert_sale', 'get_sale']);
     });
 
     test('the same press after a lost answer carries the same key', () async {
@@ -589,8 +591,120 @@ void main() {
       await press(100);
       await press(100);
       expect(keys, everyElement(isNotNull));
-      expect(keys[2], keys[0], reason: 'pressed again');
-      expect({keys[0], keys[1], keys[3]}, hasLength(3), reason: 'new ones');
+      expect(keys[1], keys[0], reason: 'sent again by itself');
+      expect(keys[3], keys[0], reason: 'pressed again');
+      expect({keys[0], keys[2], keys[4]}, hasLength(3), reason: 'new ones');
+    });
+
+    group('no answer from the server', () {
+      late List<Map<String, dynamic>> sent;
+      late Set<int> lost;
+      late http.Response Function() reply;
+      late CloudApiClient api;
+      final missing = <bool>[];
+
+      setUp(() {
+        sent = [];
+        lost = {};
+        missing.clear();
+        reply = () => http.Response('{"ok":true}', 200);
+        api = CloudApiClient(
+          url: 'https://example.invalid/pos-api',
+          retryDelay: Duration.zero,
+          client: MockClient((req) async {
+            sent.add(jsonDecode(req.body) as Map<String, dynamic>);
+            if (lost.contains(sent.length)) {
+              throw http.ClientException('connection reset');
+            }
+            return reply();
+          }),
+        )..token = 't';
+        api.onMissing = missing.add;
+      });
+
+      test('an id made here stays the same until it is answered', () async {
+        lost = {1, 2};
+        await expectLater(
+          api.call('pay_workers', {'amount': 5}, 'movement_id'),
+          throwsA(
+            isA<CloudApiTimeoutException>().having(
+              (e) => e.message,
+              'message',
+              contains('it counts only once'),
+            ),
+          ),
+        );
+        final json = await api.call('pay_workers', {
+          'amount': 5,
+        }, 'movement_id');
+        await api.call('pay_workers', {'amount': 5}, 'movement_id');
+        final ids = [for (final b in sent) b['movement_id']];
+        expect(ids.sublist(0, 3).toSet(), hasLength(1));
+        expect(json['movement_id'], ids.first);
+        expect(ids[3], isNot(ids.first), reason: 'a new payment');
+      });
+
+      test('a change refused on the second try may already be saved', () async {
+        lost = {1};
+        reply = () => http.Response('{"ok":false,"error":"Changed."}', 400);
+        final maybeSaved = isA<CloudApiException>().having(
+          (e) => e.message,
+          'message',
+          allOf(startsWith('Changed.'), contains('may already be saved')),
+        );
+        await expectLater(api.call('edit_sale'), throwsA(maybeSaved));
+        await expectLater(
+          api.call('edit_sale'),
+          throwsA(
+            isA<CloudApiException>().having(
+              (e) => e.message,
+              'message',
+              'Changed.',
+            ),
+          ),
+        );
+      });
+
+      test('the shell hears what is missing until it is read', () async {
+        lost = {1, 2};
+        await expectLater(api.call('list_bulk_orders'), throwsException);
+        expect(missing.last, isTrue);
+        await api.call('list_stores');
+        expect(missing.last, isTrue, reason: 'the fakturs are still missing');
+        await api.call('list_bulk_orders');
+        expect(missing.last, isFalse);
+
+        lost = {5, 6};
+        await expectLater(api.call('list_bulk_orders'), throwsException);
+        api.startPage();
+        expect(missing.last, isTrue, reason: 'no answer yet');
+        await api.call('list_stores');
+        expect(missing.last, isFalse, reason: 'another page');
+      });
+    });
+
+    test('a worker who may not read the users still knows itself', () async {
+      Map<String, dynamic> row(String id) => {
+        'id': id,
+        'username': '0912345678',
+        'role': 'CASHIER',
+        'active': true,
+        'permissions': ['pos'],
+      };
+      final refused = http.Response(
+        '{"ok":false,"error":"Not permitted for this account."}',
+        403,
+      );
+      final rec = _Recorder()
+        ..reply = (body) => body['action'] == 'me'
+            ? http.Response(jsonEncode({'ok': true, 'user': row('w1')}), 200)
+            : refused;
+      final users = CloudUserRepository(_clientWith(rec));
+      expect((await users.getById('w1'))!.permissions, ['pos']);
+      expect(await users.getById('other'), isNull);
+      // A server from before `me`: unknown, so the login screen.
+      rec.reply = (_) => refused;
+      expect(await users.getById('w1'), isNull);
     });
 
     test('a server refusal is shown, with no lookup (WEB-01)', () async {

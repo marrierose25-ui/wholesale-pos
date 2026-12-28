@@ -280,7 +280,7 @@ class PickupsScreenState extends State<PickupsScreen>
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'ቀሪ እቃ',
-        showBack: Navigator.of(context).canPop(),
+        showBack: openedOverAPage(context),
         chips: [
           if (!_loading)
             StatusChip(

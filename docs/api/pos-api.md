@@ -254,6 +254,7 @@ collect-later sale and lists made by hand stay free to change.
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
+| `me` | POST | any signed-in account | `user`: the signed-in account itself; a reopened browser asks this |
 | `list_users` | POST | USERS | Tenant users |
 | `create_user` | POST | OWNER_ONLY | Add staff member |
 | `set_user_permissions` | POST | OWNER_ONLY | Toggle feature access |

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +20,11 @@ class _FakeBackend extends AppBackend {
 
   @override
   Listenable? get sessionInvalidated => invalidated;
+
+  final ValueNotifier<bool> missing = ValueNotifier<bool>(false);
+
+  @override
+  ValueListenable<bool>? get dataMissing => missing;
 
   @override
   ProductRepository get products => _StubProducts();
@@ -76,12 +82,14 @@ class _FakeBackend extends AppBackend {
 
 class _FakeUsers implements UserRepository {
   final Map<String, User> byId = {};
+  bool offline = false;
 
   @override
   Future<bool> hasUsers() async => true;
 
   @override
-  Future<User?> getById(String id) async => byId[id];
+  Future<User?> getById(String id) async =>
+      offline ? throw Exception('Could not reach the server.') : byId[id];
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -296,5 +304,59 @@ void main() {
 
     expect(find.text('Sign in'), findsWidgets);
     expect(await backend.session.load(), isNull);
+  });
+
+  testWidgets('bad internet at reopening asks to try again, not to sign in', (
+    tester,
+  ) async {
+    final backend = _FakeBackend();
+    backend._users
+      ..offline = true
+      ..byId['staff-1'] = User(
+        id: 'staff-1',
+        username: 'sam',
+        passwordHash: 'h',
+        salt: 's',
+        role: 'CASHIER',
+        permissions: const [],
+      );
+    await backend.session.save(
+      SessionData.create('staff-1', lifetime: SessionStore.defaultLifetime),
+    );
+
+    await tester.pumpWidget(PosRoot(backend: backend, initialDarkMode: false));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not reach the server'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not reach the server'), findsOneWidget);
+
+    backend._users.offline = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsWidgets);
+    expect(find.text('Sign in'), findsNothing);
+  });
+
+  testWidgets('missing data is said over the page and goes away again', (
+    tester,
+  ) async {
+    final backend = _FakeBackend();
+    backend.settings[SessionStore.rememberKey] = '0';
+    await tester.pumpWidget(PosRoot(backend: backend, initialDarkMode: false));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '0912');
+
+    const notice = Key('missing_data_notice');
+    expect(find.byKey(notice), findsNothing);
+    backend.missing.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byKey(notice), findsOneWidget);
+    expect(find.text('0912'), findsOneWidget, reason: 'the page is kept');
+    backend.missing.value = false;
+    await tester.pumpAndSettle();
+    expect(find.byKey(notice), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

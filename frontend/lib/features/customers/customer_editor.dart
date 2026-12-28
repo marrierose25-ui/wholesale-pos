@@ -45,7 +45,9 @@ class _CustomerEditorDialog extends StatefulWidget {
 }
 
 class _CustomerEditorDialogState extends State<_CustomerEditorDialog> {
-  static const _uuid = Uuid();
+  /// One id for every press: a save whose answer got lost must not add the
+  /// customer twice.
+  final String _newId = const Uuid().v4();
   late final _name = TextEditingController(text: widget.existing?.name ?? '');
   late final _phone = TextEditingController(
     text: widget.existing?.phone ?? '',
@@ -97,7 +99,7 @@ class _CustomerEditorDialogState extends State<_CustomerEditorDialog> {
     try {
       await widget.credit.saveCustomer(
         PosCustomer(
-          id: existing?.id ?? _uuid.v4(),
+          id: existing?.id ?? _newId,
           name: name,
           phone: phone.isEmpty ? null : phone,
           notes: notes.isEmpty ? null : notes,

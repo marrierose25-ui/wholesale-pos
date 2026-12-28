@@ -276,7 +276,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Users',
-        showBack: Navigator.of(context).canPop(),
+        showBack: openedOverAPage(context),
         actions: [
           if (!isPhone(context)) mainButton,
           RefreshButton(onRefresh: _loadUsers),

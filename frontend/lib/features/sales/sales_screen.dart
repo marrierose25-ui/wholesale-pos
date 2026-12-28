@@ -1588,7 +1588,6 @@ class SalesScreenState extends State<SalesScreen> {
             ? null
             : QtyStepper(
                 controller: row.quantity,
-                max: 1 << 40,
                 hint: '0',
                 fieldWidth: 110,
                 autofocus: qty.isEmpty && !noUnit,
@@ -1668,7 +1667,6 @@ class SalesScreenState extends State<SalesScreen> {
             children: [
               QtyStepper(
                 controller: row.quantity,
-                max: 1 << 40,
                 hint: '0',
                 onChanged: (_) => setState(() {}),
               ),

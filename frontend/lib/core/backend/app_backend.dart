@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:pos_contracts/pos_contracts.dart' as pos_contracts;
 import 'package:pos_core/pos_core.dart';
@@ -53,6 +54,13 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   /// valid (WEB-03). The shell listens and returns to the login screen. Null
   /// for backends whose sessions are local (native tills).
   Listenable? get sessionInvalidated => null;
+
+  /// True while something could not be read from the server, so the numbers
+  /// on the page may be old or missing. Null where data is local (native).
+  ValueListenable<bool>? get dataMissing => null;
+
+  /// The shell opens or reloads a page; see [dataMissing].
+  void startPage() {}
 
   /// Whether this backend remembers a shop code that the operator can ask it
   /// to forget (web on a shared computer). Native tills are licensed devices

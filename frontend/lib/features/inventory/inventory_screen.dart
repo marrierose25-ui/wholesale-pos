@@ -651,7 +651,7 @@ class InventoryScreenState extends State<InventoryScreen>
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Inventory',
-        showBack: Navigator.of(context).canPop(),
+        showBack: openedOverAPage(context),
         chips: [
           if (_showInactive)
             const StatusChip('Inactive items', tone: StatusTone.amber),

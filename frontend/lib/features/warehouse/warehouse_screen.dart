@@ -735,7 +735,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Warehouse',
-        showBack: Navigator.of(context).canPop(),
+        showBack: openedOverAPage(context),
         chips: [
           if (!_loading && _viewMode == 0)
             StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),

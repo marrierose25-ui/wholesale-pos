@@ -15,6 +15,7 @@ flutter run -d windows --dart-define=WHOLESALE_POS_DEV_UNLICENSED=true
 ```bash
 flutter analyze --fatal-infos
 flutter test                                    # about 10 minutes
+flutter test --platform chrome test/core/theme/qty_stepper_test.dart test/core/money_edges_test.dart   # the numbers in a real browser
 flutter build web --release -t lib/main_web.dart
 flutter build windows --release                 # when native code changed
 (cd ../backend/dart/<package> && dart analyze && dart test)

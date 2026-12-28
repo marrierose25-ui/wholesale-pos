@@ -143,6 +143,30 @@ jobs:
           backend/supabase/functions/pos-api/tests/
           backend/supabase/functions/sync/tests/
 
+  # Whole numbers work differently in a browser: money and quantities are
+  # tested there too. On Linux, because Flutter's browser tests hang on the
+  # Windows runner.
+  browser-numbers:
+    name: Numbers in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: >-
+          flutter test --platform chrome
+          test/core/theme/qty_stepper_test.dart
+          test/core/money_edges_test.dart
+          test/core/utils/money_utils_test.dart
+          test/core/utils/date_range_test.dart
+
   # Android brings its own SQLite, which the tests on a computer do not use.
   android-database:
     name: android-database (Android 14)

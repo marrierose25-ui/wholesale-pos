@@ -94,16 +94,13 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
     // The revision id is generated HERE (device-side) and is the server's
     // idempotent-replay key: a retry after a lost response replays the same
     // revision instead of applying the edit twice.
-    final revisionId = _uuid.v4();
     await _api.call('edit_purchase', {
-      'revision_id': revisionId,
       'purchase_id': purchaseId,
       'revision_no': expectedEditCount + 1,
       'store_id': ?storeId,
       'notes': ?notes,
-      'created_at': DateTime.now().toUtc().toIso8601String(),
       'lines': [for (final l in lines) l.toJson()],
-    });
+    }, 'revision_id');
     // The core committed everything in one transaction; re-read the
     // purchase so the caller gets the post-edit aggregate.
     final updated = await getPurchase(purchaseId);
@@ -153,9 +150,8 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
     required String userId,
   }) => _api.call('request_purchase_void', {
     'purchase_id': purchaseId,
-    'request_id': _uuid.v4(),
     'reason': reason,
-  });
+  }, 'request_id');
 
   @override
   Future<void> voidPurchase(

@@ -14,6 +14,7 @@ import '../../helpers/sale_fixtures.dart';
 class _FakeBulk implements BulkOrderRepository {
   List<BulkOrder> orders = [];
   BulkOrder? saved;
+  bool loseAnswer = false;
   String? lastGroup;
   bool throwRefundOnCancel = false;
   final List<String?> cancelRefundMethods = [];
@@ -36,6 +37,10 @@ class _FakeBulk implements BulkOrderRepository {
     String? bankName,
   }) async {
     saved = order;
+    if (loseAnswer) {
+      loseAnswer = false;
+      throw Exception('Could not reach the server.');
+    }
   }
 
   @override
@@ -395,6 +400,25 @@ void main() {
     expect(find.text('935,000'), findsWidgets);
     expect(find.text('2,600'), findsWidgets);
     expect(find.textContaining('937,600'), findsWidgets);
+
+    // The answer gets lost and Create is pressed again: the same faktur and
+    // the same lines, not a second one.
+    repo.loseAnswer = true;
+    await tester.tap(find.byKey(const Key('bulk_save')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final first = repo.saved!;
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    repo.saved = null;
+    await tester.tap(find.byKey(const Key('bulk_save')));
+    await tester.pump();
+    expect(repo.saved!.id, first.id);
+    expect(
+      [for (final l in repo.saved!.lines) l.id],
+      [for (final l in first.lines) l.id],
+    );
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('a new faktur on a phone has the front balance and Discount', (
