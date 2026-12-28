@@ -9910,6 +9910,20 @@ DECLARE
   -- the cloud's own rows while it waited.
   v_all boolean := NEW.apply_status = 'REJECTED' OR NEW.apply_status = OLD.apply_status;
 BEGIN
+  -- Voided, closed, decided or deleted by somebody else before the device heard
+  -- that its own entry arrived.
+  IF v_all THEN
+    v_table := COALESCE(v_table, CASE NEW.entity_type
+      WHEN 'direct_purchase' THEN 'direct_purchases'
+      WHEN 'shift' THEN 'shifts'
+      WHEN 'void_request' THEN 'void_requests'
+    END);
+    IF NEW.entity_type = 'product_image' THEN
+      UPDATE public.product_images SET received_at = now()
+      WHERE customer_id = NEW.customer_id
+        AND NEW.entity_id IN (product_id, image_id, product_id || ':' || image_id);
+    END IF;
+  END IF;
   IF v_table IS NOT NULL THEN
     EXECUTE format('UPDATE public.%I SET received_at = now() WHERE customer_id = $1 AND id = $2', v_table)
       USING NEW.customer_id, NEW.entity_id;

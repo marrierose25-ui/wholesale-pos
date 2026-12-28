@@ -13,7 +13,7 @@ git history has the older ones.
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **192 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
 | Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,089 break-in tries, 0 got through |
-| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 41 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 44 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
 | Random presses | `whole_app_test.dart` in the test engine, 320x640, 360x740, 412x915 and 1366x768, turned with and without keyboard | 4 runs of 500 presses passed |
 | Turning the phone | random presses on the Transfer page, turned about every fifth press, with the keyboard and the copy menu | 21 runs, about 7,700 presses: no error of the app; one 0.4 pixel overflow inside Flutter's own date window |
 | Web build | `flutter build web --release -t lib/main_web.dart` | built |
