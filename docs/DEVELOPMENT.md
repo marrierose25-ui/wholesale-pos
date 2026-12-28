@@ -35,7 +35,7 @@ database new and **erase it**. Never point them at a real project.
 
 CI (`.github/workflows/ci.yml`) runs all of this and also:
 
-- the device database on Android 7 and 14, and the whole app on Windows with
+- the device database on Android 14, and the whole app on Windows with
   random presses;
 - an update of the Android app with data in it, and the app killed again and
   again while it sells (`integration_test/upgrade/`);

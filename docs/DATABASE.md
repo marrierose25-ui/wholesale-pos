@@ -96,8 +96,8 @@ A phone uses the SQLite that came with it: 3.9 on Android 7, 3.22 on Android 10,
 3.32 on Android 13. So the SQL uses no `ON CONFLICT ... DO UPDATE`,
 `UPDATE ... FROM`, `RETURNING`, `DROP COLUMN`, window or json functions.
 `old_android_sql_test.dart` looks for them. Android 7 also refuses `LOWER()` in
-an index, so names use `COLLATE NOCASE`. CI runs the real database on Android 7
-and 14.
+an index, so names use `COLLATE NOCASE`. CI runs the real database on Android
+14; on Android 7 nobody tries it any more.
 
 ## Backup and restore
 
