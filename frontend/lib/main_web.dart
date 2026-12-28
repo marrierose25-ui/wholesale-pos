@@ -18,6 +18,7 @@ import 'app_shell.dart';
 import 'core/backend/app_backend.dart';
 import 'core/backend/cloud_backend.dart';
 import 'core/backend/web_local_storage.dart';
+import 'core/shell/web_screen_edges.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,5 +29,9 @@ void main() {
   // browser so there is no flash on reload.
   final theme = webRead('pos.setting.${AppBackend.themeSettingKey}');
 
-  runApp(PosRoot(backend: backend, initialDarkMode: theme != 'light'));
+  runApp(
+    WebScreenEdges(
+      child: PosRoot(backend: backend, initialDarkMode: theme != 'light'),
+    ),
+  );
 }

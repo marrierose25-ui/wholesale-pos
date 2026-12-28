@@ -1295,12 +1295,24 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           const SizedBox(width: 10),
           SizedBox(
             width: 90,
-            child: TextField(
-              controller: controller,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+            // Typing replaces the expected number instead of joining it.
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onFocusChange: (focused) {
+                if (!focused) return;
+                controller.selection = TextSelection(
+                  baseOffset: 0,
+                  extentOffset: controller.text.length,
+                );
+              },
+              child: TextField(
+                controller: controller,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: _inputDecoration('counted'),
               ),
-              decoration: _inputDecoration('counted'),
             ),
           ),
           if (item.product.unitOptionCount > 1) ...[

@@ -599,6 +599,25 @@ void main() {
     expect(ops.transfers, 0);
   });
 
+  testWidgets('a tapped count is selected, so typing replaces it', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    await tester.pumpWidget(_wrap(FakeStockOpsRepo(), inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+    await _pickAppDropdown(tester, 0, 'Main');
+
+    final count = find.widgetWithText(TextField, 'counted').first;
+    await tester.tap(count);
+    await tester.pumpAndSettle();
+    final typed = tester.widget<TextField>(count).controller!;
+    expect(typed.text, isNotEmpty);
+    expect(typed.selection.start, 0);
+    expect(typed.selection.end, typed.text.length);
+  });
+
   testWidgets('stocktake start → review → confirm lifecycle', (tester) async {
     bigScreen(tester);
     final ops = FakeStockOpsRepo();

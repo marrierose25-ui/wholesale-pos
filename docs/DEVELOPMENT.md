@@ -35,7 +35,7 @@ database new and **erase it**. Never point them at a real project.
 
 CI (`.github/workflows/ci.yml`) runs all of this and also:
 
-- the device database on Android 7 and 14, and the whole app on Windows with
+- the device database on Android 14, and the whole app on Windows with
   random presses;
 - an update of the Android app with data in it, and the app killed again and
   again while it sells (`integration_test/upgrade/`);
@@ -93,6 +93,12 @@ powershell -File tools\build_release.ps1 apk
 powershell -File tools\build_release.ps1 web
 powershell -File tools\deploy_web.ps1            # build the browser version and publish it
 ```
+
+`web/index.html` makes the browser version look like an app on a phone: no zoom
+on text boxes, the page up to the screen's edges, the status bar in the colour
+of the page header. An iPhone reads the icon and the status bar style only when
+the icon is added to the home screen: after a change of these, remove the icon
+and add it again.
 
 It refuses to leave a `license.key`, a database or signing files in the output.
 A Windows folder must contain `msvcp140.dll`, `vcruntime140.dll` and

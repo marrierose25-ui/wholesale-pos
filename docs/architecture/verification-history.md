@@ -8,7 +8,7 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test`, in five parts | **1,756 passed, 0 failed** |
+| Flutter suite | `flutter test` | **1,759 passed, 2 skipped, 0 failed** |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **94**, pos_contracts **1** passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **192 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
@@ -39,4 +39,6 @@ The tables are the same, so these still say what to expect.
 
 - A live or staging server: `20261226000000_schema.sql` and the functions are
   not applied anywhere.
+- The browser version on a real iPhone after the full screen change; it was seen
+  in Chromium at iPhone sizes only.
 - A real tablet, a receipt printer, a real Google account for the Drive backup.

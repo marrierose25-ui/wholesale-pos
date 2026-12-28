@@ -19,25 +19,75 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Cloud point-of-sale for wholesale tills. Sign in, ring up sales, and track money from any browser.">
-  <meta name="theme-color" content="#0A0E1A">
-  <!-- viewport-fit=cover lets the dark app paint behind the phone status-bar
-       notch; combined with the dark html/body background below this removes the
-       white band that otherwise shows in the top safe-area inset. -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1C1C1E">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     html, body {
-      background-color: #0A0E1A;
-      color-scheme: dark;
+      background-color: #1C1C1E;
       margin: 0;
       padding: 0;
       height: 100%;
     }
+    #start {
+      position: fixed;
+      inset: 0;
+      margin: auto;
+      width: 96px;
+      height: 96px;
+      border-radius: 22px;
+    }
   </style>
+  <script>
+    (function () {
+      // maximum-scale stops the iPhone from zooming in on a text box and
+      // staying there. From the home screen the page also reaches the screen's
+      // edges; lib/core/shell/web_screen_edges.dart keeps buttons clear of them.
+      var installed = navigator.standalone === true ||
+          matchMedia('(display-mode: standalone)').matches;
+      var viewport = 'width=device-width, initial-scale=1.0, maximum-scale=1.0' +
+          (installed ? ', viewport-fit=cover' : '');
+      var themeColor = document.querySelector('meta[name="theme-color"]');
+
+      // The status bar and what lies behind the app look like the page header
+      // (AppDesign.card), in the theme the person chose.
+      function paint() {
+        var light = localStorage.getItem('pos.setting.theme_mode') === 'light';
+        var color = light ? '#FFFFFF' : '#1C1C1E';
+        if (themeColor.content !== color) themeColor.content = color;
+        [document.documentElement, document.body].forEach(function (e) {
+          if (!e) return;
+          e.style.colorScheme = light ? 'light' : 'dark';
+          e.style.backgroundColor = color;
+        });
+      }
+
+      // Flutter puts its own viewport tag in place of the page's when it
+      // starts, and a theme-color tag when the app's theme changes.
+      function apply() {
+        document.querySelectorAll('meta[name="viewport"]').forEach(function (m) {
+          if (m.content !== viewport) m.content = viewport;
+        });
+        paint();
+      }
+      apply();
+      new MutationObserver(apply).observe(document.head, {
+        childList: true, subtree: true,
+        attributes: true, attributeFilter: ['content']
+      });
+      addEventListener('DOMContentLoaded', paint);
+      addEventListener('flutter-first-frame', function () {
+        document.getElementById('start').remove();
+      });
+    })();
+  </script>
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- Not black-translucent: iOS 26 and 27 then leave an empty strip as high as
+       the status bar under the page (WebKit bug 313800). iOS reads this once,
+       when the icon is added to the home screen. -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Wholesale POS">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
@@ -48,6 +98,7 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <img id="start" src="icons/Icon-192.png" alt="">
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
