@@ -283,6 +283,24 @@ SELECT pg_temp.expect_true('the same press again changes nothing',
 SELECT pg_temp.expect_error('given goods can not be taken back here',
   $q$SELECT pg_temp.give('rf-owner', 0)$q$, 'already given');
 
+-- Two devices gave one each from a list of three: one is left to ask for. The
+-- error at the end puts the list back.
+DO $$
+DECLARE r text;
+BEGIN
+  BEGIN
+    UPDATE public.picklist_items SET requested_qty = 3, pickup_milliunits = 3000
+    WHERE customer_id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1' AND sale_item_id = 'rf-line';
+    PERFORM public.pos_take_off_warehouse('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'rf-line', 1000);
+    SELECT taken_qty || '/' || requested_qty || ' ' || pickup_milliunits INTO r
+    FROM public.picklist_items
+    WHERE customer_id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1' AND sale_item_id = 'rf-line';
+    RAISE EXCEPTION '%', r;
+  EXCEPTION WHEN raise_exception THEN r := SQLERRM;
+  END;
+  PERFORM pg_temp.expect_true('a list that was partly given gets smaller', r = '1/2 2000', r);
+END $$;
+
 SELECT pg_temp.expect_true('giving the rest completes the list',
   pg_temp.give('rf-owner', 2)->>'status' = 'COMPLETED'
   AND pg_temp.collected() = '1000 1000 3000'

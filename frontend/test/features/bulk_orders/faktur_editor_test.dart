@@ -124,6 +124,11 @@ class _FakeBulk implements BulkOrderRepository {
   Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {}
 
   @override
+  Future<void> undoPayment(String paymentId, {required String userId}) async =>
+      undone.add(paymentId);
+  final undone = <String>[];
+
+  @override
   Future<String> payFaktur({
     required String orderId,
     required int cashMinor,
@@ -242,7 +247,11 @@ BulkOrderLine _line(String id, String name, int qty, int price, int workers,
       updatedAt: _now,
     );
 
-BulkOrder _order({DateTime? archivedAt}) => BulkOrder(
+BulkOrder _order({
+  DateTime? archivedAt,
+  List<BulkOrderPayment> payments = const [],
+}) => BulkOrder(
+  payments: payments,
   id: 'f2',
   orderNo: 12,
   customerId: 'c-1',
@@ -525,6 +534,51 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a payment typed wrong is undone after a question', (
+    tester,
+  ) async {
+    BulkOrderPayment row(String id, String kind) => BulkOrderPayment(
+      id: id,
+      orderId: 'order-1',
+      kind: kind,
+      method: 'BANK',
+      bankName: 'CBE',
+      amountMinorUnits: 700,
+      itemsPartMinorUnits: 700,
+      workersPartMinorUnits: 0,
+      createdBy: 'owner-1',
+      createdAt: _now,
+    );
+    final order = _order(
+      archivedAt: _now,
+      payments: [row('a', 'PAYMENT'), row('b', 'PAYMENT'), row('undo:b', 'UNDO')],
+    );
+    final repo = _FakeBulk()..orders = [order];
+    await _pump(
+      tester,
+      BulkOrderEditorScreen(
+        repository: repo,
+        currentUser: _owner,
+        creditRepository: FakeCreditRepository(),
+        posInventory: FakePosInventoryRepository(),
+        order: order,
+      ),
+      width: 360,
+    );
+    // The one that is undone already is not shown any more.
+    expect(find.byKey(const Key('undo_payment_b')), findsNothing);
+    final undo = find.byKey(const Key('undo_payment_a'));
+    await tester.ensureVisible(undo);
+    await tester.pump();
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(repo.undone, isEmpty);
+    await tester.tap(find.text('Undo payment'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(repo.undone, ['a']);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Cancel faktur asks Cash/Bank and retries with it', (
     tester,

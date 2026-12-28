@@ -647,6 +647,24 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (done == true && mounted) await _reload();
   }
 
+  Future<void> _undoPayment(BulkOrderPayment p) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Undo this payment?',
+      message:
+          '${formatMoney(p.amountMinorUnits)} Br, ${p.bankName ?? (p.isCash ? 'cash' : 'bank')}, '
+          'is owed again. No money moves in the Register.',
+      confirmLabel: 'Undo payment',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await _step(
+      () => widget.repository.undoPayment(p.id, userId: widget.currentUser.id),
+      success: 'Payment undone',
+      fail: 'Payment not undone',
+    );
+  }
+
   /// Smallest-unit quantity this saved order already reserves for [productId].
   int _reservedForProduct(String productId) {
     final order = _order;
@@ -1680,6 +1698,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final totals = order?.totals;
     final front = MoneyUtils.stringToMinorUnits(_front.text) ?? 0;
     final grand = items + workers + front;
+    final ids = {for (final p in order?.payments ?? const []) p.id};
     final left = totals == null || !_dirty
         ? totals?.balance ?? 0
         : grand - totals.paid;
@@ -1735,12 +1754,37 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           if (order != null && totals != null) ...[
             SummaryRow('Paid', formatMoney(totals.paid)),
             for (final p in order.payments)
-              if (p.isRefund || p.bankName != null)
+              if (p.isRefund)
                 SummaryRow(
-                  p.isRefund
-                      ? 'Money back, ${p.bankName ?? (p.isCash ? 'cash' : 'bank')}'
-                      : 'Into ${p.bankName}',
+                  'Money back, ${p.bankName ?? (p.isCash ? 'cash' : 'bank')}',
                   formatMoney(p.amountMinorUnits),
+                )
+              else if (p.isPayment &&
+                  !ids.contains(BulkOrderPayment.undoId(p.id)))
+                Row(
+                  children: [
+                    Expanded(
+                      child: SummaryRow(
+                        '${formatAddisDateTime(p.createdAt)}, '
+                        '${p.bankName ?? (p.isCash ? 'cash' : 'bank')}',
+                        formatMoney(p.amountMinorUnits),
+                      ),
+                    ),
+                    if (_isOwner &&
+                        order.restMovedAt == null &&
+                        p.amountMinorUnits <= totals.paid)
+                      IconButton(
+                        key: Key('undo_payment_${p.id}'),
+                        tooltip: 'Undo payment',
+                        icon: const Icon(
+                          CupertinoIcons.arrow_uturn_left,
+                          size: 18,
+                        ),
+                        onPressed: _dirty && order.archivedAt == null
+                            ? null
+                            : () => _undoPayment(p),
+                      ),
+                  ],
                 ),
             SummaryRow(
               'Left to pay',

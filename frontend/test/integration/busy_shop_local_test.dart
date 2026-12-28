@@ -363,6 +363,7 @@ class _BusyShop {
     'new faktur': (9, _newFaktur),
     'edit faktur': (5, _editFaktur),
     'pay faktur': (7, _payFaktur),
+    'undo faktur payment': (3, _undoFakturPayment),
     'release faktur': (6, _releaseFaktur),
     'undo release': (2, _unrelease),
     'give faktur goods': (8, _take),
@@ -1047,6 +1048,14 @@ class _BusyShop {
       );
     }
     return '${o.id} ${[for (final l in lines) '${l.productNameSnapshot} ${l.quantityMilliunits} ${l.unitPriceMinorUnits} ${l.isDeleted}']}';
+  }
+
+  Future<Object?> _undoFakturPayment(_Till t) async {
+    final o = await _faktur(t, (o) => o.payments.any((p) => p.isPayment));
+    if (o == null) return null;
+    final p = any([for (final p in o.payments) if (p.isPayment) p])!;
+    await t.app.bulkOrders!.undoPayment(p.id, userId: t.user);
+    return '${o.id} ${p.id} ${p.amountMinorUnits}';
   }
 
   Future<Object?> _payFaktur(_Till t) async {

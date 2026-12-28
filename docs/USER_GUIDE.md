@@ -72,6 +72,8 @@ For big orders that are paid over time.
 5. **Save to history** when all is given or waits in **ቀሪ እቃ**. If the
    customer still owes, open the faktur from the history and press **Mark paid**,
    for all of the rest or a part, as often as needed.
+6. A payment typed wrong: the owner presses the arrow next to it on the faktur,
+   also in history, and it is owed again. The Register does not change.
 
 In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
 that had goods left, and what became of them: Waiting, Given or Refunded.
@@ -123,7 +125,8 @@ then shows which.
 - **Customers** keeps names, phones and notes.
 - **Reports** shows sales, purchases, inventory, profit, expenses, faktur and
   ቀሪ እቃ for any period, against the one before it. Bought prices and profit are
-  only for the owner and people with the **Costs & profit** tick.
+  only for the owner and people with the **Costs & profit** tick. What a faktur
+  still owes is not in Reports: see and pay it on the faktur, also in history.
 - **Dashboard** is the short version for today.
 
 ## Salesman

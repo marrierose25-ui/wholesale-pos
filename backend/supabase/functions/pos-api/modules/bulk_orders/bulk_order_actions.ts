@@ -231,6 +231,19 @@ export async function fakturPay(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, group_id: data });
 }
 
+export async function fakturUndoPayment(db: any, ctx: Ctx, body: any) {
+  const paymentId = str(body?.payment_id);
+  if (!paymentId) {
+    return json({ ok: false, error: "Payment id required." }, 400);
+  }
+  const { error } = await db.rpc("pos_faktur_undo_pay", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_payment_id: paymentId,
+  });
+  return error ? rpcFailure(error.message) : json({ ok: true });
+}
+
 export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   const orderId = str(body?.order_id);
   if (!orderId) {

@@ -244,14 +244,15 @@ void main() {
     expect(model.summary.netProfitMinor, summary.netProfitMinor);
     expect(model.summary.marginBasisPoints, summary.marginBasisPoints);
 
-    // Sales and fakturs together, and nothing left out of the split.
-    expect(model.summary.cashMinor, 20000 + 10000);
-    expect(model.summary.bankMinor, 20000);
-    expect(model.summary.creditMinor, 10000 + 20000);
+    // Normal sales by payment, then the fakturs: nothing left out.
+    expect(model.summary.cashMinor, 20000);
+    expect(model.summary.bankMinor, 0);
+    expect(model.summary.creditMinor, 10000);
     expect(
       model.summary.cashMinor +
           model.summary.bankMinor +
-          model.summary.creditMinor,
+          model.summary.creditMinor +
+          model.summary.bulkOrdersItemsTotalMinorUnits,
       model.summary.revenueMinor,
     );
     expect(model.summary.purchasesTotalMinorUnits, 20000);

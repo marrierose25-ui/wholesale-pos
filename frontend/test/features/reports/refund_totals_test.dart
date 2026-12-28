@@ -338,9 +338,19 @@ void main() {
     expect(find.text('700'), findsWidgets);
     // The average of the two, and the profit (now both without "Br").
     expect(find.text('350'), findsNWidgets(2));
-    // How customers paid: the sale in cash, the unpaid faktur as loan.
+    // How customers paid: the sale in cash, the faktur as its own part.
     expect(find.text('Cash 200'), findsOneWidget);
-    expect(find.text('Loan 500'), findsOneWidget);
+    expect(find.text('Loan 0'), findsOneWidget);
+    expect(find.text('Faktur 500'), findsOneWidget);
+
+    // What a faktur still owes is on the faktur itself, never in Reports.
+    await tester.ensureVisible(find.text('Faktur'));
+    await tester.pump();
+    await tester.tap(find.text('Faktur'));
+    await settle(tester);
+    expect(find.text('Items total'), findsOneWidget);
+    expect(find.text('Unpaid balance'), findsNothing);
+    expect(find.text('Balance'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

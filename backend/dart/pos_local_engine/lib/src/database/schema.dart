@@ -933,7 +933,7 @@ CREATE TABLE bulk_order_lines (
 CREATE TABLE bulk_order_payments (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES bulk_orders(id),
-  kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND')),
+  kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND', 'UNDO')),
   method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
   bank_name TEXT,

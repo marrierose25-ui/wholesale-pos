@@ -1350,6 +1350,36 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   }
 
   @override
+  Future<void> undoPayment(String paymentId, {required String userId}) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final rows = await txn.query('bulk_order_payments',
+          where: "id = ? AND kind = 'PAYMENT'", whereArgs: [paymentId]);
+      if (rows.isEmpty) throw Exception('This payment was not found.');
+      final payment = rows.single;
+      final orderId = payment['order_id'] as String;
+      final undoId = BulkOrderPayment.undoId(paymentId);
+      final order = await _hydrate(txn, await _orderRow(txn, orderId));
+      if (order.payments.any((p) => p.id == undoId)) return;
+      if (order.restMovedAt != null) throw Exception('The rest of this faktur is on a new one.');
+      final amount = payment['amount_minor_units'] as int;
+      if (amount > order.totals.paid) {
+        throw Exception('Money of this payment was given back already.');
+      }
+      await txn.insert('bulk_order_payments', {
+        ...payment,
+        'id': undoId,
+        'kind': 'UNDO',
+        'created_by': userId,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      await _enqueuePayment(txn, undoId);
+      await _posting.audit(txn, userId, 'FAKTUR_PAYMENT_UNDONE',
+          'Undid the payment of ${MoneyUtils.formatBr(amount)} on faktur ${_orderSentence(await _labelInfo(txn, orderId))}.');
+    });
+  }
+
+  @override
   Future<void> leaveForPickup({
     required String orderId,
     List<String>? lineIds,

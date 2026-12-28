@@ -131,6 +131,10 @@ abstract class BulkOrderRepository {
     required String userId,
   });
 
+  /// Owner: takes back a payment that was typed wrong, also in history. It is
+  /// owed again and no money moves. Undoing it twice counts once.
+  Future<void> undoPayment(String paymentId, {required String userId});
+
   /// Owner or `bulk_orders_take`: writes a LATER take row for the untaken
   /// quantity of each chosen live line (all lines when [lineIds] is null).
   Future<void> leaveForPickup({

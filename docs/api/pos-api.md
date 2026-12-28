@@ -174,6 +174,7 @@ check runs inside the RPC as well as at the gateway.
 | `archive_bulk_order` | POST | bulk_orders | Save a finished faktur to history, paid or not |
 | `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur, also one in history, up to its rest; the drawer does not move |
+| `faktur_undo_payment` | POST | OWNER_ONLY | Take back one payment (`payment_id`) that was typed wrong, also in history; it is owed again, the drawer does not move, a second call changes nothing |
 | `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction: the whole value of ቀሪ እቃ goods, at most the paid money for others, nothing with `refund_method` REST. BOTH takes `refund_cash_minor`. Cash comes out of the drawer |
 | `bulk_orders_report` | POST | reports | Faktur items, workers' price paid and unpaid balances |
 

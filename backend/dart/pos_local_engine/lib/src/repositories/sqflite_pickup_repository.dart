@@ -150,7 +150,7 @@ class SqflitePickupRepository implements PickupRepository {
     final rows = await txn.rawQuery(
       '''
       SELECT pi.id, pi.picklist_id, pi.pickup_milliunits, pi.taken_qty,
-             pi.pickup_milliunits
+             pi.requested_qty, pi.pickup_milliunits
                - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty
                AS untaken
       FROM picklist_items pi
@@ -177,9 +177,12 @@ class SqflitePickupRepository implements PickupRepository {
       final untaken = _int(row['untaken']);
       final given = _int(row['taken_qty']);
       final take = untaken < left ? untaken : left;
-      // A list that was partly given is only closed, never made smaller.
-      if (given > 0 && take < untaken) continue;
-      final remain = _int(row['pickup_milliunits']) - take;
+      // What was given must stay what it is, so a list that was partly given
+      // gets smaller by whole pieces of it only.
+      final sent = _int(row['pickup_milliunits']);
+      final requested = _int(row['requested_qty']);
+      if (given > 0 && take < untaken && take * requested % sent != 0) continue;
+      final remain = sent - take;
       final ask = await _warehouseAsk(txn, saleItem, remain);
       await txn.update(
         'picklist_items',
@@ -187,7 +190,9 @@ class SqflitePickupRepository implements PickupRepository {
           'pickup_milliunits': remain,
           'line_total_minor_units': ask.total,
           if (given > 0)
-            'requested_qty': given
+            'requested_qty': take == untaken
+                ? given
+                : requested - take * requested ~/ sent
           else if (remain > 0) ...{
             'requested_qty': ask.qty,
             'unit': ask.unit,

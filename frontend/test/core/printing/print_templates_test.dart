@@ -633,7 +633,6 @@ void main() {
             customer: '$_amharicCustomer $i',
             itemsTotal: MoneyUtils.formatBr(50000),
             paid: MoneyUtils.formatBr(20000),
-            balance: MoneyUtils.formatBr(30000),
           ),
       ],
       shifts: [

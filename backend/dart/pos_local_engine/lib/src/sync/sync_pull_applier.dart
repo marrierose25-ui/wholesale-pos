@@ -1890,7 +1890,7 @@ class SyncPullApplier {
       final method = (_str(row['method']) ?? '').toUpperCase();
       if (orderId == null ||
           createdBy == null ||
-          (kind != 'PAYMENT' && kind != 'REFUND') ||
+          !const {'PAYMENT', 'REFUND', 'UNDO'}.contains(kind) ||
           (method != 'CASH' && method != 'BANK')) {
         skipped++;
         continue;
@@ -2161,6 +2161,8 @@ class SyncPullApplier {
       case SyncEntities.bulkOrderPayment:
         // Another device had given this money back already.
         await _deleteFromLedger(txn, 'bulk_order_payments', id);
+        // Refused with its payment: there is nothing to take back.
+        await _deleteFromLedger(txn, 'bulk_order_payments', 'undo:$id');
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
         await _deleteFromLedger(txn, 'bulk_order_takes', id);
