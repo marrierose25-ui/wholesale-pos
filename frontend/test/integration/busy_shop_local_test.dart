@@ -381,6 +381,7 @@ class _BusyShop {
     'salesman release': (3, _loadRelease),
     'salesman give': (3, _loadGive),
     'salesman pay': (3, _loadPay),
+    'salesman decide': (4, _loadDecide),
     'salesman cancel': (1, _loadCancel),
     'cash in or out': (4, _cash),
     'ask cash void': (2, _askCashVoid),
@@ -524,23 +525,31 @@ class _BusyShop {
     }
     final loan = total - cash - bank;
     final now = DateTime.now();
+    // Sometimes the bank money is in two banks.
+    final second = bank > 1 && chance(30) ? 1 + n(bank - 1) : 0;
     final payments = [
-      for (final (method, sum) in [('CASH', cash), ('BANK', bank), ('LOAN', loan)])
+      for (final (method, sum, name) in [
+        ('CASH', cash, null),
+        ('BANK', bank - second, second > 0 ? 'CBE' : _bank()),
+        ('BANK', second, 'Awash'),
+        ('LOAN', loan, null),
+      ])
         if (sum > 0)
           SalePayment(
             id: _uuid.v4(),
             saleId: id,
             method: method,
             amountMinorUnits: sum,
-            bankName: method == 'BANK' ? _bank() : null,
+            bankName: name,
             createdAt: now,
           ),
     ];
-    final method = payments.isEmpty
+    final methods = {for (final p in payments) p.method};
+    final method = methods.isEmpty
         ? 'CASH'
-        : payments.length > 1
+        : methods.length > 1
         ? 'MIXED'
-        : payments.single.method;
+        : methods.single;
     final shift = await app.shifts.ensureActiveShift(t.user, userId: t.user);
     return Sale(
       id: id,
@@ -1316,6 +1325,17 @@ class _BusyShop {
       userId: t.user,
     );
     return '${s.id} $cash ${sum - cash}';
+  }
+
+  Future<Object?> _loadDecide(_Till t) async {
+    final s = await _loadOf(t, (s) => s.waiting > 0);
+    final p = any(s?.waitingPayments ?? const <SalesmanPayment>[]);
+    if (p == null) return null;
+    final yes = chance(70);
+    await (yes
+        ? t.app.salesman!.approvePayment(p, userId: t.user)
+        : t.app.salesman!.rejectPayment(p, userId: t.user));
+    return '${p.id} $yes';
   }
 
   Future<Object?> _loadCancel(_Till t) async {

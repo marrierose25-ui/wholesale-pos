@@ -1404,6 +1404,7 @@ class SyncPullApplier {
     if (rows.isEmpty) return (0, 0);
     var created = 0;
     var skipped = 0;
+    final taken = <String, List<Map<String, dynamic>>>{};
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i];
       final id = _str(row['id']);
@@ -1417,19 +1418,13 @@ class SyncPullApplier {
         _noteOrphan(table, i, row);
         break;
       }
-      // A sale holds one row per method, and the cloud gives the rows of an
-      // edited sale ids of its own: take its row over the one kept here.
       final known = await _exists(txn, 'sale_payments', id);
       if (await _hasPendingSaleEdit(txn, saleId)) {
         if (known) continue;
         _noteOrphan(table, i, row); // asked for again once the edit is through
         break;
       }
-      await txn.delete(
-        'sale_payments',
-        where: 'sale_id = ? AND method = ? AND id <> ?',
-        whereArgs: [saleId, (_str(row['method']) ?? 'CASH').toUpperCase(), id],
-      );
+      (taken[saleId] ??= []).add(row);
       if (known) continue;
       created += await _insert(txn, 'sale_payments', {
         'id': id,
@@ -1440,7 +1435,56 @@ class SyncPullApplier {
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
+    for (final MapEntry(key: saleId, value: rows) in taken.entries) {
+      await _dropReplacedPayments(txn, saleId, rows);
+    }
     return (created, skipped);
+  }
+
+  /// The cloud gives the payments of an edited sale ids of its own: its [rows]
+  /// replace the ones kept here. A sale can have several banks and a page can
+  /// end between them, so another bank only goes when the sale is overpaid.
+  Future<void> _dropReplacedPayments(
+    Transaction txn,
+    String saleId,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    String method(Map<String, Object?> r) =>
+        (_str(r['method']) ?? 'CASH').toUpperCase();
+    final ids = {for (final r in rows) _str(r['id'])};
+    final methods = {for (final r in rows) method(r)};
+    final banks = {
+      for (final r in rows) (method(r), _str(r['bank_name']) ?? ''),
+    };
+    final kept = await txn.query(
+      'sale_payments',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    );
+    final total = _int(
+      (await txn.query(
+        'sales',
+        columns: ['total_minor_units'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+      )).single['total_minor_units'],
+    );
+    final others = [
+      for (final p in kept)
+        if (!ids.contains(p['id']) && methods.contains(method(p))) p,
+    ];
+    bool sameBank(Map<String, Object?> p) =>
+        banks.contains((method(p), _str(p['bank_name']) ?? ''));
+    var paid = 0;
+    for (final p in kept) {
+      if (!others.contains(p) || !sameBank(p)) {
+        paid += _int(p['amount_minor_units']);
+      }
+    }
+    for (final p in others) {
+      if (!sameBank(p) && paid <= total) continue;
+      await txn.delete('sale_payments', where: 'id = ?', whereArgs: [p['id']]);
+    }
   }
 
   /// collect-later ledger rows. Append-only and additive: an existing id

@@ -97,7 +97,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
   On a faktur the full value of the goods goes back, or nothing with **No money
   back**, and its sale gets smaller. Cash comes out of the Register, although a
   payment marked on a faktur never goes into it.
-- The other lists show what must be given. Tick what leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
+- The other lists show what must be given. Tick what leaves. To change an amount
+  press **⋮ > Edit the sale**: the stock, the money
   and the list change together.
 
 ## Inventory

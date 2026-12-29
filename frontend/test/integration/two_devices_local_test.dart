@@ -70,8 +70,9 @@ void main() {
     await b.sync();
     await same(a, b, 'after both sold');
     // 2,200 + 500 + 1,000 sold, less 50 to the workers and 500 given back on
-    // the edited sale. The 100 marked on the faktur stays out.
-    expect((await _numbers(a.db))['drawer'], 315000);
+    // the edited sale, and 20,000 of Salesman cash. The 100 marked on the faktur
+    // stays out.
+    expect((await _numbers(a.db))['drawer'], 2315000);
     expect(await shopRows(b.db, 'sales'), hasLength(5));
 
     // The bought prices of the Salesman leave with the owner.
