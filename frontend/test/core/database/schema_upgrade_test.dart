@@ -53,7 +53,6 @@ void main() {
       'customer_id': 'omer',
       'quantity_milliunits': 50000,
       'unit_price_minor_units': 100000,
-      'total_minor_units': 5000000,
       'created_by': 'owner',
       'created_at': day,
       'updated_at': day,
@@ -77,7 +76,6 @@ void main() {
       await old.insert('settings', {
         'key': CloudSyncPuller.cursorKeyFor(key),
         'value': 'x',
-        'updated_at': day,
       });
     }
     await old.execute('PRAGMA user_version = 1');

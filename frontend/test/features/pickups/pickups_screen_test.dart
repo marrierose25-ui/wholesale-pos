@@ -211,9 +211,10 @@ void main() {
     await _openDetail(tester);
 
     expect(find.textContaining('Sugar 50kg'), findsWidgets);
-    expect(find.textContaining('Bought 10'), findsOneWidget);
-    expect(find.textContaining('Collected 2'), findsOneWidget);
-    expect(find.textContaining('Waiting here 8'), findsOneWidget);
+    expect(find.textContaining('Bought'), findsNothing);
+    expect(find.textContaining('Collected'), findsNothing);
+    expect(find.textContaining('Left 8'), findsOneWidget);
+    expect(find.textContaining('Sold price'), findsWidgets);
     expect(find.text('Hand over'), findsOneWidget);
     expect(find.text('Nothing collected yet'), findsNothing);
 
@@ -503,9 +504,6 @@ void main() {
       const Size(390, 1400),
     );
 
-    expect(find.text('Orders'), findsOneWidget);
-    // No faktur repository here, so no Faktur pill.
-    expect(find.text('Faktur'), findsNothing);
     expect(find.text('Selam Trading'), findsNothing);
 
     await tester.tap(find.byTooltip('ቀሪ እቃ options'));

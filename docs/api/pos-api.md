@@ -176,6 +176,7 @@ check runs inside the RPC as well as at the gateway.
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur, also one in history, up to its rest; the drawer does not move |
 | `faktur_undo_payment` | POST | OWNER_ONLY | Take back one payment (`payment_id`) that was typed wrong, also in history; it is owed again, the drawer does not move, a second call changes nothing |
 | `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction: the whole value of ቀሪ እቃ goods, at most the paid money for others, nothing with `refund_method` REST. BOTH takes `refund_cash_minor`. Cash comes out of the drawer |
+| `set_bulk_customer_discount` | POST | OWNER_ONLY | Turn the discount prices of one customer on or off for new fakturs |
 | `bulk_orders_report` | POST | reports | Faktur items, workers' price paid and unpaid balances |
 
 Cash refunds need an open shift and leave its drawer; payments are only notes. Each payment belongs
@@ -286,13 +287,13 @@ collect-later sale and lists made by hand stay free to change.
 | warehouse | 0 | 10 | 0 | 10 |
 | credit | 0 | 2 | 1 | 3 |
 | pickups | 0 | 7 | 1 | 8 |
-| bulk_orders | 0 | 11 | 9 | 20 |
-| salesman | 0 | 4 | 7 | 11 |
+| bulk_orders | 0 | 11 | 10 | 21 |
+| salesman | 0 | 6 | 7 | 13 |
 | settings | 0 | 1 | 1 | 2 |
 | reporting | 0 | 9 | 0 | 9 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 3 | 3 |
-| **Total** | **5** | **113** | **42** | **160** |
+| **Total** | **5** | **115** | **43** | **163** |
 
 A page's tick also opens the lists that page reads, see "Reads that come with
 a page" in [feature-ownership.md](../architecture/feature-ownership.md).
@@ -381,9 +382,11 @@ milliunits. Errors use the normal `{ ok: false, error }` envelope.
 | --- | --- | --- |
 | `salesman_book` | `salesman` tick | items, customers, sales, payments, adjustments; `costs` only for an owner |
 | `salesman_to_give` | a warehouse tick | released sales that are not given yet, without prices |
-| `create_salesman_sale` | `salesman` tick | the new sale's id |
+| `create_salesman_sale`, `release_salesman_sale` | `salesman` tick | the new sale's id |
+| `pay_salesman_sale` | `salesman` tick | An owner's payment counts at once. A worker's waits as `PENDING` |
+| `approve_salesman_payment`, `reject_salesman_payment` | owner only | Answers one waiting payment (`payment_id`); approved cash goes into the open drawer, the first answer stays |
 | `give_salesman_sale` | a warehouse tick | |
-| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid |
 
 The exact fields are in `CloudSalesmanRepository`
 (`backend/dart/pos_cloud_engine`) and `pos_salesman_write`.

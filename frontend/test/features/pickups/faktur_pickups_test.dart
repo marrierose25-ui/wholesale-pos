@@ -483,8 +483,8 @@ void main() {
       );
       await frames(tester);
       // 20 left are worth 1,000. All of it goes back, though only 500 is
-      // marked as paid.
-      expect(find.text('1,000'), findsNWidgets(2));
+      // marked as paid. The page behind shows it once more as the sold price.
+      expect(find.text('1,000'), findsNWidgets(3));
       expect(find.byKey(const ValueKey('pickup_refund_REST')), findsOneWidget);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
       await frames(tester, 40);
@@ -569,22 +569,16 @@ void main() {
         user: worker(const ['pickups']),
         bulkOrders: refused,
       );
-      expect(find.text('Orders'), findsOneWidget);
-      expect(find.text('Faktur'), findsOneWidget);
       expect(find.text('No customers waiting to collect'), findsOneWidget);
-      expect(find.textContaining('denied'), findsNothing);
       expect(refused.calls, greaterThan(0));
     });
   });
 
-  testWidgets('a faktur failure stays under the Faktur pill', (tester) async {
+  testWidgets('a faktur failure is said beside the orders', (tester) async {
     await tester.runAsync(() async {
       await open(tester, user: owner, bulkOrders: _RefusedBulk());
       expect(find.text('No customers waiting to collect'), findsOneWidget);
-      expect(find.textContaining('denied'), findsNothing);
-      await tester.tap(find.text('Faktur').first);
-      await frames(tester, 3);
-      expect(find.textContaining('denied'), findsOneWidget);
+      expect(find.textContaining('Fakturs not shown'), findsOneWidget);
     });
   });
 }

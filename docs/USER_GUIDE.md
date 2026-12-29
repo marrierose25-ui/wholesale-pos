@@ -19,7 +19,7 @@ pages the owner ticked for them under **Users**.
 3. Goods the customer takes later: set how many are left for later. They wait
    under **ቀሪ እቃ**.
 4. **Next: payment.** Type cash and bank. With a bank amount, choose which bank
-   it went into. What is left is a loan, and needs a customer with a name.
+   it went into; **Add another bank** splits it over two or more. What is left is a loan, and needs a customer with a name.
 5. **Complete sale.** Print the receipt if you want.
 
 If you leave the page before adding an item, the customer and store are
@@ -64,7 +64,9 @@ For big orders that are paid over time.
 1. **Faktur** opens on the cities, each with its number of open fakturs. Pick a
    city, a customer, then **New faktur**. The goods leave the stock right away.
 2. **የፊት ቀሪ** is what the customer still owes from before. It is added to the
-   total but is not a sale.
+   total but is not a sale. The owner turns the **discount** price on in the
+   customer's **⋮** (Faktur > city): new fakturs of that customer then have it,
+   until it is turned off there.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
    not taken can be sent to **ቀሪ እቃ**.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
@@ -84,15 +86,18 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 
 ## ቀሪ እቃ and Warehouse
 
-- **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
+- **Warehouse** has a list each for **Orders**, **Faktur**, **Salesman** and
+  **ቀሪ እቃ**.
+- **ቀሪ እቃ** lists goods that are paid but not taken, of sales and fakturs
+  together, each faktur on its own card. Search finds a name, number or item.
+  **Sold price** is the price of all that is left. Hand them over, send them
   to a warehouse, refund them or swap them. **Refund** gives the money back and
   puts the goods in stock again. Every amount starts at 0: type what comes back,
   or press **All items**.
   On a faktur the full value of the goods goes back, or nothing with **No money
   back**, and its sale gets smaller. Cash comes out of the Register, although a
   payment marked on a faktur never goes into it.
-- **Warehouse** shows what must be given: sales, fakturs and Salesman. Tick what
-  leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
+- The other lists show what must be given. Tick what leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
   and the list change together.
 
 ## Inventory
@@ -114,7 +119,10 @@ then shows which.
 
 ## Register
 
-- The cash in the drawer now, and everything that moved it today.
+- The cash in the drawer now, and everything that moved it today: POS, Salesman
+  and refunds as one line each, then every cash in and out. Bank and faktur money
+  are not in it.
+- A payment that a worker typed in Salesman waits here for the owner too.
 - **+ Cash in** and **− Cash out**, with a reason and a photo if you want.
 - **Workers' pay:** what the workers earned on purchases and fakturs, and paying
   it (owner).
@@ -135,17 +143,22 @@ then shows which.
 For loads that are not in the shop's own stock.
 
 1. **Salesman > New item**: name, unit, how many, bought and selling price. The
-   same name again starts a new load ("sugar 2").
+   same name again starts a new load ("sugar 2"). While you type, names that are
+   already in Inventory or Salesman show under the box: tap one to use it.
 2. Open it and sell to a customer.
 3. **Release** the sale; the warehouse then gives it.
-4. **Mark as paid**, cash or bank, in one or more parts. When it is given and
-   fully paid it goes to history by itself.
+4. **Mark as paid**, cash or bank, in one or more parts. From a worker it only
+   asks: it counts when the owner presses **Approve**, on the sale or in the
+   Register. When it is given and fully paid it goes to history by itself.
 
 The red number under an item is what its sales still owe. An item stays under
 **Selling** until nothing is left of it and everything is paid.
 
-Only the owner sees the bought price and the profit. This money is not in the
-Register, Reports or Dashboard.
+The cash goes into the Register on the day the owner enters or approves it, and
+comes out again when the sale is cancelled. Bank money does not go in.
+
+Only the owner sees the bought price and the profit. This money is not in Reports
+or Dashboard.
 
 ## Users (owner)
 
@@ -165,7 +178,7 @@ name. **demo** is for practice; its sales do not count.
 - **Export Data (Backup)** and **Restore Data (Import)** (owner). Restore
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password
-  from the owner. A backup from another version of the app is refused.
+  from the owner. A backup from a newer version of the app is refused.
 - **Add items and customers** (owner): puts the items, stores, stock, customers
   and faktur cities of a backup file **into** the shop and sends them to all
   devices. Nothing is replaced, and what the shop has already (same item name,

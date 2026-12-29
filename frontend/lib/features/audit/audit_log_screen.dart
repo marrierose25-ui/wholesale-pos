@@ -46,6 +46,7 @@ _AuditCategory _categoryFor(String action) {
       action.startsWith('SALESMAN_') ||
       action.startsWith('VOID') ||
       action.startsWith('BULK_ORDER') ||
+      action.startsWith('BULK_CUSTOMER') ||
       action.startsWith('FAKTUR_') ||
       action.startsWith('PICKUP') ||
       action == 'VOIDED_SALE_PICKLIST_RETURN') {

@@ -388,7 +388,8 @@ void main() {
         'id': 'p1',
         'name': 'Indomie 50g',
         'code': 'P1',
-        'unit_label': 'carton',
+        'unit': 'carton',
+        'selling_price_minor_units': 100,
         'created_at': now,
         'updated_at': now,
       });

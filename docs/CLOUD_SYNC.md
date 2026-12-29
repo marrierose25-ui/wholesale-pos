@@ -138,6 +138,10 @@ the line "No internet. Numbers may be old or missing." stands over it.
   off the lists (`pos_take_off_warehouse`). A list without goods left is gone.
 - **Refunded goods go back to the store they came from**, also goods that an edit
   added to the sale. A void after it returns only what was still out.
+- **A Salesman payment counts once the owner says so.** The server writes a
+  worker's payment as `PENDING`, whatever the device sent, and only an owner's
+  answer changes it. The first answer stays. Its cash is on the drawer that was
+  open when the owner answered.
 - **Salesman bought prices** are sent only to a device with an owner's live
   grant.
 - **Practice sales** of the `demo` account stay out of the reports and the

@@ -315,8 +315,13 @@ void main() {
       expect(find.text('Adama Two'), findsOneWidget);
       expect(find.text('Hawassa One'), findsOneWidget);
 
-      // The other lists are one tap away.
-      await tapText(tester, 'Faktur');
+      // The other lists are one tap away. The cards say Faktur too.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppPillBar),
+          matching: find.text('Faktur'),
+        ),
+      );
       await frames(tester);
       expect(cityCount(tester, 'Adama'), '2');
       expect(tester.takeException(), isNull);
