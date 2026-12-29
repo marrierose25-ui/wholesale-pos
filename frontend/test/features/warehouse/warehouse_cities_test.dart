@@ -25,6 +25,17 @@ void main() {
     }
   }
 
+  /// Like pumpAndSettle, but gives the database real time to answer.
+  Future<void> settle(WidgetTester tester) async {
+    final end = DateTime.now().add(const Duration(seconds: 20));
+    // Quiet for 10 frames: nothing moves while a save is still on its way.
+    for (var quiet = 0; quiet < 10;) {
+      await frames(tester, 1);
+      quiet = tester.binding.hasScheduledFrame ? 0 : quiet + 1;
+      expect(DateTime.now().isBefore(end), isTrue, reason: 'never settled');
+    }
+  }
+
   Future<({Database db, SqfliteBulkOrderRepository bulk, SqflitePicklistRepository lists})>
       seed({bool withNoCity = false}) async {
     final db = await LocalDatabase.openInMemory();
@@ -179,7 +190,7 @@ void main() {
     expect(cityCount(tester, 'Goba'), isNull);
     expect(cityCount(tester, 'No city'), isNull);
     expect(
-      find.descendant(of: find.byType(AppPillBar), matching: find.text('3')),
+      find.descendant(of: find.byType(AppSegmented), matching: find.text('3')),
       findsOneWidget,
     );
     expect(find.text('Adama One'), findsNothing);
@@ -189,8 +200,9 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester,
     ({Database db, SqfliteBulkOrderRepository bulk, SqflitePicklistRepository lists}) data,
-    Size size,
-  ) async {
+    Size size, {
+    bool salesman = false,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -200,6 +212,7 @@ void main() {
         home: WarehouseScreen(
           repository: data.lists,
           bulkOrders: data.bulk,
+          salesman: salesman ? SqfliteSalesmanRepository(data.db) : null,
           pickupRepository: SqflitePickupRepository(data.db),
           currentUser: owner,
         ),
@@ -242,13 +255,13 @@ void main() {
       await tapText(tester, 'Adama One');
       await frames(tester);
       await tester.tap(find.byTooltip('Faktur options'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tapText(tester, 'Give all');
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tapText(tester, 'Give all');
       await frames(tester, 50);
       await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await frames(tester, 20);
       await tester.tap(find.byTooltip('Back'));
       await frames(tester, 30);
@@ -264,13 +277,13 @@ void main() {
       await tapText(tester, 'Adama Two');
       await frames(tester);
       await tester.tap(find.byTooltip('Faktur options'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tapText(tester, 'Give all');
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tapText(tester, 'Give all');
       await frames(tester, 50);
       await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await frames(tester, 20);
       await tester.tap(find.byTooltip('Back'));
       await frames(tester, 30);
@@ -288,8 +301,8 @@ void main() {
       await pumpScreen(tester, data, size);
       await tapText(tester, 'ቀሪ እቃ');
       await frames(tester);
-      // One list with every faktur, and the pills stay above it.
-      expect(find.byType(AppPillBar), findsOneWidget);
+      // One list with every faktur, and the switch stays above it.
+      expect(find.byType(AppSegmented), findsOneWidget);
       for (final name in ['Adama One', 'Adama Two', 'Hawassa One']) {
         expect(find.text(name), findsOneWidget, reason: name);
       }
@@ -309,7 +322,7 @@ void main() {
       await tapText(tester, 'Hand over');
       await frames(tester, 50);
       await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
+      await settle(tester);
       await frames(tester, 25);
       expect(find.text('Adama One'), findsNothing);
       expect(find.text('Adama Two'), findsOneWidget);
@@ -318,7 +331,7 @@ void main() {
       // The other lists are one tap away. The cards say Faktur too.
       await tester.tap(
         find.descendant(
-          of: find.byType(AppPillBar),
+          of: find.byType(AppSegmented),
           matching: find.text('Faktur'),
         ),
       );
@@ -341,7 +354,7 @@ void main() {
       expect(cityCount(tester, 'Hawassa'), '1');
       expect(cityCount(tester, 'No city'), '1');
       expect(
-        find.descendant(of: find.byType(AppPillBar), matching: find.text('4')),
+        find.descendant(of: find.byType(AppSegmented), matching: find.text('4')),
         findsOneWidget,
       );
       await tapText(tester, 'No city');
@@ -357,6 +370,32 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() => runNoCity(tester));
+  });
+
+  testWidgets('the four lists are one switch, all in sight on a small phone', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final data = await seed();
+      try {
+        await pumpScreen(tester, data, const Size(320, 640), salesman: true);
+        final bar = find.byType(AppSegmented);
+        for (final name in ['Orders', 'Faktur', 'Salesman', 'ቀሪ እቃ']) {
+          final at = tester.getRect(
+            find.descendant(of: bar, matching: find.text(name)),
+          );
+          expect(at.left, greaterThanOrEqualTo(12), reason: name);
+          expect(at.right, lessThanOrEqualTo(308), reason: name);
+        }
+        await tapText(tester, 'ቀሪ እቃ');
+        await frames(tester);
+        expect(tester.widget<AppSegmented>(bar).selectedIndex, 3);
+        expect(find.text('Adama One'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await data.db.close();
+      }
+    });
   });
 
   for (final size in const [Size(1280, 1000), Size(400, 900)]) {

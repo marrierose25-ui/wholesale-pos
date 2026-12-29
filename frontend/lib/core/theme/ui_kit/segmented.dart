@@ -10,11 +10,16 @@ class AppSegmented extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelect;
 
+  /// Small numbers after the names. With them the control never scrolls: it
+  /// shrinks a little on a narrow phone, so no choice is out of sight.
+  final List<int?>? counts;
+
   const AppSegmented({
     super.key,
     required this.tabs,
     required this.selectedIndex,
     required this.onSelect,
+    this.counts,
   });
 
   @override
@@ -25,6 +30,18 @@ class AppSegmented extends StatelessWidget {
       builder: (context, constraints) {
         final track = _track();
         if (!constraints.maxWidth.isFinite) return track;
+        if (counts != null) {
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: isPhone(context) ? constraints.maxWidth : 0,
+              ),
+              child: track,
+            ),
+          );
+        }
         if (isPhone(context)) {
           // Equal parts over the whole width.
           return SingleChildScrollView(
@@ -52,6 +69,7 @@ class AppSegmented extends StatelessWidget {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           for (var i = 0; i < tabs.length; i++)
             if (fill) Expanded(child: _segment(i)) else _segment(i),
@@ -62,6 +80,17 @@ class AppSegmented extends StatelessWidget {
 
   Widget _segment(int i) {
     final selected = i == selectedIndex;
+    final count = counts?[i];
+    final name = Text(
+      tabs[i],
+      maxLines: 1,
+      style: TextStyle(
+        color: selected ? AppDesign.textStrong : AppDesign.textMuted,
+        fontSize: 13,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        fontFamily: AppDesign.fontBody,
+      ),
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -72,22 +101,32 @@ class AppSegmented extends StatelessWidget {
         child: Container(
           height: 34,
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: EdgeInsets.symmetric(horizontal: counts == null ? 14 : 10),
           decoration: BoxDecoration(
             color: selected ? AppDesign.card : Colors.transparent,
             borderRadius: BorderRadius.circular(AppDesign.pillRadius),
             boxShadow: selected ? AppDesign.pillShadow : null,
           ),
-          child: Text(
-            tabs[i],
-            maxLines: 1,
-            style: TextStyle(
-              color: selected ? AppDesign.textStrong : AppDesign.textMuted,
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
+          child: count == null
+              ? name
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    name,
+                    const SizedBox(width: 5),
+                    Text(
+                      '$count',
+                      style: TextStyle(
+                        color: count == 0
+                            ? AppDesign.textMuted
+                            : AppDesign.primary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );
