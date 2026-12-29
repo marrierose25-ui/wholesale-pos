@@ -48,7 +48,7 @@ String _stepLabel(BulkOrder o) {
 /// orders with untaken lines sit side by side as history-style cards —
 /// customer + phone, doc no, date, the first two "item · left qty" lines and
 /// a green "n items left" chip. Tap opens the detail; Give ticks quantity off
-/// (bulk lines through [BulkOrderRepository.take]). Pills "To give (n)" /
+/// (bulk lines through [BulkOrderRepository.take]). Lists "To give (n)" /
 /// "Given today". Give all / Print list / Delete list live on the detail's ⋮.
 class WarehouseScreen extends StatefulWidget {
   final bool embedded;
@@ -59,7 +59,7 @@ class WarehouseScreen extends StatefulWidget {
   /// seams without bulk orders (tests, reduced backends).
   final BulkOrderRepository? bulkOrders;
 
-  /// Released Salesman sales, given all at once. Null hides the pill.
+  /// Released Salesman sales, given all at once. Null hides the choice.
   final SalesmanRepository? salesman;
 
   /// Credit customer directory — the phone numbers shown under the card
@@ -122,7 +122,7 @@ class _GiveCard {
   final BulkOrder? order;
   final SalesmanSale? salesmanSale;
 
-  /// The pill it sits under: Orders, Faktur, Salesman.
+  /// The choice it sits under: Orders, Faktur, Salesman.
   int get tab => isBulk ? 1 : salesmanSale != null ? 2 : 0;
 
   const _GiveCard({
@@ -178,7 +178,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool get _canTake => _isOwner || _canFill || _canCreate;
   bool get _canSeeMoney => _canCreate || _canFill;
   bool get _hasPickups => widget.pickupRepository != null && widget.currentUser.can('pickups');
-  /// ቀሪ እቃ is the last pill, after Orders, Faktur and Salesman.
+  /// ቀሪ እቃ is the last choice, after Orders, Faktur and Salesman.
   int get _pickupsTab => widget.salesman != null ? 3 : 2;
   bool get _showPickups =>
       _hasPickups && (!_hasOrders || _tab == _pickupsTab);
@@ -765,7 +765,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
-  /// The pills stay in one place above every list.
+  /// The switch stays in one place above every list.
   Widget _body() {
     if (!_hasOrders) return _list();
     return Column(
@@ -777,16 +777,18 @@ class WarehouseScreenState extends State<WarehouseScreen>
             child: Align(
               alignment: Alignment.centerLeft,
               heightFactor: 1,
-              child: AppPillBar(
-                items: [
-                  AppPillItem('Orders', count: _open.length),
-                  AppPillItem('Faktur', count: _bulkGive.length),
-                  if (widget.salesman != null)
-                    AppPillItem('Salesman', count: _salesmanGive.length),
-                  if (_hasPickups) AppPillItem(
-                      'ቀሪ እቃ',
-                      count: _showPickups ? _pickupCount : null,
-                    ),
+              child: AppSegmented(
+                tabs: [
+                  'Orders',
+                  'Faktur',
+                  if (widget.salesman != null) 'Salesman',
+                  if (_hasPickups) 'ቀሪ እቃ',
+                ],
+                counts: [
+                  _open.length,
+                  _bulkGive.length,
+                  if (widget.salesman != null) _salesmanGive.length,
+                  if (_hasPickups) _showPickups ? _pickupCount : null,
                 ],
                 selectedIndex: _tab,
                 onSelect: (i) {
@@ -796,7 +798,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
                   });
                   widget.onCityChanged?.call();
                 },
-                padding: EdgeInsets.zero,
               ),
             ),
           ),
