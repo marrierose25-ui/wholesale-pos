@@ -237,7 +237,7 @@ BEGIN
 
   -- The other shop has the same ids and sees nothing of this one.
   PERFORM pg_temp.eq('other shop is empty', public.pos_salesman_book(o, 'owner'),
-    '{"items":[],"customers":[],"sales":[],"payments":[],"adjustments":[],"costs":[]}'::jsonb);
+    '{"items":[],"customers":[],"sales":[],"payments":[],"returns":[],"adjustments":[],"costs":[]}'::jsonb);
   PERFORM pg_temp.eq('other shop cannot pay', pg_temp.web(o, 'owner', 'pay_salesman_sale', '{"id":"s1","payment_id":"x","cash_minor_units":1}'),
     'That sale could not be found.');
   PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_item', pg_temp.item('i1', 'Sosi', t0));
@@ -302,6 +302,87 @@ BEGIN
   -- A cancelled sale gives the cash back.
   PERFORM pg_temp.eq('cancel', pg_temp.web(t, 'owner', 'cancel_salesman_sale', '{"id":"s1"}'), 's1');
   PERFORM pg_temp.eq('cash out', pg_temp.drawer(t), '0/0/0');
+END; $$;
+
+-- 2b2. Undo of a payment, goods that come back, and how a cancel gives the money back.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  o uuid := gen_random_uuid();
+  r jsonb;
+BEGIN
+  PERFORM pg_temp.shop(t);
+  PERFORM pg_temp.web(t, 'owner', 'save_salesman_item',
+    '{"id":"i1","name":"Sosi","unit":"carton","quantity_milliunits":400000,"price_minor_units":100000,"bought_price_minor_units":90000}');
+  PERFORM pg_temp.web(t, 'owner', 'create_salesman_sale',
+    '{"id":"s1","item_id":"i1","customer_name":"Omer","quantity_milliunits":10000,"price_minor_units":100000}');
+  PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale',
+    '{"id":"s1","payment_id":"p1","cash_minor_units":300000,"bank_minor_units":700000,"bank_name":"CBE"}');
+  PERFORM pg_temp.eq('undo is the owner''s', pg_temp.web(t, 'seller', 'undo_salesman_payment',
+    '{"id":"s1","payment_id":"p1:CASH"}'), 'Only the owner can do this.');
+  PERFORM pg_temp.eq('undo', pg_temp.web(t, 'owner', 'undo_salesman_payment', '{"id":"s1","payment_id":"p1:CASH"}'), 's1');
+  PERFORM pg_temp.eq('undo twice', pg_temp.web(t, 'owner', 'undo_salesman_payment', '{"id":"s1","payment_id":"p1:CASH"}'), 's1');
+  PERFORM pg_temp.eq('cash left', pg_temp.drawer(t), '0/0/0');
+  PERFORM pg_temp.eq('owes again', public.pos_salesman_owed(t, 's1', true), 300000::bigint);
+  PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s1","payment_id":"p2","cash_minor_units":300000}');
+
+  PERFORM pg_temp.eq('return before give', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r1","quantity_milliunits":4000,"reason":"broken","refund":{"method":"CASH"}}'), 'The goods are not given yet.');
+  PERFORM pg_temp.web(t, 'owner', 'release_salesman_sale', '{"id":"s1"}');
+  PERFORM pg_temp.web(t, 'owner', 'give_salesman_sale', '{"id":"s1"}');
+  PERFORM pg_temp.eq('say how', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r1","quantity_milliunits":4000,"reason":"broken"}'), 'Choose how to give the money back.');
+  PERFORM pg_temp.eq('drawer is short', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r1","quantity_milliunits":4000,"reason":"broken","refund":{"method":"CASH"}}'),
+    'Not enough cash in the Register. It holds 3,000 Br. Do Cash in first, or use the bank.');
+  PERFORM pg_temp.eq('return', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r1","quantity_milliunits":4000,"reason":"broken","refund":{"method":"BOTH","cash_minor_units":100000,"bank_name":"CBE"}}'), 's1');
+  PERFORM pg_temp.eq('return twice', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r1","quantity_milliunits":4000,"reason":"broken","refund":{"method":"CASH"}}'), 's1');
+  PERFORM pg_temp.eq('drawer', pg_temp.drawer(t), '200000/200000/0');
+  PERFORM pg_temp.eq('nothing owed', public.pos_salesman_owed(t, 's1', true), 0::bigint);
+  PERFORM pg_temp.eq('on the load again', public.pos_salesman_left(t, 'i1', NULL), 394000::bigint);
+  PERFORM pg_temp.eq('more than they have', pg_temp.web(t, 'owner', 'return_salesman_sale',
+    '{"id":"s1","return_id":"r2","quantity_milliunits":7000,"reason":"x","refund":{"method":"BANK"}}'), 'The customer has only 6 carton.');
+  PERFORM pg_temp.eq('undo after money back', pg_temp.web(t, 'owner', 'undo_salesman_payment',
+    '{"id":"s1","payment_id":"p1:BANK"}'), 'Money was already given back on this sale.');
+
+  -- Cancelled: cash that came in goes back by bank when the owner says so.
+  PERFORM pg_temp.web(t, 'owner', 'create_salesman_sale',
+    '{"id":"s2","item_id":"i1","customer_name":"Omer","quantity_milliunits":1000,"price_minor_units":100000}');
+  PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p3","cash_minor_units":100000}');
+  PERFORM pg_temp.eq('cancel', pg_temp.web(t, 'owner', 'cancel_salesman_sale',
+    '{"id":"s2","refund":{"method":"BANK","bank_name":"CBE"}}'), 's2');
+  PERFORM pg_temp.eq('cash stays', pg_temp.drawer(t), '300000/300000/0');
+  PERFORM pg_temp.eq('says bank', (SELECT refund_cash_minor_units || '/' || refund_bank_minor_units || '/' || refund_bank_name
+    FROM public.salesman_sales WHERE customer_id = t AND id = 's2'), '0/100000/CBE');
+
+  -- The same from devices.
+  PERFORM pg_temp.shop(o);
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_item', pg_temp.item('i1', 'Sosi', now()));
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_customer', pg_temp.buyer('c1', 'Omer'));
+  r := jsonb_build_object('id', 'r1', 'sale_id', 's1', 'quantity_milliunits', 4000,
+    'cash_minor_units', 100000, 'bank_minor_units', 0, 'bank_name', null, 'reason', 'broken',
+    'created_by', 'owner', 'created_at', now());
+  PERFORM pg_temp.eq('return waits', pg_temp.push(o, 'A', 'owner', 'salesman_return', r),
+    'PENDING DEFERRED: the Salesman sale has not landed yet.');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', pg_temp.sale('s1', 'i1', 'c1', 5000, now())
+    || jsonb_build_object('released_at', now(), 'given_at', now()));
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_payment', pg_temp.pay('p1', 'CASH', 400000, '{"shift_id":"d"}'));
+  PERFORM pg_temp.eq('landed', pg_temp.drawer(o), '300000/300000/0');
+  PERFORM pg_temp.eq('seller cannot return', pg_temp.push(o, 'A', 'seller', 'salesman_return', r || '{"id":"r2"}'),
+    'REJECTED Only the owner can do this.');
+  PERFORM pg_temp.eq('twice, from two devices', pg_temp.push(o, 'B', 'owner', 'salesman_return', r || '{"id":"r3"}'),
+    'REJECTED These goods were already taken back.');
+  r := pg_temp.pay('p1', 'CASH', 400000, jsonb_build_object('shift_id', 'd', 'status', 'REJECTED', 'undone_at', now()));
+  PERFORM pg_temp.push(o, 'A', 'seller', 'salesman_payment', r);
+  PERFORM pg_temp.eq('seller undoes nothing', pg_temp.drawer(o), '300000/300000/0');
+  PERFORM pg_temp.eq('undone', pg_temp.push(o, 'A', 'owner', 'salesman_payment', r), 'APPLIED');
+  PERFORM pg_temp.push(o, 'B', 'owner', 'salesman_payment', r);
+  PERFORM pg_temp.eq('one undo', pg_temp.drawer(o), '-100000/-100000/0');
+  -- Paid and undone while offline arrives as one row, and changes nothing.
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_payment', r || '{"id":"p2"}');
+  PERFORM pg_temp.eq('in and out', pg_temp.drawer(o), '-100000/-100000/0');
 END; $$;
 
 -- 2c. The discount switch of a faktur customer syncs; an older app leaves it alone.

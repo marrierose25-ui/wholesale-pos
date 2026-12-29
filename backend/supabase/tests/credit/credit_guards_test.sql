@@ -557,6 +557,13 @@ SELECT pg_temp.expect_error('3.7e the owner has to say how it goes back',
        '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
        'wrong entry')$q$,
   'REFUND_REQUIRED: 5000');
+SELECT pg_temp.expect_error('cash back needs cash in the Register',
+  $q$SELECT public.pos_void_sale(
+       '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
+       'wrong entry', '{"method":"CASH"}')$q$,
+  'Not enough cash in the Register. It holds 11 Br.');
+SELECT public.pos_add_cash_movement('66666666-6666-6666-6666-666666666666', 'cg-owner',
+  'cg-shift-2', 'DEPOSIT', 5000, 'change', NULL, 'cg-mv-in');
 SELECT public.pos_void_sale(
   '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
   'wrong entry', '{"method":"CASH"}');
