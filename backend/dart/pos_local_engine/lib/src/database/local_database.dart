@@ -380,13 +380,15 @@ class LocalDatabase {
       if (columns.any((c) => c['name'] == column)) continue;
       await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
     }
-    // The older app may have pulled rows without these columns: fetch again.
+    // The older app may have pulled rows without these columns, and kept only
+    // one bank of a sale: fetch again.
     await db.delete(
       'settings',
-      where: 'key IN (?, ?)',
+      where: 'key IN (?, ?, ?)',
       whereArgs: [
         CloudSyncPuller.cursorKeyFor('salesman_payments'),
         CloudSyncPuller.cursorKeyFor('bulk_customers'),
+        CloudSyncPuller.cursorKeyFor('sale_payments'),
       ],
     );
   }
