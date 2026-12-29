@@ -195,7 +195,7 @@ class HistoryEntryGrid extends StatelessWidget {
             : constraints.maxWidth;
         return Wrap(
           spacing: gap,
-          runSpacing: isPhone(context) ? 0 : 12,
+          runSpacing: isPhone(context) ? 14 : 12,
           children: [
             for (final entry in ordered)
               SizedBox(

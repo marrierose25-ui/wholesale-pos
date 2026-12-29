@@ -440,6 +440,9 @@ class KitSelect<T> extends StatelessWidget {
   final String hint;
   final double height;
 
+  /// Cuts a long choice in the box with "…"; the menu shows all of it.
+  final int? maxLines;
+
   const KitSelect({
     super.key,
     required this.value,
@@ -447,6 +450,7 @@ class KitSelect<T> extends StatelessWidget {
     required this.onChanged,
     this.hint = 'Choose',
     this.height = 42,
+    this.maxLines,
   });
 
   @override
@@ -538,6 +542,8 @@ class KitSelect<T> extends StatelessWidget {
               child: Text(
                 selected?.label ?? hint,
                 softWrap: true,
+                maxLines: maxLines,
+                overflow: maxLines == null ? null : TextOverflow.ellipsis,
                 style: TextStyle(
                   color: selected == null
                       ? AppDesign.textMuted

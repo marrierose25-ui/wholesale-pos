@@ -434,6 +434,34 @@ void main() {
       expect(find.text('Branch'), findsWidgets);
     });
 
+    testWidgets('phone keeps search and a long store name on one row', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const long = 'መጋዘን ቁጥር 2 (ከአውቶቡስ ተራ አጠገብ)';
+      final repo = FakeInventoryRepository()
+        ..stores.addAll([_store('s1', 'Main'), _store('s2', long)])
+        ..items.add(_item('Berbere', onHand: 8000, reorder: 2000));
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      final store = find.byKey(const Key('inventory_store_select'));
+      expect(
+        tester.getCenter(store).dy,
+        tester.getCenter(find.byType(SearchBox)).dy,
+      );
+      await tester.tap(store);
+      await tester.pumpAndSettle();
+      // The menu shows the whole name, the box cuts it.
+      expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
+      await tester.tap(find.text(long));
+      await tester.pumpAndSettle();
+      final box = tester.widget<Text>(find.text(long));
+      expect((box.maxLines, box.overflow), (1, TextOverflow.ellipsis));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('phone row shows running number and full qty and SKU', (
       tester,
     ) async {
