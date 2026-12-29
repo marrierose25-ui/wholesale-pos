@@ -1926,7 +1926,7 @@ class SalesScreenState extends State<SalesScreen> {
               );
             },
           ),
-          if ((_bankTender ?? 0) > 0) ...[
+          if (_banks.isUsed) ...[
             const SizedBox(height: 10),
             BankSplitFields(
               split: _banks,

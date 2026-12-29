@@ -448,6 +448,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the second bank box stays while its amount is typed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openFilledForm(tester);
+      await nextStep(tester);
+      await tester.enterText(find.byKey(const Key('pos_bank')), '600');
+      await pumpFrames(tester, 3);
+      await tester.ensureVisible(find.byKey(const Key('bank_add')));
+      await tester.tap(find.byKey(const Key('bank_add')));
+      await pumpFrames(tester);
+      final box = find.byKey(const Key('bank_amount_1'));
+      for (final typed in ['4', '400.', '.', '1.2.3', '4,00', '400 ']) {
+        await tester.enterText(box, typed);
+        await pumpFrames(tester, 2);
+        expect(box, findsOneWidget, reason: 'typed "$typed"');
+      }
+    });
+  });
+
   testWidgets('a Loan sale saves with no change and the reason on the line', (
     tester,
   ) async {
