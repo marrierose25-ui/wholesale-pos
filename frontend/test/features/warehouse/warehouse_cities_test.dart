@@ -390,6 +390,11 @@ void main() {
         await tapText(tester, 'ቀሪ እቃ');
         await frames(tester);
         expect(tester.widget<AppSegmented>(bar).selectedIndex, 3);
+        // The name and its count are white on the blue.
+        for (final text in ['ቀሪ እቃ', '3']) {
+          final shown = find.descendant(of: bar, matching: find.text(text));
+          expect(tester.widget<Text>(shown.last).style!.color, Colors.white);
+        }
         expect(find.text('Adama One'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {

@@ -428,6 +428,61 @@ void main() {
   );
 
   testWidgets(
+    'a sale that two devices took the money of says it is paid too much',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final item = await repo.saveItem(
+        name: 'Sosi',
+        unit: 'carton',
+        boughtPriceMinorUnits: br(900),
+        sellingPriceMinorUnits: br(1000),
+        quantityMilliunits: 400000,
+        userId: 'owner',
+      );
+      final sale = await repo.saveSale(
+        itemId: item,
+        customerName: 'Omer',
+        quantityMilliunits: 50000,
+        unitPriceMinorUnits: br(1000),
+        userId: 'owner',
+      );
+      // As sync leaves it: each device paid the sale without the other's row.
+      for (final (id, birr) in [('here', 50000), ('there', 20000)]) {
+        await db.insert('salesman_payments', {
+          'id': id,
+          'sale_id': sale,
+          'method': 'CASH',
+          'amount_minor_units': br(birr),
+          'created_by': 'owner',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
+      await show(salesman(owner));
+      await tapText('Sosi');
+      expect(find.text('Paid too much: 20,000'), findsOneWidget);
+      expect(find.text('Paid'), findsNothing);
+      await tapText('Omer');
+      expect(find.text('Paid too much'), findsOneWidget);
+      expect(find.text('Remaining'), findsNothing);
+      expect(find.textContaining('−20,000'), findsNothing);
+      await page('paid too much');
+
+      // Given, it goes to history and still says so.
+      await db.update('salesman_sales', {
+        'released_at': DateTime.now().toIso8601String(),
+        'given_at': DateTime.now().toIso8601String(),
+      });
+      await show(salesman(owner));
+      await tapText('History');
+      await tap(find.textContaining('Today'));
+      expect(find.text('Paid too much: 20,000'), findsOneWidget);
+    }),
+  );
+
+  testWidgets(
     'the menu follows the rights',
     (tester) => tester.runAsync(() async {
       t = tester;

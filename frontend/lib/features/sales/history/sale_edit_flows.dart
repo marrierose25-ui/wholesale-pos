@@ -182,7 +182,7 @@ Future<bool> showEditPaymentsDialog(
               numeric: true,
               onChanged: (_) => setLocal(() {}),
             ),
-            if (b > 0) ...[
+            if (banks.isUsed) ...[
               const SizedBox(height: 10),
               BankSplitFields(
                 split: banks,

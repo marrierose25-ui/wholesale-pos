@@ -294,6 +294,11 @@ class SalesmanScreenState extends State<SalesmanScreen>
       chips: [
         s.isCancelled
             ? const StatusChipData('Cancelled', tone: StatusTone.red)
+            : s.paidTooMuch > 0
+            ? StatusChipData(
+                'Paid too much: ${formatMoney(s.paidTooMuch)}',
+                tone: StatusTone.red,
+              )
             : const StatusChipData('Paid', tone: StatusTone.green),
       ],
       totalMinor: s.total,

@@ -4,7 +4,7 @@ import '../app_design.dart';
 import 'phone_kit.dart';
 
 /// Segmented control used for detail tabs (Items | Payments | Pickups |
-/// Changes): grey track, white selected thumb with a soft shadow.
+/// Changes): grey track, blue selected thumb with a soft shadow.
 class AppSegmented extends StatelessWidget {
   final List<String> tabs;
   final int selectedIndex;
@@ -85,7 +85,7 @@ class AppSegmented extends StatelessWidget {
       tabs[i],
       maxLines: 1,
       style: TextStyle(
-        color: selected ? AppDesign.textStrong : AppDesign.textMuted,
+        color: selected ? AppDesign.onBlue : AppDesign.textMuted,
         fontSize: 13,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
         fontFamily: AppDesign.fontBody,
@@ -103,7 +103,7 @@ class AppSegmented extends StatelessWidget {
           alignment: Alignment.center,
           padding: EdgeInsets.symmetric(horizontal: counts == null ? 14 : 10),
           decoration: BoxDecoration(
-            color: selected ? AppDesign.card : Colors.transparent,
+            color: selected ? AppDesign.blue : Colors.transparent,
             borderRadius: BorderRadius.circular(AppDesign.pillRadius),
             boxShadow: selected ? AppDesign.pillShadow : null,
           ),
@@ -117,7 +117,9 @@ class AppSegmented extends StatelessWidget {
                     Text(
                       '$count',
                       style: TextStyle(
-                        color: count == 0
+                        color: selected
+                            ? AppDesign.onBlue
+                            : count == 0
                             ? AppDesign.textMuted
                             : AppDesign.primary,
                         fontSize: 12,

@@ -153,6 +153,8 @@ For loads that are not in the shop's own stock.
 4. **Mark as paid**, cash or bank, in one or more parts. From a worker it only
    asks: it counts when the owner presses **Approve**, on the sale or in the
    Register. When it is given and fully paid it goes to history by itself.
+   **Paid too much** in red means two devices without internet each took money
+   for the same sale. Both count, so ask who took the second one.
 
 The red number under an item is what its sales still owe. An item stays under
 **Selling** until nothing is left of it and everything is paid.

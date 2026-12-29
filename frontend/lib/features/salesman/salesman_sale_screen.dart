@@ -193,10 +193,16 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                 SummaryRow('Total', '${formatMoney(sale.total)} Br', big: true),
                 SummaryRow('Paid', formatMoney(sale.paid)),
                 SummaryRow(
-                  'Remaining',
-                  formatMoney(sale.isCancelled ? 0 : sale.remaining),
-                  tone: sale.isPaid || sale.isCancelled
+                  sale.paidTooMuch > 0 && !sale.isCancelled
+                      ? 'Paid too much'
+                      : 'Remaining',
+                  formatMoney(
+                    sale.isCancelled ? 0 : sale.remaining.abs(),
+                  ),
+                  tone: sale.remaining == 0 || sale.isCancelled
                       ? SummaryTone.normal
+                      : sale.paidTooMuch > 0
+                      ? SummaryTone.red
                       : SummaryTone.amber,
                 ),
               ],
