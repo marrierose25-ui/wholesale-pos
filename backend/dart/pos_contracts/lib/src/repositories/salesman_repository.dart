@@ -1,8 +1,8 @@
 import 'package:pos_core/salesman.dart';
 
 /// Salesman. Rights and rules are checked by the implementation:
-/// the 'salesman' tick reads the book and adds a sale, a warehouse user gives,
-/// everything else is the owner's.
+/// the 'salesman' tick reads the book, adds and releases a sale and asks for a
+/// payment, a warehouse user gives, everything else is the owner's.
 abstract interface class SalesmanRepository {
   /// [SalesmanBook.costs] is filled for an owner only.
   Future<SalesmanBook> book({required String userId});
@@ -43,11 +43,22 @@ abstract interface class SalesmanRepository {
   Future<void> release(String saleId, {required String userId});
   Future<void> give(String saleId, {required String userId});
   Future<void> cancel(String saleId, {required String userId});
+
+  /// An owner's payment counts at once. Anyone else's waits for the owner.
+  /// Cash goes into the drawer when it counts.
   Future<void> pay(
     String saleId, {
     required int cashMinor,
     required int bankMinor,
     String? bankName,
+    required String userId,
+  });
+  Future<void> approvePayment(
+    SalesmanPayment payment, {
+    required String userId,
+  });
+  Future<void> rejectPayment(
+    SalesmanPayment payment, {
     required String userId,
   });
 }

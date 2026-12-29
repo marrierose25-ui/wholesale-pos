@@ -205,8 +205,7 @@ class SalesScreenState extends State<SalesScreen> {
   final TextEditingController _creditDisplay = TextEditingController();
   final _reasonController = TextEditingController();
   final _cashController = TextEditingController();
-  final _bankController = TextEditingController();
-  final _bankChoice = BankChoice();
+  final _banks = BankSplit();
 
   /// When on, each line gets a "Take now" quantity and the sale is saved
   /// collect_later with the remainder waiting in sale_pickups.
@@ -360,8 +359,7 @@ class SalesScreenState extends State<SalesScreen> {
     _searchFocus.dispose();
     _creditDisplay.dispose();
     _cashController.dispose();
-    _bankController.dispose();
-    _bankChoice.dispose();
+    _banks.dispose();
     for (final controller in _takeNowControllers) {
       controller.dispose();
     }
@@ -422,8 +420,7 @@ class SalesScreenState extends State<SalesScreen> {
       _draftReceiptNumber = null;
       _reasonController.clear();
       _cashController.clear();
-      _bankController.clear();
-      _bankChoice.reset();
+      _banks.reset();
       _creditCustomer = null;
     });
     for (final line in dropped) {
@@ -546,8 +543,6 @@ class SalesScreenState extends State<SalesScreen> {
       ) ??
       0;
 
-  bool get _bankMissing => (_bankTender ?? 0) > 0 && _bankChoice.missing;
-
   int get _grandTotal {
     var sum = 0;
     for (final l in _review.lines) {
@@ -563,12 +558,8 @@ class SalesScreenState extends State<SalesScreen> {
     return MoneyUtils.stringToMinorUnits(text);
   }
 
-  /// Bank amount transferred, in minor units. Empty field = nothing sent.
-  int? get _bankTender {
-    final text = _bankController.text.trim();
-    if (text.isEmpty) return 0;
-    return MoneyUtils.stringToMinorUnits(text);
-  }
+  /// Bank money of every bank, in minor units. Empty field = nothing sent.
+  int? get _bankTender => _banks.total;
 
   /// An auto-picklist store always sells collect-later — the warehouse
   /// picks first and ticking the picklist records the PICKUP, so nothing is
@@ -686,7 +677,7 @@ class SalesScreenState extends State<SalesScreen> {
         (!_isGiveaway || _reasonController.text.trim().isNotEmpty) &&
         _loanRemainder != null &&
         !_loanNeedsCustomer &&
-        !_bankMissing &&
+        _banks.problem == null &&
         _takeNowValid &&
         // Give-back is cash; the bank tender alone can never exceed the
         // total.
@@ -799,13 +790,13 @@ class SalesScreenState extends State<SalesScreen> {
             amountMinorUnits: cashPay,
             createdAt: now,
           ),
-        if (bankPay > 0)
+        for (final b in _banks.parts)
           SalePayment(
             id: _uuid.v4(),
             saleId: saleId,
             method: 'BANK',
-            amountMinorUnits: bankPay,
-            bankName: _bankChoice.name,
+            amountMinorUnits: b.amount,
+            bankName: b.name,
             createdAt: now,
           ),
         if (loanPay > 0)
@@ -1152,7 +1143,7 @@ class SalesScreenState extends State<SalesScreen> {
         }
         if (wasGiveaway != (c.id == 'giveaway')) {
           _cashController.clear();
-          _bankController.clear();
+          _banks.setOnly('');
         }
       }),
       onCreated: (c) => setState(() {
@@ -1824,7 +1815,7 @@ class SalesScreenState extends State<SalesScreen> {
     if (_cashTender == null || _bankTender == null) {
       return 'Enter amounts like 1500 or 1500.50.';
     }
-    if (_bankMissing) return 'Choose which bank the money went into.';
+    if (_banks.problem case final problem?) return problem;
     if ((_bankTender ?? 0) > _grandTotal) {
       return 'Bank can not be more than the total.';
     }
@@ -1864,7 +1855,7 @@ class SalesScreenState extends State<SalesScreen> {
       'Bank',
       KitTextField(
         fieldKey: const Key('pos_bank'),
-        controller: _bankController,
+        controller: _banks.first,
         numeric: true,
         alignRight: true,
         bold: true,
@@ -1940,8 +1931,8 @@ class SalesScreenState extends State<SalesScreen> {
           ),
           if ((_bankTender ?? 0) > 0) ...[
             const SizedBox(height: 10),
-            BankPicker(
-              choice: _bankChoice,
+            BankSplitFields(
+              split: _banks,
               onChanged: () => setState(() {}),
             ),
           ],
@@ -1956,15 +1947,15 @@ class SalesScreenState extends State<SalesScreen> {
                   _cashController.text = MoneyUtils.minorUnitsToString(
                     _grandTotal,
                   );
-                  _bankController.text = '';
+                  _banks.setOnly('');
                 }),
                 child: const Text('All cash'),
               ),
               TextButton(
                 key: const Key('pos_all_bank'),
                 onPressed: () => setState(() {
-                  _bankController.text = MoneyUtils.minorUnitsToString(
-                    _grandTotal,
+                  _banks.setOnly(
+                    MoneyUtils.minorUnitsToString(_grandTotal),
                   );
                   _cashController.text = '';
                 }),

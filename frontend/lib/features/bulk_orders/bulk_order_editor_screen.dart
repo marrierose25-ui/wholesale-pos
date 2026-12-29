@@ -203,6 +203,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       } else {
         _customer = widget.customer;
         if (_customer != null) {
+          // Not caught here: a wrong price is worse than no page.
+          final onList = await widget.repository.listBulkCustomers();
+          _discountOn = onList.any(
+            (b) => b.customer.id == _customer!.id && b.discountOn,
+          );
           await _loadCustomerOrders(_customer!.id);
           await _loadCityName(_customer!.id);
         }
@@ -1723,19 +1728,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 ),
               ),
             ),
-          Material(type: MaterialType.transparency, child: SwitchListTile(
-            contentPadding: EdgeInsets.zero, title: const Text('Discount'),
-            subtitle: const Text("Uses each item's discount price"), value: _discountOn,
-            onChanged: !_canEdit ? null : (value) => setState(() {
-              _discountOn = value;
-              for (final line in _lines) {
-                final product = line.product;
-                if (product == null || !line.priceIsAuto) continue;
-                line.basePriceMinor = _basePriceFor(product, line.billedUnitIndex ?? 0);
-                line.price.text = MoneyUtils.minorUnitsToString(line.basePriceMinor);
-              }
-            }),
-          )),
+          if (_discountOn) const SummaryRow('Discount', 'On'),
           const KitLabel('የፊት ቀሪ'),
           if (_order == null)
             for (final prior in _customerOrders.where((o) => !o.isCancelled && o.archivedAt == null && o.balance > 0).take(1))

@@ -123,6 +123,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
           customer: _posCustomer(Map<String, dynamic>.from(row)),
           cityId: row['city_id'] as String?,
           openOrders: _int(row['open_orders']),
+          discountOn: row['discount_on'] == true,
         ),
     ];
   }
@@ -170,6 +171,16 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
   }) => _api.call('move_bulk_customer', {
         'customer_id': customerId,
         'city_id': cityId,
+      }).then((_) {});
+
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) => _api.call('set_bulk_customer_discount', {
+        'customer_id': customerId,
+        'on': on,
       }).then((_) {});
 
   @override

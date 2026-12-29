@@ -138,15 +138,16 @@ void main() {
         ),
       );
       await frames();
-      expect(find.text('Almaz'), findsNothing);
-      await tester.tap(find.text('Faktur').first);
-      await frames();
-      await tester.tap(find.text('Jigjiga'));
-      await frames();
       expect(find.text('Almaz'), findsOneWidget);
-      expect(find.textContaining('1 item left'), findsOneWidget);
+      expect(find.text('1 item waiting'), findsOneWidget);
       await tester.tap(find.text('Almaz'));
       await frames();
+      // 20 of 50 bags are left, and the price is of those 20.
+      expect(find.text('Sold price'), findsOneWidget);
+      expect(find.text('20 bag'), findsOneWidget);
+      expect(find.text('1,000'), findsWidgets);
+      expect(find.text('Bought'), findsNothing);
+      expect(find.text('Given'), findsNothing);
       // The faktur ቀሪ እቃ page has no history card.
       expect(find.textContaining('Given by warehouse'), findsNothing);
       await tester.tap(find.text('All'));
@@ -178,7 +179,7 @@ void main() {
       expect(gives.single.lines.single.qtyText, '30 bag');
       expect((await bulk.get('order')).hasPickupLeft, isFalse);
       expect(find.text('Almaz'), findsNothing);
-      expect(find.text('No fakturs waiting to collect'), findsOneWidget);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
     });
   });
 
@@ -286,10 +287,6 @@ void main() {
         user: worker(const ['pickups', 'bulk_orders_take']),
         bulkOrders: bulk,
       );
-      await tester.tap(find.text('Faktur').first);
-      await frames(tester);
-      await tester.tap(find.text('Jigjiga'));
-      await frames(tester);
       await tester.tap(find.text('Bekele'));
       await frames(tester);
       // No phone on this customer: the header is the city alone.
@@ -328,10 +325,6 @@ void main() {
       tester.view.physicalSize = size;
       await frames(tester, 3);
     }
-    await tester.tap(find.text('Faktur').first);
-    await frames(tester);
-    await tester.tap(find.text('Jigjiga'));
-    await frames(tester);
     await tester.tap(find.text('Almaz'));
     await frames(tester);
   }

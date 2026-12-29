@@ -498,7 +498,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     DateTime(now.year, now.month, now.day),
     userId: owner,
   );
-  expect(register.drawerEnd, br(2200));
+  expect(register.drawerEnd, br(22200));
   expect(register.reconciles, isTrue);
   final day = await shifts.getShiftSummary(
     await shifts.ensureActiveShift(owner),
@@ -513,8 +513,8 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   }
 
   // 1,500 + 1,000 sold (one sale edited from 2,000), 300 to the workers. The
-  // edit is counted once, and faktur money not at all.
-  expect(day['expected_cash'], br(2200));
+  // edit is counted once, and faktur money not at all. Salesman: 20,000 cash.
+  expect(day['expected_cash'], br(22200));
   // The tablet's own numbers.
   final balances = {
     for (final id in ['fa', 'fb', 'fc', 'fd', 'fe', 'fg'])

@@ -15,6 +15,7 @@ import '../../core/utils/plural.dart';
 import '../inventory/purchase_void_flow.dart';
 import '../sales/history/sale_edit_flows.dart';
 import '../sales/history/sale_history_source.dart';
+import '../salesman/salesman_dialogs.dart';
 import 'register_history_screen.dart';
 import 'register_kit.dart';
 
@@ -36,6 +37,9 @@ class RegisterScreen extends StatefulWidget {
 
   /// Purchase voids wait for the owner next to the sale voids.
   final DirectPurchaseRepository? directPurchaseRepository;
+
+  /// Its cash goes into this drawer, and its payments wait for the owner here.
+  final SalesmanRepository? salesman;
   final VoidCallback onShiftUpdated;
 
   /// Opens the day report print. The ⋮ item is hidden when null.
@@ -51,6 +55,7 @@ class RegisterScreen extends StatefulWidget {
     this.inventoryRepository,
     this.workersPayRepository,
     this.directPurchaseRepository,
+    this.salesman,
     required this.onShiftUpdated,
     this.onPrintDayReport,
   });
@@ -73,6 +78,7 @@ class RegisterScreenState extends State<RegisterScreen>
   List<VoidRequest> _saleVoids = const [];
   List<CashMovement> _cashVoids = const [];
   List<DirectPurchase> _purchaseVoids = const [];
+  List<(SalesmanSale, SalesmanPayment)> _salesmanWaiting = const [];
 
   // The workers' pay pill state (balance + the last 30 days of
   // ledger rows for the since-last-zero window). Null when the backend has
@@ -141,7 +147,17 @@ class RegisterScreenState extends State<RegisterScreen>
       var saleVoids = const <VoidRequest>[];
       var cashVoids = const <CashMovement>[];
       var purchaseVoids = const <DirectPurchase>[];
+      var salesmanWaiting = const <(SalesmanSale, SalesmanPayment)>[];
       if (_isOwner) {
+        try {
+          final book = await widget.salesman?.book(userId: userId);
+          salesmanWaiting = [
+            for (final s in book?.sales ?? const <SalesmanSale>[])
+              for (final p in s.waitingPayments) (s, p),
+          ];
+        } catch (_) {
+          // The drawer still shows.
+        }
         try {
           purchaseVoids =
               await widget.directPurchaseRepository?.pendingPurchaseVoids() ??
@@ -179,6 +195,7 @@ class RegisterScreenState extends State<RegisterScreen>
         _saleVoids = saleVoids;
         _cashVoids = cashVoids;
         _purchaseVoids = purchaseVoids;
+        _salesmanWaiting = salesmanWaiting;
         _workersBalance = workersBalance;
         _workersEntries = workersEntries;
         _isLoading = false;
@@ -343,6 +360,43 @@ class RegisterScreenState extends State<RegisterScreen>
     }
   }
 
+  Future<void> _decideSalesman(
+    SalesmanSale s,
+    SalesmanPayment p,
+    bool approve,
+  ) async {
+    if (await decideSalesmanPayment(
+      context,
+      repository: widget.salesman!,
+      sale: s,
+      payment: p,
+      userId: widget.currentUser.id,
+      approve: approve,
+    )) {
+      widget.onShiftUpdated();
+      await loadData(silent: true);
+    }
+  }
+
+  /// Today's drawer money that has no card of its own.
+  List<(String, String, int)> get _totals => [
+    if (_day case final day?) ...[
+      if (day.cashSales != 0) ('POS', 'Cash from sales today', day.cashSales),
+      if (day.salesmanCash != 0)
+        (
+          'Salesman',
+          day.salesmanCash > 0 ? 'Cash paid today' : 'Cash given back today',
+          day.salesmanCash,
+        ),
+      if (day.voidRefundsCash + day.cashRefunds != 0)
+        (
+          'Refunds',
+          'Cash given back today',
+          -(day.voidRefundsCash + day.cashRefunds),
+        ),
+    ],
+  ];
+
   bool get _showWorkersPay =>
       _workersBalance != null &&
       (_workersBalance != 0 || _workersEntries.isNotEmpty);
@@ -437,7 +491,8 @@ class RegisterScreenState extends State<RegisterScreen>
               if (_isOwner &&
                   (_saleVoids.isNotEmpty ||
                       _cashVoids.isNotEmpty ||
-                      _purchaseVoids.isNotEmpty)) ...[
+                      _purchaseVoids.isNotEmpty ||
+                      _salesmanWaiting.isNotEmpty)) ...[
                 const SizedBox(height: 14),
                 _waitingCard(),
               ],
@@ -536,8 +591,11 @@ class RegisterScreenState extends State<RegisterScreen>
   }
 
   Widget _movementsHeader() {
-    final credits = _movements.where((m) => m.isDeposit).length;
-    final debits = _movements.length - credits;
+    final credits =
+        _movements.where((m) => m.isDeposit).length +
+        _totals.where((t) => t.$3 > 0).length;
+    final all = _movements.length + _totals.length;
+    final debits = all - credits;
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -555,7 +613,7 @@ class RegisterScreenState extends State<RegisterScreen>
         ),
         AppPillBar(
           items: [
-            AppPillItem('All', count: _movements.length),
+            AppPillItem('All', count: all),
             AppPillItem('Cash in', count: credits),
             AppPillItem('Cash out', count: debits),
           ],
@@ -575,10 +633,14 @@ class RegisterScreenState extends State<RegisterScreen>
             (_filter == 2 && !m.isDeposit))
           m,
     ];
-    if (visible.isEmpty) {
+    final totals = [
+      for (final t in _totals)
+        if (_filter == 0 || (_filter == 1) == (t.$3 > 0)) t,
+    ];
+    if (visible.isEmpty && totals.isEmpty) {
       return KitCard(
         child: Text(
-          'No credits or debits today',
+          'No money in or out today',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: AppDesign.textMuted,
@@ -591,6 +653,28 @@ class RegisterScreenState extends State<RegisterScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        for (final (title, sub, amount) in totals) ...[
+          KitCard(
+            child: Row(
+              children: [
+                MovementAvatar(deposit: amount > 0),
+                const SizedBox(width: 12),
+                Expanded(child: LineItemCell(title, sub: sub)),
+                Text(
+                  '${amount > 0 ? '+' : '−'}${formatMoney(amount.abs())}',
+                  style: AppDesign.data(
+                    fontSize: 16,
+                    weight: FontWeight.w700,
+                    color: amount > 0
+                        ? AppDesign.amountGreen
+                        : AppDesign.amountRed,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         for (final m in visible) ...[
           CashMovementCard(movement: m, onTap: () => _openMovement(m)),
           const SizedBox(height: 10),
@@ -628,6 +712,8 @@ class RegisterScreenState extends State<RegisterScreen>
           const SizedBox(height: 8),
           SummaryRow('From yesterday', formatMoney(day.drawerStart)),
           SummaryRow('Cash sales', money(day.cashSales)),
+          if (day.salesmanCash != 0)
+            SummaryRow('Salesman cash', money(day.salesmanCash)),
           SummaryRow('Cash in', money(day.creditsIn)),
           SummaryRow('Cash out', money(-day.debitsOut)),
           if (day.workersPaid != 0)
@@ -676,7 +762,10 @@ class RegisterScreenState extends State<RegisterScreen>
 
   Widget _waitingCard() {
     final count =
-        _saleVoids.length + _cashVoids.length + _purchaseVoids.length;
+        _saleVoids.length +
+        _cashVoids.length +
+        _purchaseVoids.length +
+        _salesmanWaiting.length;
     Widget item(
       String title,
       String sub,
@@ -741,6 +830,17 @@ class RegisterScreenState extends State<RegisterScreen>
     }
 
     final rows = <Widget>[
+      for (final (s, p) in _salesmanWaiting)
+        item(
+          'Salesman payment ${formatMoney(p.amountMinorUnits)}',
+          '${s.numberLabel} · ${s.customerName} · ${salesmanPaymentWay(p)}'
+              '${p.createdByName == null ? '' : ' · ${p.createdByName}'}',
+          () => _decideSalesman(s, p, false),
+          () => _decideSalesman(s, p, true),
+          effect: p.method == 'CASH'
+              ? 'The cash goes into the drawer when you approve.'
+              : null,
+        ),
       for (final r in _saleVoids)
         item(
           'Void sale ${r.sale?.receiptNumber ?? ''}'

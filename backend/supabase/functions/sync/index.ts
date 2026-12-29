@@ -392,10 +392,12 @@ const MUTABLE_ENTITIES = new Set([
   // Faktur cities are renamed in place.
   "faktur_city",
   // Salesman: loads, their bought price and the steps of a sale change after
-  // creation. Payments, corrections and customers are written once.
+  // creation, and the owner decides a payment. Corrections and customers are
+  // written once.
   "salesman_item",
   "salesman_item_cost",
   "salesman_sale",
+  "salesman_payment",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

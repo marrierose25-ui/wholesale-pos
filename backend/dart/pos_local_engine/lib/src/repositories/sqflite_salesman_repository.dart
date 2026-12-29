@@ -64,9 +64,10 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
             orderBy: 'name COLLATE NOCASE',
           ),
           'sales': await txn.rawQuery('$_saleSql ORDER BY s.created_at DESC'),
-          'payments': await txn.query(
-            'salesman_payments',
-            orderBy: 'created_at',
+          'payments': await txn.rawQuery(
+            'SELECT p.*, u.username AS created_by_name '
+            'FROM salesman_payments p LEFT JOIN users u ON u.id = p.created_by '
+            'ORDER BY p.created_at',
           ),
           'adjustments': await txn.query(
             'salesman_adjustments',
@@ -388,9 +389,10 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
           quantityMilliunits,
           unitPriceMinorUnits,
         );
-        if (total < old.paid) {
+        final paid = old.paid + old.waiting;
+        if (total < paid) {
           throw Exception(
-            '${MoneyUtils.formatBr(old.paid)} is already paid. '
+            '${MoneyUtils.formatBr(paid)} is already paid. '
             'The total cannot be less.',
           );
         }
@@ -489,6 +491,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     step: 'released',
     action: 'SALESMAN_SALE_RELEASED',
     verb: 'Released',
+    rights: const {'salesman'},
     check: (s) {
       if (s.releasedAt != null) throw Exception('Already released.');
     },
@@ -528,17 +531,14 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     String? bankName,
     required String userId,
   }) => _db.transaction((txn) async {
-    await _require(txn, userId, null);
+    final owner = await _require(txn, userId, const {'salesman'});
     final sale = await _sale(txn, saleId);
     _refuseClosed(sale);
     if (cashMinor < 0 || bankMinor < 0 || cashMinor + bankMinor == 0) {
       throw Exception('Write the amount.');
     }
-    if (cashMinor + bankMinor > sale.remaining) {
-      throw Exception(
-        'Only ${MoneyUtils.formatBr(sale.remaining)} is not paid.',
-      );
-    }
+    if (cashMinor + bankMinor > sale.payable) _tooMuchMoney(sale.payable);
+    final shift = owner && cashMinor > 0 ? await _openShift(txn) : null;
     for (final (method, amount) in [('CASH', cashMinor), ('BANK', bankMinor)]) {
       if (amount == 0) continue;
       final id = const Uuid().v4();
@@ -548,6 +548,8 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
         'method': method,
         'amount_minor_units': amount,
         'bank_name': method == 'BANK' ? bankName : null,
+        'status': owner ? null : 'PENDING',
+        'shift_id': method == 'CASH' ? shift : null,
         'created_by': userId,
         'created_at': _now(),
       });
@@ -562,8 +564,80 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     await _audit(
       txn,
       userId,
-      'SALESMAN_SALE_PAID',
-      'Paid ${MoneyUtils.formatBr(cashMinor + bankMinor)} on ${_label(sale)}.',
+      owner ? 'SALESMAN_SALE_PAID' : 'SALESMAN_PAYMENT_ASKED',
+      '${owner ? 'Paid' : 'Asked to add'} ${MoneyUtils.formatBr(cashMinor + bankMinor)} on ${_label(sale)}.',
+    );
+  });
+
+  static Never _tooMuchMoney(int payable) => throw Exception(
+    'Only ${MoneyUtils.formatBr(payable < 0 ? 0 : payable)} is not paid.',
+  );
+
+  /// The drawer that takes the cash.
+  Future<String> _openShift(Transaction txn) async {
+    final rows = await txn.query(
+      'shifts',
+      columns: ['id'],
+      where: "status = 'OPEN'",
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw Exception('Open the Register once first: the cash goes into it.');
+    }
+    return rows.single['id'] as String;
+  }
+
+  @override
+  Future<void> approvePayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _decide(payment, userId, approve: true);
+
+  @override
+  Future<void> rejectPayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _decide(payment, userId, approve: false);
+
+  Future<void> _decide(
+    SalesmanPayment payment,
+    String userId, {
+    required bool approve,
+  }) => _db.transaction((txn) async {
+    await _require(txn, userId, null);
+    final sale = await _sale(txn, payment.saleId);
+    _refuseClosed(sale);
+    final asked = sale.waitingPayments
+        .where((p) => p.id == payment.id)
+        .firstOrNull;
+    if (asked == null) throw Exception('This payment is already decided.');
+    if (approve && asked.amountMinorUnits > sale.remaining) {
+      _tooMuchMoney(sale.remaining);
+    }
+    await txn.update(
+      'salesman_payments',
+      {
+        'status': approve ? 'APPROVED' : 'REJECTED',
+        'decided_by': userId,
+        'decided_at': _now(),
+        if (approve && asked.method == 'CASH') 'shift_id': await _openShift(txn),
+      },
+      where: 'id = ?',
+      whereArgs: [asked.id],
+    );
+    await _queue(
+      txn,
+      SyncEntities.salesmanPayment,
+      'salesman_payments',
+      asked.id,
+      userId,
+    );
+    await _audit(
+      txn,
+      userId,
+      approve ? 'SALESMAN_PAYMENT_APPROVED' : 'SALESMAN_PAYMENT_REJECTED',
+      '${approve ? 'Approved' : 'Rejected'} '
+          '${MoneyUtils.formatBr(asked.amountMinorUnits)} on ${_label(sale)}.',
     );
   });
 

@@ -847,7 +847,8 @@ CREATE TABLE bulk_customers (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT,
-  city_id TEXT
+  city_id TEXT,
+  discount_on INTEGER NOT NULL DEFAULT 0
 )
 ''',
   '''
@@ -1108,7 +1109,11 @@ CREATE TABLE salesman_payments (
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
   bank_name TEXT,
   created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  status TEXT CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  decided_by TEXT,
+  decided_at TEXT,
+  shift_id TEXT
 )
 ''',
   'CREATE INDEX salesman_payments_sale_id ON salesman_payments(sale_id)',

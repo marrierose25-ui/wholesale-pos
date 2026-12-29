@@ -34,6 +34,8 @@ List<StatusChip> salesmanSaleChips(SalesmanSale s) => [
         s.paid > 0 ? '${formatMoney(s.remaining)} remaining' : 'Not paid',
         tone: StatusTone.amber,
       ),
+    if (s.waiting > 0)
+      const StatusChip('Payment waiting', tone: StatusTone.amber),
   ],
 ];
 

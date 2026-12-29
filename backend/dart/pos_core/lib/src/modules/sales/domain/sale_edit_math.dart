@@ -57,6 +57,9 @@ class SaleEditLineQty {
   });
 }
 
+/// What went into one bank. [name] is null when nobody said which.
+typedef BankPart = ({String? name, int amount});
+
 /// Whole-sale payment split. [loan] is money left on the customer's credit.
 class SalePaymentSplit {
   final int cash;
@@ -66,11 +69,15 @@ class SalePaymentSplit {
   /// The bank of [bank]; null keeps the one the sale already has.
   final String? bankName;
 
+  /// [bank] per bank. Empty: all of it is in [bankName].
+  final List<BankPart> banks;
+
   const SalePaymentSplit({
     required this.cash,
     required this.bank,
     required this.loan,
     this.bankName,
+    this.banks = const [],
   });
 
   int get total => cash + bank + loan;
@@ -106,6 +113,37 @@ abstract final class SaleEditMath {
     bank: newSplit.bank - oldSplit.bank,
     loan: newSplit.loan - oldSplit.loan,
   );
+
+  /// A sale's bank payments once they come to [total]. What went away comes off
+  /// the bank it was given back from, then off the others, last name first; the
+  /// server's pos_bank_left does the same. More goes to the first bank.
+  static List<BankPart> banksFor(
+    List<BankPart> old,
+    int total, {
+    String? from,
+  }) {
+    if (total <= 0) return const [];
+    if (old.isEmpty) return [(name: null, amount: total)];
+    var less = old.fold(0, (sum, b) => sum + b.amount) - total;
+    final left = [...old];
+    if (less <= 0) {
+      left[0] = (name: old[0].name, amount: old[0].amount - less);
+      return left;
+    }
+    final order = [for (var i = 0; i < old.length; i++) i]
+      ..sort((a, b) {
+        if (from != null && (old[a].name == from) != (old[b].name == from)) {
+          return old[a].name == from ? -1 : 1;
+        }
+        return (old[b].name ?? '').compareTo(old[a].name ?? '');
+      });
+    for (final i in order) {
+      final cut = less < old[i].amount ? less : old[i].amount;
+      left[i] = (name: old[i].name, amount: old[i].amount - cut);
+      less -= cut;
+    }
+    return left.where((b) => b.amount > 0).toList();
+  }
 
   /// What is left of a sale's payments after [amount] went back by [way].
   /// The money given comes off the payment of the same kind first, then off

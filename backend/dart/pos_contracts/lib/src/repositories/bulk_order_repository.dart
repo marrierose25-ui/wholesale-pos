@@ -84,6 +84,13 @@ abstract class BulkOrderRepository {
     required String userId,
   });
 
+  /// Owner: whether this customer's new fakturs use the discount prices.
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  });
+
   /// Owner: adds a saved customer to the faktur list in [cityId].
   Future<void> addBulkCustomer(
     String customerId, {

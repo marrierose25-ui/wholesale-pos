@@ -1100,6 +1100,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_bulk_customers",
   "save_bulk_customer",
   "remove_bulk_customer",
+  "set_bulk_customer_discount",
+  "approve_salesman_payment",
+  "reject_salesman_payment",
   // Faktur cities, oldest-first payment, left for pickup, and the
   // cancel credits behind the customer tiles.
   "list_faktur_cities",

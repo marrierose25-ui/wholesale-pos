@@ -61,7 +61,8 @@ class SaleReceiptModel {
   final Map<String, String> tenders;
 
   /// The bank the bank part went into.
-  final String? bankName;
+  /// Name and amount of each bank payment.
+  final List<(String?, String)> banks;
 
   /// R3 print: "Edited {date}" under the number for an edited sale.
   final DateTime? editedAt;
@@ -88,7 +89,7 @@ class SaleReceiptModel {
     required this.change,
     this.changeMinorUnits = 0,
     required this.tenders,
-    this.bankName,
+    this.banks = const [],
     this.editedAt,
     this.collectLater = const [],
     this.isGiveaway = false,
@@ -112,7 +113,7 @@ class SaleReceiptModel {
         ),
     ];
     final tenders = <String, String>{};
-    String? bankName;
+    var banks = const <(String?, String)>[];
     if (sale.payments.isNotEmpty) {
       final sums = <String, int>{};
       for (final payment in sale.payments) {
@@ -122,10 +123,11 @@ class SaleReceiptModel {
       tenders.addAll(
         sums.map((k, v) => MapEntry(k, MoneyUtils.formatBr(v))),
       );
-      bankName = sale.payments
-          .where((p) => p.method == 'BANK')
-          .firstOrNull
-          ?.bankName;
+      banks = [
+        for (final p in sale.payments)
+          if (p.method == 'BANK')
+            (p.bankName, MoneyUtils.formatBr(p.amountMinorUnits)),
+      ];
     } else if (sale.paymentMethod != 'MIXED') {
       tenders[sale.paymentMethod] = MoneyUtils.formatBr(sale.totalMinorUnits);
     }
@@ -144,7 +146,7 @@ class SaleReceiptModel {
       change: MoneyUtils.formatBr(sale.changeMinorUnits),
       changeMinorUnits: sale.changeMinorUnits,
       tenders: tenders,
-      bankName: bankName,
+      banks: banks,
       editedAt: editedAt ?? sale.editedAt,
       collectLater: collectLater,
       isGiveaway: isGiveaway,
@@ -165,12 +167,12 @@ Future<pw.Document> buildSaleReceiptPrint({
     if (!model.isGiveaway || model.isPaidGiveaway) ...[
       if (model.tenders.containsKey('CASH'))
         MapEntry('Paid in cash', model.tenders['CASH']!),
-      if (model.tenders.containsKey('BANK'))
+      if (model.banks.isEmpty && model.tenders.containsKey('BANK'))
+        MapEntry('Paid by bank', model.tenders['BANK']!),
+      for (final (name, amount) in model.banks)
         MapEntry(
-          model.bankName == null
-              ? 'Paid by bank'
-              : 'Paid by bank (${model.bankName})',
-          model.tenders['BANK']!,
+          name == null ? 'Paid by bank' : 'Paid by bank ($name)',
+          amount,
         ),
       if (model.tenders.containsKey('LOAN'))
         MapEntry('Loan', model.tenders['LOAN']!),

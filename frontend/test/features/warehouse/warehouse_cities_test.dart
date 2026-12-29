@@ -288,23 +288,12 @@ void main() {
       await pumpScreen(tester, data, size);
       await tapText(tester, 'ቀሪ እቃ');
       await frames(tester);
-      await tapText(tester, 'Faktur');
-      await frames(tester);
-      await expectCityList(tester);
+      // One list with every faktur, and the pills stay above it.
+      expect(find.byType(AppPillBar), findsOneWidget);
+      for (final name in ['Adama One', 'Adama Two', 'Hawassa One']) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
 
-      await tapText(tester, 'Adama');
-      await frames(tester);
-      expect(find.text('‹ Adama'), findsOneWidget);
-      expect(find.text('Adama One'), findsOneWidget);
-      expect(find.text('Adama Two'), findsOneWidget);
-      expect(find.text('Hawassa One'), findsNothing);
-
-      // Embedded Back inside a city returns to the cities.
-      await tester.binding.handlePopRoute();
-      await frames(tester, 3);
-      expect(cityCount(tester, 'Adama'), '2');
-
-      // Search finds the Hawassa faktur from the city list.
       await tester.enterText(find.byType(TextField).first, 'Hawassa');
       await frames(tester, 3);
       expect(find.text('Hawassa One'), findsOneWidget);
@@ -312,9 +301,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '');
       await frames(tester, 3);
 
-      // Give one fully -> Adama 1.
-      await tapText(tester, 'Adama');
-      await frames(tester);
+      // Give one fully: only that one leaves.
       await tapText(tester, 'Adama One');
       await frames(tester);
       await tapText(tester, 'All');
@@ -324,26 +311,14 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       await frames(tester, 25);
-      expect(find.text('Adama Two'), findsOneWidget);
       expect(find.text('Adama One'), findsNothing);
-      await tapText(tester, '‹ Adama');
-      await frames(tester, 3);
-      expect(cityCount(tester, 'Adama'), '1');
+      expect(find.text('Adama Two'), findsOneWidget);
+      expect(find.text('Hawassa One'), findsOneWidget);
 
-      // Give the last -> back on the cities without Adama.
-      await tapText(tester, 'Adama');
+      // The other lists are one tap away.
+      await tapText(tester, 'Faktur');
       await frames(tester);
-      await tapText(tester, 'Adama Two');
-      await frames(tester);
-      await tapText(tester, 'All');
-      await frames(tester, 3);
-      await tapText(tester, 'Hand over');
-      await frames(tester, 50);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
-      await frames(tester, 25);
-      expect(cityCount(tester, 'Adama'), isNull);
-      expect(cityCount(tester, 'Hawassa'), '1');
+      expect(cityCount(tester, 'Adama'), '2');
       expect(tester.takeException(), isNull);
     } finally {
       await data.db.close();
@@ -351,14 +326,10 @@ void main() {
   }
 
 
-  Future<void> runNoCity(WidgetTester tester, bool pickupsOption) async {
+  Future<void> runNoCity(WidgetTester tester) async {
     final data = await seed(withNoCity: true);
     try {
       await pumpScreen(tester, data, const Size(1280, 1000));
-      if (pickupsOption) {
-        await tapText(tester, 'ቀሪ እቃ');
-        await frames(tester);
-      }
       await tapText(tester, 'Faktur');
       await frames(tester);
       expect(cityCount(tester, 'Adama'), '2');
@@ -380,13 +351,7 @@ void main() {
   testWidgets('customer without a city sits under No city (Orders)', (
     tester,
   ) async {
-    await tester.runAsync(() => runNoCity(tester, false));
-  });
-
-  testWidgets('customer without a city sits under No city (ቀሪ እቃ)', (
-    tester,
-  ) async {
-    await tester.runAsync(() => runNoCity(tester, true));
+    await tester.runAsync(() => runNoCity(tester));
   });
 
   for (final size in const [Size(1280, 1000), Size(400, 900)]) {
@@ -396,7 +361,7 @@ void main() {
     ) async {
       await tester.runAsync(() => runOrders(tester, size));
     });
-    testWidgets('ቀሪ እቃ option city counts and back at $label', (
+    testWidgets('ቀሪ እቃ is one list at $label', (
       tester,
     ) async {
       await tester.runAsync(() => runPickups(tester, size));

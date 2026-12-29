@@ -86,4 +86,18 @@ void main() {
       throwsException,
     );
   });
+
+  test('two banks after a change of the total', () {
+    const two = [(name: 'Awash', amount: 300), (name: 'CBE', amount: 700)];
+    expect(SaleEditMath.banksFor(two, 1000), two);
+    expect(SaleEditMath.banksFor(two, 1200).first.amount, 500);
+    // Less comes off the last name first, or off the bank it went back from.
+    expect(SaleEditMath.banksFor(two, 900), [two[0], (name: 'CBE', amount: 600)]);
+    expect(SaleEditMath.banksFor(two, 200), [(name: 'Awash', amount: 200)]);
+    expect(SaleEditMath.banksFor(two, 600, from: 'Awash'), [
+      (name: 'CBE', amount: 600),
+    ]);
+    expect(SaleEditMath.banksFor(two, 0), isEmpty);
+    expect(SaleEditMath.banksFor(const [], 5), [(name: null, amount: 5)]);
+  });
 }

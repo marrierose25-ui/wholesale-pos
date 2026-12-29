@@ -270,6 +270,27 @@ class SqfliteSaleRepository implements SaleRepository {
       final oldBankName = oldPayments
           .where((p) => p['method'] == 'BANK')
           .firstOrNull?['bank_name'] as String?;
+      // An edit that names no bank keeps the ones written before.
+      final newBanks = newPayments.banks.isNotEmpty
+          ? newPayments.banks
+          : newPayments.bankName != null
+          ? [(name: newPayments.bankName, amount: newPayments.bank)]
+          : SaleEditMath.banksFor(
+              [
+                for (final p in oldPayments)
+                  if (p['method'] == 'BANK')
+                    (
+                      name: p['bank_name'] as String?,
+                      amount: (p['amount_minor_units'] as num).toInt(),
+                    ),
+              ],
+              newPayments.bank,
+              from: edit.refund?.bankName,
+            );
+      if (newBanks.any((b) => b.amount < 0) ||
+          newBanks.fold(0, (sum, b) => sum + b.amount) != newPayments.bank) {
+        throw Exception('Sale totals do not match the line items or payment.');
+      }
       final deltas = SaleEditMath.paymentDeltas(
         oldPaymentSplit,
         newPayments,
@@ -414,9 +435,9 @@ class SqfliteSaleRepository implements SaleRepository {
       );
       final newPaymentMaps = <Map<String, dynamic>>[];
       for (final entry in [
-        ('CASH', newPayments.cash),
-        ('BANK', newPayments.bank),
-        ('LOAN', newPayments.loan),
+        ('CASH', newPayments.cash, null),
+        for (final b in newBanks) ('BANK', b.amount, b.name),
+        ('LOAN', newPayments.loan, null),
       ]) {
         if (entry.$2 <= 0) continue;
         newPaymentMaps.add({
@@ -424,10 +445,7 @@ class SqfliteSaleRepository implements SaleRepository {
           'sale_id': edit.saleId,
           'method': entry.$1,
           'amount_minor_units': entry.$2,
-          // An edit that does not name a bank keeps the one written before.
-          'bank_name': entry.$1 == 'BANK'
-              ? newPayments.bankName ?? oldBankName
-              : null,
+          'bank_name': entry.$3,
           'created_at': iso,
         });
       }
@@ -1581,21 +1599,24 @@ class SqfliteSaleRepository implements SaleRepository {
   }
 
   /// A payments list is valid when every tender is positive, names a known
-  /// method, belongs to this sale, uses each method at most once, and sums
+  /// method, belongs to this sale, uses cash, loan and each bank at most once, and sums
   /// exactly to the sale total. The header `paymentMethod` must be the value
   /// [deriveSalePaymentMethod] computes from the split, and the flat
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
   static void _validatePayments(Sale sale) {
-    final seen = <String>{};
+    final seen = <(String, String?)>{};
     var allocated = 0;
     for (final payment in sale.payments) {
       if (payment.id.trim().isEmpty ||
           payment.saleId != sale.id ||
           !{'CASH', 'BANK', 'LOAN'}.contains(payment.method) ||
           payment.amountMinorUnits <= 0 ||
-          !seen.add(payment.method)) {
+          !seen.add((
+            payment.method,
+            payment.method == 'BANK' ? payment.bankName : null,
+          ))) {
         throw Exception('Sale contains an invalid payment.');
       }
       allocated += payment.amountMinorUnits;

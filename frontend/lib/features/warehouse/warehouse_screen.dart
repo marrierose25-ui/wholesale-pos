@@ -161,7 +161,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool _loading = true;
   String? _error;
   int _tab = 0;
-  int _viewMode = 0;
+  int? _pickupCount;
   String? _selectedCity;
 
   Timer? _pollTimer;
@@ -178,6 +178,10 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool get _canTake => _isOwner || _canFill || _canCreate;
   bool get _canSeeMoney => _canCreate || _canFill;
   bool get _hasPickups => widget.pickupRepository != null && widget.currentUser.can('pickups');
+  /// ቀሪ እቃ is the last pill, after Orders, Faktur and Salesman.
+  int get _pickupsTab => widget.salesman != null ? 3 : 2;
+  bool get _showPickups =>
+      _hasPickups && (!_hasOrders || _tab == _pickupsTab);
   bool get _hasOrders => _canCreate || _canFill || _canBulkTake;
 
   /// Only the owner or a `bulk_orders_take` tick can give bulk lines; other
@@ -193,7 +197,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
   @override
   void initState() {
     super.initState();
-    if (!_hasOrders && _hasPickups) _viewMode = 1;
     refresh();
     if (_canFill) {
       _pollTimer = Timer.periodic(_pollInterval, (_) => _pollQueue());
@@ -202,7 +205,10 @@ class WarehouseScreenState extends State<WarehouseScreen>
 
   void openPickups() {
     if (!_hasPickups) return;
-    setState(() => _viewMode = 1);
+    setState(() {
+      _tab = _pickupsTab;
+      _selectedCity = null;
+    });
   }
 
   @override
@@ -714,10 +720,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
       ),
   ]..sort((a, b) => a.time.compareTo(b.time));
 
-  bool get hasOpenCity => _viewMode == 0 ? _selectedCity != null : (_pickupsKey.currentState?.hasOpenCity ?? false);
+  bool get hasOpenCity => _selectedCity != null;
 
   bool closeCity() {
-    if (_viewMode != 0) return _pickupsKey.currentState?.closeCity() ?? false;
     if (_selectedCity == null) return false;
     setState(() => _selectedCity = null);
     widget.onCityChanged?.call();
@@ -737,7 +742,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
         title: 'Warehouse',
         showBack: openedOverAPage(context),
         chips: [
-          if (!_loading && _viewMode == 0)
+          if (!_loading && !_showPickups)
             StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),
         ],
         actions: [
@@ -760,20 +765,40 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
-  /// The Orders / ቀሪ እቃ switch stays in one place above both lists.
+  /// The pills stay in one place above every list.
   Widget _body() {
-    if (!_hasOrders || !_hasPickups) return _list();
+    if (!_hasOrders) return _list();
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: AppSegmented(
-            tabs: const ['Orders', 'ቀሪ እቃ'],
-            selectedIndex: _viewMode,
-            onSelect: (i) => setState(() {
-              _viewMode = i;
-              _selectedCity = null;
-            }),
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              heightFactor: 1,
+              child: AppPillBar(
+                items: [
+                  AppPillItem('Orders', count: _open.length),
+                  AppPillItem('Faktur', count: _bulkGive.length),
+                  if (widget.salesman != null)
+                    AppPillItem('Salesman', count: _salesmanGive.length),
+                  if (_hasPickups) AppPillItem(
+                      'ቀሪ እቃ',
+                      count: _showPickups ? _pickupCount : null,
+                    ),
+                ],
+                selectedIndex: _tab,
+                onSelect: (i) {
+                  setState(() {
+                    _tab = i;
+                    _selectedCity = null;
+                  });
+                  widget.onCityChanged?.call();
+                },
+                padding: EdgeInsets.zero,
+              ),
+            ),
           ),
         ),
         Expanded(child: _list()),
@@ -782,7 +807,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   }
 
   Widget _list() {
-    if (_viewMode == 1 && _hasPickups) {
+    if (_showPickups) {
       return pickups_ui.PickupsScreen(
           key: _pickupsKey,
           repository: widget.pickupRepository!,
@@ -792,10 +817,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           onDataChanged: widget.onDataChanged,
           swapLauncher: widget.swapLauncher,
           embedded: true,
-          onCityChanged: () {
-            if (mounted) setState(() {});
-            widget.onCityChanged?.call();
-          },
+          onCountChanged: (n) => setState(() => _pickupCount = n),
         );
     }
     if (_loading) return const Center(child: CupertinoActivityIndicator());
@@ -851,26 +873,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
         children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: AppPillBar(
-                  items: [
-                    AppPillItem('Orders', count: _open.length),
-                    AppPillItem('Faktur', count: _bulkGive.length),
-                    if (widget.salesman != null)
-                      AppPillItem('Salesman', count: _salesmanGive.length),
-                  ],
-                  selectedIndex: _tab,
-                  onSelect: (i) => setState(() { _tab = i; _selectedCity = null; }),
-                  padding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),

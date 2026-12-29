@@ -849,6 +849,47 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
     }
   }
 
+  Widget _customerMenu(BulkCustomer b) => MoreMenu(
+    items: [
+      MoreMenuItem(
+        label: b.discountOn ? 'Turn discount off' : 'Turn discount on',
+        onTap: () => _setDiscount(b, !b.discountOn),
+      ),
+      MoreMenuItem(
+        label: 'Move to another city',
+        onTap: () => _moveCustomer(b),
+      ),
+      MoreMenuItem(
+        label: 'Remove from faktur',
+        danger: true,
+        onTap: () => _removeCustomer(b),
+      ),
+    ],
+  );
+
+  Future<void> _setDiscount(BulkCustomer b, bool on) async {
+    final saved = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.setBulkCustomerDiscount(
+          b.customer.id,
+          on: on,
+          userId: widget.currentUser.id,
+        );
+        return true;
+      },
+      successTitle: on ? 'Discount is on' : 'Discount is off',
+      successDetail: (_) => on
+          ? "New fakturs of ${b.customer.name} use each item's discount price."
+          : 'New fakturs of ${b.customer.name} use the normal price.',
+      failTitle: 'Discount not changed',
+    );
+    if (saved == true && mounted) {
+      widget.onChanged?.call();
+      await _load();
+    }
+  }
+
   Future<void> _moveCustomer(BulkCustomer b) async {
     String? target = _cities
         .where((c) => c.id != b.cityId)
@@ -1116,7 +1157,10 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           Expanded(
                             child: LineItemCell(
                               c.name,
-                              sub: c.phone ?? '',
+                              sub: [
+                                c.phone ?? '',
+                                if (b.discountOn) 'Discount on',
+                              ].where((t) => t.isNotEmpty).join(' · '),
                             ),
                           ),
                         ],
@@ -1149,19 +1193,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         if (_isOwner)
-                          MoreMenu(
-                            items: [
-                              MoreMenuItem(
-                                label: 'Move to another city',
-                                onTap: () => _moveCustomer(b),
-                              ),
-                              MoreMenuItem(
-                                label: 'Remove from faktur',
-                                danger: true,
-                                onTap: () => _removeCustomer(b),
-                              ),
-                            ],
-                          ),
+                          _customerMenu(b),
                       ],
                     ),
                   ];
@@ -1190,7 +1222,8 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '${c.numberLabel} · ${_openCount(c.id)} open',
+                                '${c.numberLabel} · ${_openCount(c.id)} open'
+                                '${b.discountOn ? ' · Discount on' : ''}',
                                 style: TextStyle(
                                   color: AppDesign.textMuted,
                                   fontSize: 12,
@@ -1200,19 +1233,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           ),
                         ),
                         if (_isOwner)
-                          MoreMenu(
-                            items: [
-                              MoreMenuItem(
-                                label: 'Move to another city',
-                                onTap: () => _moveCustomer(b),
-                              ),
-                              MoreMenuItem(
-                                label: 'Remove from faktur',
-                                danger: true,
-                                onTap: () => _removeCustomer(b),
-                              ),
-                            ],
-                          ),
+                          _customerMenu(b),
                       ],
                     ),
                   );

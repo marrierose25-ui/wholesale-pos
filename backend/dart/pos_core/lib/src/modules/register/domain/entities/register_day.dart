@@ -28,6 +28,9 @@ class RegisterDay {
   /// Workers' pay paid out from the drawer (non-voided WORKERS_PAY rows).
   final int workersPaid;
 
+  /// Cash paid on Salesman sales, less what went back for cancelled ones.
+  final int salesmanCash;
+
   const RegisterDay({
     required this.day,
     required this.drawerStart,
@@ -46,6 +49,7 @@ class RegisterDay {
     this.voidRefundsCash = 0,
     this.bankRefunds = 0,
     this.workersPaid = 0,
+    this.salesmanCash = 0,
   });
 
   /// Cash that came in on this day (for the one-line drawer check).
@@ -53,6 +57,7 @@ class RegisterDay {
       cashSales +
       creditRepaymentsCash +
       creditsIn +
+      (salesmanCash > 0 ? salesmanCash : 0) +
       (cashPaymentChanges > 0 ? cashPaymentChanges : 0);
 
   /// Cash that went out on this day (for the one-line drawer check).
@@ -61,6 +66,7 @@ class RegisterDay {
       workersPaid +
       voidRefundsCash +
       cashRefunds +
+      (salesmanCash < 0 ? -salesmanCash : 0) +
       (cashPaymentChanges < 0 ? -cashPaymentChanges : 0);
 
   bool get hasActivity =>
@@ -90,6 +96,7 @@ class RegisterDay {
     'void_refunds_cash': voidRefundsCash,
     'bank_refunds': bankRefunds,
     'workers_paid': workersPaid,
+    'salesman_cash': salesmanCash,
   };
 
   factory RegisterDay.fromMap(Map<String, dynamic> map) => RegisterDay(
@@ -110,5 +117,6 @@ class RegisterDay {
     voidRefundsCash: (map['void_refunds_cash'] as num?)?.toInt() ?? 0,
     bankRefunds: (map['bank_refunds'] as num?)?.toInt() ?? 0,
     workersPaid: (map['workers_paid'] as num?)?.toInt() ?? 0,
+    salesmanCash: (map['salesman_cash'] as num?)?.toInt() ?? 0,
   );
 }

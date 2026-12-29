@@ -95,18 +95,20 @@ const OWNER_ONLY = new Set([
   "save_faktur_city",
   "delete_faktur_city",
   "move_bulk_customer",
+  "set_bulk_customer_discount",
   // The shop print header is an owner setting.
   "save_shop_profile",
   // Only the owner decides cash-movement void requests.
   "approve_cash_void",
   "reject_cash_void",
-  // Salesman: a seller only adds sales; the SQL repeats every check.
+  // Salesman: a seller adds and releases sales and asks for a
+  // payment; the SQL repeats every check.
   "save_salesman_item",
   "adjust_salesman_item",
   "edit_salesman_sale",
-  "release_salesman_sale",
-  "pay_salesman_sale",
   "cancel_salesman_sale",
+  "approve_salesman_payment",
+  "reject_salesman_payment",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -318,6 +320,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Salesman: the book carries bought prices for an owner only (SQL).
   salesman_book: ["salesman"],
   create_salesman_sale: ["salesman"],
+  release_salesman_sale: ["salesman"],
+  pay_salesman_sale: ["salesman"],
   salesman_to_give: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   give_salesman_sale: ["warehouse", "warehouse_fill", "bulk_orders_take"],
 };

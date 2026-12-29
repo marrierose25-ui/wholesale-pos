@@ -54,6 +54,13 @@ void main() {
         'created_at': DateTime.now().toIso8601String(),
       });
     }
+    await db.insert('shifts', {
+      'id': 'shift',
+      'cashier_id': 'owner',
+      'opening_cash_minor_units': 0,
+      'opened_at': DateTime.now().toIso8601String(),
+      'status': 'OPEN',
+    });
   });
   tearDown(() => db.close());
 
@@ -338,10 +345,84 @@ void main() {
       clean();
       await tapText('Close');
       await tapText('Omer');
-      for (final b in ['Release', 'Mark as paid', 'Cancel sale', 'Edit']) {
+      for (final b in ['Cancel sale', 'Edit']) {
         expect(find.widgetWithText(BusyButton, b), findsNothing, reason: b);
       }
       clean();
+
+      // A payment only asks, and the owner answers.
+      await tapText('Release');
+      await settle(60);
+      await tapText('Mark as paid');
+      await type('salesman_cash', '20000');
+      expect(find.text('Send to the owner'), findsOneWidget);
+      await save();
+      expect(find.text('Waiting for the owner'), findsOneWidget);
+      expect(find.text('Approve'), findsNothing);
+      clean();
+      await show(salesman(owner));
+      expect(find.text('Sosi'), findsOneWidget);
+      await tapText('Sosi');
+      expect(find.text('Payment waiting'), findsOneWidget);
+      await tapText('Omer');
+      await tapText('Approve');
+      await settle(60);
+      expect(
+        (await db.query('salesman_payments')).single['status'],
+        'APPROVED',
+      );
+      expect(find.text('Waiting for the owner'), findsNothing);
+      await page('approved');
+    }),
+  );
+
+  testWidgets(
+    'a new item suggests names that are already in the app',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final now = DateTime.now().toIso8601String();
+      await db.insert('products', {
+        'id': 'p1',
+        'name': 'Indomie 50g',
+        'code': 'P1',
+        'unit_label': 'carton',
+        'created_at': now,
+        'updated_at': now,
+      });
+      await repo.saveItem(
+        name: 'Indomie 70g',
+        unit: 'pcs',
+        boughtPriceMinorUnits: 1,
+        sellingPriceMinorUnits: 1,
+        quantityMilliunits: 1000,
+        userId: 'owner',
+      );
+      await show(
+        SalesmanScreen(
+          repository: repo,
+          products: SqfliteProductRepository(db),
+          currentUser: owner,
+        ),
+      );
+      await tap(find.byKey(const ValueKey('salesman_new_item')));
+      await type('salesman_name', 'indo');
+      await settle();
+      expect(find.text('Already in the app:'), findsOneWidget);
+      // The Salesman item is also on the page behind.
+      expect(find.text('Indomie 70g'), findsWidgets);
+      await tapText('Indomie 50g');
+      expect(
+        t
+            .widget<TextField>(find.byKey(const ValueKey('salesman_name')))
+            .controller!
+            .text,
+        'Indomie 50g',
+      );
+      expect(find.text('Already in the app:'), findsNothing);
+      await page('suggestion');
     }),
   );
 

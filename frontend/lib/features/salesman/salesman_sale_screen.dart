@@ -12,7 +12,8 @@ import '../../core/utils/date_formatter.dart';
 import 'salesman_dialogs.dart';
 import 'salesman_parts.dart';
 
-/// One sale and its steps. Only the owner gets buttons.
+/// One sale and its steps. Whoever opens it may release it and enter a
+/// payment; the owner approves, edits and cancels.
 class SalesmanSaleScreen extends StatefulWidget {
   final SalesmanRepository repository;
   final User currentUser;
@@ -105,9 +106,21 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
   Future<void> _pay() => _after(
     showSalesmanPayDialog(
       context,
+      owner: _owner,
       repository: widget.repository,
       sale: _sale,
       userId: _user,
+    ),
+  );
+
+  Future<void> _decide(SalesmanPayment p, bool approve) => _after(
+    decideSalesmanPayment(
+      context,
+      repository: widget.repository,
+      sale: _sale,
+      payment: p,
+      userId: _user,
+      approve: approve,
     ),
   );
 
@@ -129,13 +142,13 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
     final chips = salesmanSaleChips(sale);
     final edit = _owner && sale.canEdit;
     final next = [
-      if (_owner && sale.canRelease)
+      if (sale.canRelease)
         BusyButton(
           label: 'Release',
           style: BusyButtonStyle.blue,
           onPressed: _release,
         ),
-      if (_owner && sale.canPay)
+      if (sale.canPay)
         BusyButton(
           label: 'Mark as paid',
           style: BusyButtonStyle.outline,
@@ -189,6 +202,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
               ],
             ),
           ),
+          for (final p in sale.waitingPayments) _waiting(p),
           _steps(sale),
           if (!phone) ...[
             ...next,
@@ -209,6 +223,47 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
       ),
     );
   }
+
+  Widget _waiting(SalesmanPayment p) => KitCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SummaryRow(
+          'Waiting for the owner',
+          formatMoney(p.amountMinorUnits),
+          tone: SummaryTone.amber,
+          bold: true,
+        ),
+        Text(
+          '${salesmanPaymentWay(p)}'
+          '${p.createdByName == null ? '' : ' · ${p.createdByName}'}'
+          ' · ${formatAddisDateTime(p.createdAt)}',
+          style: AppDesign.body(color: AppDesign.textMuted, fontSize: 12.5),
+        ),
+        if (_owner) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: BusyButton(
+                  label: 'Reject',
+                  style: BusyButtonStyle.outline,
+                  onPressed: () => _decide(p, false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: BusyButton(
+                  label: 'Approve',
+                  onPressed: () => _decide(p, true),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
 
   Widget _box(String label, String value) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -300,7 +355,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
       if (sale.paidBy('CASH') > 0) 'Cash',
       ...{
         for (final p in sale.payments)
-          if (p.method == 'BANK') bankLabel(p.bankName),
+          if (p.counts && p.method == 'BANK') bankLabel(p.bankName),
       },
     ].join(' and ');
     final steps = [

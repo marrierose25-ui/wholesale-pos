@@ -24,7 +24,9 @@ Future<({int items, int customers})> addFromBackup(
     final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
     final data =
         jsonDecode(utf8.decode(zipped ? gzip.decode(bytes) : bytes)) as Map;
-    if (data['version'] != schemaVersion) throw const FormatException();
+    // An older file has every table this reads.
+    final version = data['version'] as int;
+    if (version < 1 || version > schemaVersion) throw const FormatException();
     table = (name) => [
       for (final row in data[name] as List)
         if ((row as Map)['deleted_at'] == null) row.cast<String, dynamic>(),

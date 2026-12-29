@@ -1,7 +1,8 @@
 import '../../shared/cost_math.dart';
 
 /// Salesman: loads that are sold outside the shop's own stock.
-/// Nothing here touches products, stores, sales, shifts or the drawer.
+/// Nothing here touches products, stores or sales. Only its cash payments go
+/// into the drawer.
 int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 DateTime? _date(Object? v) =>
     v == null || v == '' ? null : DateTime.parse(v as String).toLocal();
@@ -59,6 +60,7 @@ class SalesmanCustomer {
 }
 
 class SalesmanPayment {
+  final String id;
   final String saleId;
 
   /// CASH or BANK.
@@ -66,21 +68,36 @@ class SalesmanPayment {
   final String? bankName;
   final int amountMinorUnits;
   final DateTime createdAt;
+  final String? createdByName;
+
+  /// PENDING while a cashier's payment waits for the owner, then APPROVED or
+  /// REJECTED. Null for a payment the owner entered.
+  final String? status;
 
   const SalesmanPayment({
+    this.id = '',
     required this.saleId,
     required this.method,
     this.bankName,
     required this.amountMinorUnits,
     required this.createdAt,
+    this.createdByName,
+    this.status,
   });
 
+  /// Only these are money received.
+  bool get counts => status == null || status == 'APPROVED';
+  bool get isWaiting => status == 'PENDING';
+
   factory SalesmanPayment.fromMap(Map<String, Object?> m) => SalesmanPayment(
+    id: m['id'] as String? ?? '',
     saleId: m['sale_id'] as String,
     method: m['method'] as String,
     bankName: m['bank_name'] as String?,
     amountMinorUnits: _int(m['amount_minor_units']),
     createdAt: _day(m['created_at']),
+    createdByName: m['created_by_name'] as String?,
+    status: m['status'] as String?,
   );
 }
 
@@ -169,9 +186,18 @@ class SalesmanSale {
   int get total => SalesmanMath.amount(quantityMilliunits, unitPriceMinorUnits);
   int paidBy(String method) => payments.fold(
     0,
-    (sum, p) => p.method == method ? sum + p.amountMinorUnits : sum,
+    (sum, p) => p.counts && p.method == method ? sum + p.amountMinorUnits : sum,
   );
-  int get paid => payments.fold(0, (sum, p) => sum + p.amountMinorUnits);
+  int get paid => paidBy('CASH') + paidBy('BANK');
+
+  /// A cancelled sale has nothing left to approve.
+  Iterable<SalesmanPayment> get waitingPayments =>
+      isCancelled ? const [] : payments.where((p) => p.isWaiting);
+  int get waiting =>
+      waitingPayments.fold(0, (sum, p) => sum + p.amountMinorUnits);
+
+  /// What a new payment may still bring.
+  int get payable => remaining - waiting;
   int get remaining => total - paid;
   int get stillOwed => remaining > 0 ? remaining : 0;
   bool get isPaid => remaining <= 0;
@@ -179,7 +205,7 @@ class SalesmanSale {
   bool get canRelease => releasedAt == null && !isCancelled;
   bool get canEdit => givenAt == null && !isCancelled;
   bool get canCancel => canEdit;
-  bool get canPay => !isPaid && !isCancelled;
+  bool get canPay => payable > 0 && !isCancelled;
 
   /// Given and fully paid: the sale is in history without another press.
   bool get isDone => givenAt != null && isPaid && !isCancelled;

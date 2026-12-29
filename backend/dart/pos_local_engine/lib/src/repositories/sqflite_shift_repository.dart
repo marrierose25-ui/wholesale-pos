@@ -506,6 +506,22 @@ class SqfliteShiftRepository implements ShiftRepository {
       FROM credit_repayments cr
       WHERE cr.id NOT LIKE 'refund:%' AND ${notDemoOperator('cr.created_by')}
       UNION ALL
+      -- Bank money of Salesman stays out, like a payment from before cash went
+      -- into the drawer (no shift).
+      SELECT sp.shift_id, COALESCE(sp.decided_at, sp.created_at), 'SALESMAN',
+             sp.amount_minor_units, 0
+      FROM salesman_payments sp
+      WHERE sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      SELECT sp.shift_id, ss.cancelled_at, 'SALESMAN', -sp.amount_minor_units, 0
+      FROM salesman_payments sp JOIN salesman_sales ss ON ss.id = sp.sale_id
+      WHERE ss.cancelled_at IS NOT NULL
+        AND sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
       SELECT cm.shift_id, cm.created_at,
              CASE WHEN cm.type = 'DEPOSIT' THEN 'DEPOSIT'
                   WHEN cm.purpose = 'WORKERS_PAY' AND cm.type = 'WITHDRAWAL'
@@ -670,6 +686,7 @@ class SqfliteShiftRepository implements ShiftRepository {
           voidRefundsCash: -moves.cash('VOID') - moves.cash('RETURN'),
           bankRefunds: moves.refunds.bank,
           workersPaid: -moves.cash('WORKERS'),
+          salesmanCash: moves.cash('SALESMAN'),
         ),
       );
     }

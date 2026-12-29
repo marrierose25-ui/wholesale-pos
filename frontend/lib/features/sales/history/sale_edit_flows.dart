@@ -134,21 +134,18 @@ Future<bool> showEditPaymentsDialog(
   final cash = TextEditingController(
     text: MoneyUtils.minorUnitsToString(start.cash),
   );
-  final bank = TextEditingController(
-    text: MoneyUtils.minorUnitsToString(start.bank),
-  );
-  final bankChoice = BankChoice(
-    name: sale.payments
-        .where((p) => p.method == 'BANK')
-        .firstOrNull
-        ?.bankName,
+  final banks = BankSplit(
+    SaleEditMath.banksFor([
+      for (final p in sale.payments)
+        if (p.method == 'BANK') (name: p.bankName, amount: p.amountMinorUnits),
+    ], start.bank),
   );
   final saved = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setLocal) {
         final c = MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
-        final b = MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
+        final b = banks.total ?? -1;
         final loan = total - c - b;
         final noLoan =
             sale.customerId == null ||
@@ -161,8 +158,8 @@ Future<bool> showEditPaymentsDialog(
           problem = 'Cash + bank can not be more than the sale total.';
         } else if (loan > 0 && noLoan) {
           problem = 'Pick a saved customer to leave money on loan.';
-        } else if (b > 0 && bankChoice.missing) {
-          problem = 'Choose which bank the money went into.';
+        } else {
+          problem = banks.problem;
         }
         return KitDialog(
           title: 'Edit payments',
@@ -181,14 +178,14 @@ Future<bool> showEditPaymentsDialog(
             const KitLabel('Bank transfer'),
             KitTextField(
               fieldKey: const Key('edit_pay_bank'),
-              controller: bank,
+              controller: banks.first,
               numeric: true,
               onChanged: (_) => setLocal(() {}),
             ),
             if (b > 0) ...[
               const SizedBox(height: 10),
-              BankPicker(
-                choice: bankChoice,
+              BankSplitFields(
+                split: banks,
                 onChanged: () => setLocal(() {}),
               ),
             ],
@@ -243,7 +240,8 @@ Future<bool> showEditPaymentsDialog(
                                 cash: c,
                                 bank: b,
                                 loan: loan,
-                                bankName: bankChoice.name,
+                                bankName: banks.parts.firstOrNull?.name,
+                                banks: banks.parts,
                               ),
                               kind: kind,
                             ),

@@ -1046,6 +1046,7 @@ class SyncPullApplier {
             ('sale_pickups', 'shift_id'),
             ('sale_revisions', 'refund_shift_id'),
             ('bulk_order_payments', 'shift_id'),
+            ('salesman_payments', 'shift_id'),
           ]) {
             await txn.update(
               table,
@@ -1668,6 +1669,7 @@ class SyncPullApplier {
         'customer_id': customerId,
         'added_by': addedBy,
         'city_id': row['city_id'] as String?,
+        'discount_on': row['discount_on'] == true ? 1 : 0,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),

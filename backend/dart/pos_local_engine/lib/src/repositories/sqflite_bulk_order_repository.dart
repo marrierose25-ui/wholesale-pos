@@ -887,7 +887,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   Future<List<BulkCustomer>> listBulkCustomers() async {
     final rows = await _db.rawQuery('''
       SELECT c.id, c.name, c.phone, c.notes, c.customer_no,
-             c.created_at, c.updated_at, c.deleted_at, bc.city_id
+             c.created_at, c.updated_at, c.deleted_at, bc.city_id,
+             bc.discount_on
       FROM bulk_customers bc
       JOIN pos_customers c ON c.id = bc.customer_id
       WHERE bc.deleted_at IS NULL AND c.deleted_at IS NULL
@@ -909,6 +910,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           customer: PosCustomer.fromMap(Map<String, dynamic>.from(row)),
           cityId: row['city_id'] as String?,
           openOrders: openByCustomer[row['id'] as String] ?? 0,
+          discountOn: row['discount_on'] == 1,
         ),
     ];
   }
@@ -1053,6 +1055,36 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         {'city_id': cityId, 'updated_at': now},
         where: 'id = ?',
         whereArgs: [id],
+      );
+      await _enqueueBulkCustomer(txn, id);
+    });
+  }
+
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final id = await _liveBulkCustomerId(txn, customerId);
+      if (id.isEmpty) throw Exception('Customer not found.');
+      await txn.update(
+        'bulk_customers',
+        {
+          'discount_on': on ? 1 : 0,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _posting.audit(
+        txn,
+        userId,
+        'BULK_CUSTOMER_DISCOUNT',
+        'Turned the discount ${on ? 'on' : 'off'} for '
+            '${await _customerName(txn, customerId)}.',
       );
       await _enqueueBulkCustomer(txn, id);
     });

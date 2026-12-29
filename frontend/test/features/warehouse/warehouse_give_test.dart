@@ -57,6 +57,13 @@ class _FakePicklistRepo implements PicklistRepository {
 }
 
 class _FakeBulkRepo implements BulkOrderRepository {
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {}
+
   _FakeBulkRepo(this.order);
 
   BulkOrder order;

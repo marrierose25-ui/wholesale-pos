@@ -11,6 +11,13 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 /// Bulk orders UI: owner bar only for the owner, the ✓ tick stays
 /// locked until the order is released, and a taker gets the qty sheet.
 class _FakeBulk implements BulkOrderRepository {
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {}
+
   List<BulkOrder> orders = [];
   List<BulkCustomer> customers = [];
   BulkOrder? detail;

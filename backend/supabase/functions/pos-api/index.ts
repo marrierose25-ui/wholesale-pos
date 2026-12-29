@@ -156,6 +156,7 @@ export const ACTIONS: Record<string, Handler> = {
   save_faktur_city: bulkCustomers.saveFakturCity,
   delete_faktur_city: bulkCustomers.deleteFakturCity,
   move_bulk_customer: bulkCustomers.moveBulkCustomer,
+  set_bulk_customer_discount: bulkCustomers.setBulkCustomerDiscount,
 
   // Salesman: loads sold outside the shop's own stock.
   salesman_book: salesman.salesmanBook,
@@ -168,6 +169,8 @@ export const ACTIONS: Record<string, Handler> = {
   release_salesman_sale: salesman.salesmanWrite("release_salesman_sale"),
   pay_salesman_sale: salesman.salesmanWrite("pay_salesman_sale"),
   cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
+  approve_salesman_payment: salesman.salesmanWrite("approve_salesman_payment"),
+  reject_salesman_payment: salesman.salesmanWrite("reject_salesman_payment"),
 
   // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,

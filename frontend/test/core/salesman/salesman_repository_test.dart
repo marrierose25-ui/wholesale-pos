@@ -41,6 +41,13 @@ void main() {
     await addUser('seller', 'CASHIER', '["salesman"]');
     await addUser('store', 'CASHIER', '["warehouse"]');
     await addUser('other', 'CASHIER', '["pos"]');
+    await db.insert('shifts', {
+      'id': 'shift',
+      'cashier_id': 'owner',
+      'opening_cash_minor_units': 0,
+      'opened_at': DateTime.now().toIso8601String(),
+      'status': 'OPEN',
+    });
   });
   tearDown(() => db.close());
 
@@ -233,6 +240,65 @@ void main() {
     expect((await book()).item(again).name, 'Sosi 2');
   });
 
+  test('a payment by a seller waits for the owner', () async {
+    Future<int> drawer() async => (await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today()))['balance']!;
+    final sosi = await load('Sosi', 900, 1000);
+    final sale = await sell(sosi, 50, 1000);
+    Future<void> ask(int cash, int bank) => repo.pay(
+      sale,
+      cashMinor: br(cash),
+      bankMinor: br(bank),
+      bankName: 'CBE',
+      userId: 'seller',
+    );
+    await repo.release(sale, userId: 'seller');
+    await ask(20000, 10000);
+    var s = (await book()).sale(sale);
+    expect((s.paid, s.waiting, s.payable), (0, br(30000), br(20000)));
+    expect((await book()).received('CASH'), 0);
+    expect(await drawer(), 0);
+    await expectLater(ask(20001, 0), says('Only 20,000 Br'));
+    await expectLater(pay(sale, cash: 20001), says('Only 20,000 Br'));
+
+    final [cash, bank] = s.waitingPayments.toList()
+      ..sort((a, b) => b.method.compareTo(a.method));
+    await expectLater(
+      repo.approvePayment(cash, userId: 'seller'),
+      says('Only the owner'),
+    );
+    await repo.approvePayment(cash, userId: 'owner');
+    await repo.rejectPayment(bank, userId: 'owner');
+    // The first answer stands.
+    await expectLater(
+      repo.approvePayment(bank, userId: 'owner'),
+      says('already decided'),
+    );
+    await expectLater(
+      repo.rejectPayment(cash, userId: 'owner'),
+      says('already decided'),
+    );
+    s = (await book()).sale(sale);
+    expect((s.paid, s.waiting, s.payable), (br(20000), 0, br(30000)));
+    expect(await drawer(), br(20000));
+
+    // The owner's own money counts at once, and only its cash is in the drawer.
+    await pay(sale, cash: 5000, bank: 25000);
+    expect((await book()).sale(sale).isPaid, isTrue);
+    expect(await drawer(), br(25000));
+    // Cancelled: the cash goes back out.
+    await repo.cancel(sale, userId: 'owner');
+    expect(await drawer(), 0);
+  });
+
+  test('cash needs an open drawer, bank money does not', () async {
+    final sale = await sell(await load('Sosi', 900, 1000), 50, 1000);
+    await db.update('shifts', {'status': 'CLOSED'});
+    await expectLater(pay(sale, cash: 1), says('Open the Register once'));
+    await pay(sale, bank: 1);
+    expect((await book()).sale(sale).paid, br(1));
+  });
+
   test('a seller sees no cost and does only the first step', () async {
     final sosi = await load('Sosi', 900, 1000);
     final sale = await sell(sosi, 50, 1000);
@@ -240,9 +306,7 @@ void main() {
     expect(seen.costs, isEmpty);
     expect(seen.totalsOf(seen.items.single).profitMinor, isNull);
     for (final refused in [
-      () => repo.release(sale, userId: 'seller'),
       () => repo.cancel(sale, userId: 'seller'),
-      () => repo.pay(sale, cashMinor: 1, bankMinor: 0, userId: 'seller'),
       () => sell(sosi, 10, 1000, edit: sale),
       () => repo.adjustItem(
         itemId: sosi,

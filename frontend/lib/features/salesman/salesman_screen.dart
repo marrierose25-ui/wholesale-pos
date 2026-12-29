@@ -24,11 +24,15 @@ class SalesmanScreen extends StatefulWidget {
   final User currentUser;
   final VoidCallback? onDataChanged;
 
+  /// The Inventory's names are suggested for a new item.
+  final ProductRepository? products;
+
   const SalesmanScreen({
     super.key,
     required this.repository,
     required this.currentUser,
     this.onDataChanged,
+    this.products,
   });
 
   @override
@@ -82,6 +86,7 @@ class SalesmanScreenState extends State<SalesmanScreen>
       repository: widget.repository,
       book: _book ?? const SalesmanBook(),
       userId: widget.currentUser.id,
+      products: widget.products,
     );
     if (!saved) return;
     widget.onDataChanged?.call();

@@ -12,6 +12,14 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.
 import '../../helpers/sale_fixtures.dart';
 
 class _FakeBulk implements BulkOrderRepository {
+  bool discountOn = false;
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {}
+
   List<BulkOrder> orders = [];
   BulkOrder? saved;
   bool loseAnswer = false;
@@ -53,6 +61,7 @@ class _FakeBulk implements BulkOrderRepository {
         createdAt: _now,
       ),
       cityId: 'city-1',
+      discountOn: discountOn,
     ),
   ];
 
@@ -421,13 +430,13 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('a new faktur on a phone has the front balance and Discount', (
+  testWidgets("a new faktur on a phone takes the customer's Discount", (
     tester,
   ) async {
     await _pump(
       tester,
       BulkOrderEditorScreen(
-        repository: _FakeBulk(),
+        repository: _FakeBulk()..discountOn = true,
         currentUser: _owner,
         creditRepository: FakeCreditRepository(),
         posInventory: FakePosInventoryRepository(),
@@ -447,7 +456,9 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    // It says so, with no switch here: the switch is in the customer's menu.
     expect(find.text('Discount'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
     await tester.enterText(front, '1234');
     await tester.pumpAndSettle();
     expect(find.textContaining('1,234'), findsWidgets);

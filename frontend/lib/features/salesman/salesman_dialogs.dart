@@ -30,9 +30,16 @@ Future<bool> showSalesmanItemDialog(
   required SalesmanBook book,
   required String userId,
   SalesmanItem? item,
+  ProductRepository? products,
 }) => _show(
   context,
-  _ItemDialog(repository: repository, book: book, userId: userId, item: item),
+  _ItemDialog(
+    repository: repository,
+    book: book,
+    userId: userId,
+    item: item,
+    products: products,
+  ),
 );
 
 /// New sale on [item], or edit of [sale].
@@ -70,14 +77,43 @@ Future<bool> showSalesmanAdjustDialog(
   ),
 );
 
+String salesmanPaymentWay(SalesmanPayment p) =>
+    p.method == 'CASH' ? 'Cash' : bankLabel(p.bankName);
+
+/// The owner's answer to a payment that waits. True when it was saved.
+Future<bool> decideSalesmanPayment(
+  BuildContext context, {
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required SalesmanPayment payment,
+  required String userId,
+  required bool approve,
+}) async =>
+    await runAction<bool>(
+      context,
+      action: () async {
+        await (approve ? repository.approvePayment : repository.rejectPayment)(
+          payment,
+          userId: userId,
+        );
+        return true;
+      },
+      successTitle: approve ? 'Payment approved' : 'Payment rejected',
+      successDetail: (_) =>
+          '${sale.numberLabel} · ${formatMoney(payment.amountMinorUnits)}',
+      failTitle: approve ? 'Payment not approved' : 'Payment not rejected',
+    ) ==
+    true;
+
 Future<bool> showSalesmanPayDialog(
   BuildContext context, {
+  required bool owner,
   required SalesmanRepository repository,
   required SalesmanSale sale,
   required String userId,
 }) => _show(
   context,
-  _PayDialog(repository: repository, sale: sale, userId: userId),
+  _PayDialog(repository: repository, sale: sale, userId: userId, owner: owner),
 );
 
 Widget _gap() => const SizedBox(height: 12);
@@ -131,11 +167,15 @@ class _ItemDialog extends StatefulWidget {
   final String userId;
   final SalesmanItem? item;
 
+  /// The Inventory, for name suggestions.
+  final ProductRepository? products;
+
   const _ItemDialog({
     required this.repository,
     required this.book,
     required this.userId,
     this.item,
+    this.products,
   });
 
   @override
@@ -157,6 +197,44 @@ class _ItemDialogState extends State<_ItemDialog> {
         ? ''
         : MoneyUtils.milliunitsToString(_old.quantityMilliunits),
   );
+
+  /// Every name already in use here or in Inventory, with its unit.
+  late final Map<String, String> _known = {
+    for (final i in widget.book.items) i.baseName: i.unit,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    if (_old == null) _loadInventory();
+  }
+
+  Future<void> _loadInventory() async {
+    try {
+      final products = await widget.products?.getAllActive() ?? const [];
+      final have = {for (final n in _known.keys) n.toLowerCase()};
+      if (!mounted) return;
+      setState(() {
+        for (final p in products) {
+          if (have.add(p.name.toLowerCase())) _known[p.name] = p.unit;
+        }
+      });
+    } catch (_) {
+      // Only suggestions: the name can still be typed.
+    }
+  }
+
+  /// Names that hold every typed word: "indo 50" finds "Indomie 50g".
+  List<String> get _suggestions {
+    final typed = _name.text.trim().toLowerCase();
+    if (_old != null || typed.isEmpty) return const [];
+    final words = typed.split(RegExp(r'\s+'));
+    if (_known.keys.any((n) => n.toLowerCase() == typed)) return const [];
+    return _known.keys
+        .where((n) => words.every(n.toLowerCase().contains))
+        .take(6)
+        .toList();
+  }
 
   @override
   void dispose() {
@@ -222,6 +300,24 @@ class _ItemDialogState extends State<_ItemDialog> {
             onChanged: changed,
           ),
         ),
+        if (_suggestions.isNotEmpty) ...[
+          _hint('Already in the app:'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final n in _suggestions)
+                TopBarPill(
+                  label: n,
+                  onTap: () => setState(() {
+                    _name.text = n;
+                    _unit.text = _known[n]!;
+                  }),
+                ),
+            ],
+          ),
+        ],
         if (_savedAs != null) _hint('Saved as $_savedAs'),
         _gap(),
         _pair(
@@ -324,7 +420,7 @@ class _SaleDialogState extends State<_SaleDialog> {
   }
 
   int get _total => SalesmanMath.amount(_milli(_qty), _money(_price));
-  int get _paid => widget.sale?.paid ?? 0;
+  int get _paid => (widget.sale?.paid ?? 0) + (widget.sale?.waiting ?? 0);
 
   String? get _problem {
     if (_milli(_qty) > _left) {
@@ -561,8 +657,10 @@ class _PayDialog extends StatefulWidget {
   final SalesmanRepository repository;
   final SalesmanSale sale;
   final String userId;
+  final bool owner;
 
   const _PayDialog({
+    required this.owner,
     required this.repository,
     required this.sale,
     required this.userId,
@@ -586,7 +684,7 @@ class _PayDialogState extends State<_PayDialog> {
   }
 
   int get _paying => _money(_cash) + _money(_bank);
-  int get _after => widget.sale.remaining - _paying;
+  int get _after => widget.sale.payable - _paying;
 
   Future<void> _save() async {
     final navigator = Navigator.of(context);
@@ -602,9 +700,10 @@ class _PayDialogState extends State<_PayDialog> {
         );
         return true;
       },
-      successTitle: 'Payment saved',
-      successDetail: (_) =>
-          _after == 0 ? 'Paid' : '${formatMoney(_after)} remaining',
+      successTitle: widget.owner ? 'Payment saved' : 'Sent to the owner',
+      successDetail: (_) => !widget.owner
+          ? 'It counts when the owner approves it.'
+          : _after == 0 ? 'Paid' : '${formatMoney(_after)} remaining',
       failTitle: 'Payment not saved',
     );
     if (done == true) navigator.pop(true);
@@ -617,7 +716,13 @@ class _PayDialogState extends State<_PayDialog> {
       title: 'Mark as paid',
       badge: StatusChip(widget.sale.numberLabel, tone: StatusTone.blue),
       body: [
-        SummaryRow('Remaining', formatMoney(widget.sale.remaining), bold: true),
+        SummaryRow('Remaining', formatMoney(widget.sale.payable), bold: true),
+        if (widget.sale.waiting > 0)
+          SummaryRow(
+            'Waiting for the owner',
+            formatMoney(widget.sale.waiting),
+            tone: SummaryTone.amber,
+          ),
         _gap(),
         _pair(
           _labelled(
@@ -651,10 +756,11 @@ class _PayDialogState extends State<_PayDialog> {
               : '${formatMoney(_after)} remaining after this',
           color: _after < 0 ? AppDesign.amountRed : null,
         ),
+        if (!widget.owner) _hint('The owner approves it before it counts.'),
       ],
       actions: _buttons(
         context,
-        label: 'Save payment',
+        label: widget.owner ? 'Save payment' : 'Send to the owner',
         onSave:
             _paying > 0 &&
                 _after >= 0 &&

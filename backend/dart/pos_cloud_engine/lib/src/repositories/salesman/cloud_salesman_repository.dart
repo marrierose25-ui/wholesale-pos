@@ -105,4 +105,22 @@ class CloudSalesmanRepository implements SalesmanRepository {
     'bank_minor_units': bankMinor,
     'bank_name': ?bankName,
   }, 'payment_id');
+
+  @override
+  Future<void> approvePayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _api.call('approve_salesman_payment', {
+    'id': payment.saleId,
+    'payment_id': payment.id,
+  });
+
+  @override
+  Future<void> rejectPayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _api.call('reject_salesman_payment', {
+    'id': payment.saleId,
+    'payment_id': payment.id,
+  });
 }

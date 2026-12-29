@@ -32,11 +32,10 @@ typedef PickupSwapLauncher = Future<void> Function(
 
 String _q(int milli) => MoneyUtils.milliunitsToString(milli);
 
-/// ቀሪ እቃ: a history list. Pills "Waiting (n)" /
-/// "Done" over history-style cards — customer + phone, receipt no on the
-/// right, sale date, the first two "item · qty waiting" lines and an amber
-/// "n items waiting" chip. Tap pushes the detail: the lines with "Hand over
-/// now" steppers starting at 0, the history card and the actions. "Done"
+/// ቀሪ እቃ: every sale and faktur with something left, in one list, oldest
+/// first. Each faktur keeps its own card. Customer + phone, number on the
+/// right, date, "item · qty waiting" lines and an amber "n items waiting" chip.
+/// Tap pushes the detail: the lines with "Hand over now" steppers starting at 0, the history card and the actions. "Done"
 /// lists sales with nothing waiting in the last 30 days (read-only detail).
 class PickupsScreen extends StatefulWidget {
   final PickupRepository repository;
@@ -48,7 +47,9 @@ class PickupsScreen extends StatefulWidget {
   /// Owner-only swap entry point. Null hides Swap.
   final PickupSwapLauncher? swapLauncher;
   final bool embedded;
-  final VoidCallback? onCityChanged;
+
+  /// How many sales and fakturs wait, for the Warehouse pill.
+  final ValueChanged<int>? onCountChanged;
 
   const PickupsScreen({
     super.key,
@@ -59,7 +60,7 @@ class PickupsScreen extends StatefulWidget {
     this.onDataChanged,
     this.swapLauncher,
     this.embedded = false,
-    this.onCityChanged,
+    this.onCountChanged,
   });
 
   @override
@@ -81,21 +82,9 @@ class PickupsScreenState extends State<PickupsScreen>
   Map<String, String> _cities = const {};
   Map<String, String> _phones = const {};
   Map<String, String> _stores = const {};
-  int _tab = 0;
-  String? _selectedCity;
-
-  bool get hasOpenCity => _selectedCity != null;
-
-  bool closeCity() {
-    if (!hasOpenCity) return false;
-    setState(() => _selectedCity = null);
-    widget.onCityChanged?.call();
-    return true;
-  }
   bool _loading = true;
   String? _error;
   String? _fakturError;
-  bool _citiesLoaded = true;
 
   /// Null when this user may not read fakturs: the server refuses them, so
   /// neither the queue nor the history asks for them.
@@ -128,6 +117,7 @@ class PickupsScreenState extends State<PickupsScreen>
         _loading = false;
         _error = null;
       });
+      _tellCount();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -139,7 +129,6 @@ class PickupsScreenState extends State<PickupsScreen>
     if (bulk == null) return;
     final cities = <String, String>{};
     final phones = <String, String>{};
-    var citiesLoaded = true;
     try {
       final names = {for (final c in await bulk.listCities()) c.id: c.name};
       for (final c in await bulk.listBulkCustomers()) {
@@ -147,7 +136,7 @@ class PickupsScreenState extends State<PickupsScreen>
         phones[c.customer.id] = c.customer.phone ?? '';
       }
     } catch (_) {
-      citiesLoaded = false;
+      // The cards still show, without a city.
     }
     final stores = <String, String>{};
     try {
@@ -164,15 +153,12 @@ class PickupsScreenState extends State<PickupsScreen>
       if (!mounted) return;
       setState(() {
         _fakturs = fakturs;
-        if (_selectedCity != null && !fakturs.any((order) => _cityFor(order) == _selectedCity)) {
-          _selectedCity = null;
-        }
         _cities = cities;
         _phones = phones;
         _stores = stores;
-        _citiesLoaded = citiesLoaded;
         _fakturError = null;
       });
+      _tellCount();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -187,10 +173,8 @@ class PickupsScreenState extends State<PickupsScreen>
       .map((t) => t.createdAt)
       .reduce((a, b) => a.isBefore(b) ? a : b);
 
-  String _cityFor(BulkOrder order) {
-    final name = _cities[order.customerId]?.trim();
-    return name == null || name.isEmpty || name == '—' ? 'No city' : name;
-  }
+  void _tellCount() =>
+      widget.onCountChanged?.call(_waiting.length + _fakturs.length);
 
   Future<void> _openFaktur(BulkOrder order) async {
     await Navigator.of(context).push<void>(
@@ -223,19 +207,6 @@ class PickupsScreenState extends State<PickupsScreen>
       ),
     );
     if (mounted) await _load();
-  }
-
-  List<WaitingPickupOrder> _filtered(List<WaitingPickupOrder> orders) {
-    final q = _search.text.trim().toLowerCase();
-    if (q.isEmpty) return orders;
-    return [
-      for (final o in orders)
-        if (o.customerName.toLowerCase().contains(q) ||
-            o.customerPhone?.toLowerCase().contains(q) == true ||
-            o.receiptNumber.toLowerCase().contains(q) ||
-            o.lines.any((l) => l.productName.toLowerCase().contains(q)))
-          o,
-    ];
   }
 
   Future<void> _open(WaitingPickupOrder o, {required bool readOnly}) async {
@@ -271,12 +242,7 @@ class PickupsScreenState extends State<PickupsScreen>
     if (widget.embedded) {
       return AppBackground(child: _body());
     }
-    return PopScope<void>(
-      canPop: _selectedCity == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _selectedCity != null) setState(() => _selectedCity = null);
-      },
-      child: Scaffold(
+    return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'ቀሪ እቃ',
@@ -299,7 +265,6 @@ class PickupsScreenState extends State<PickupsScreen>
         ],
       ),
       body: AppBackground(child: _body()),
-      ),
     );
   }
 
@@ -332,33 +297,23 @@ class PickupsScreenState extends State<PickupsScreen>
         ),
       );
     }
-    final orders = _filtered(_waiting);
     final query = _search.text.trim().toLowerCase();
-    final fakturs = _fakturs
-        .where(
-          (o) =>
-              (_selectedCity == null || _cityFor(o) == _selectedCity) &&
-              (query.isEmpty ||
-                  (o.customerName ?? '').toLowerCase().contains(query) ||
-                  o.numberLabel.toLowerCase().contains(query) ||
-                  _cityFor(o).toLowerCase().contains(query) ||
-                  o.lines.any(
-                    (l) => l.productNameSnapshot.toLowerCase().contains(query),
-                  )),
-        )
-        .toList();
-    final cityCounts = <String, int>{};
-    for (final order in _fakturs) {
-      final city = _cityFor(order);
-      cityCounts[city] = (cityCounts[city] ?? 0) + 1;
-    }
-    final cityList = cityCounts.keys.toList()..sort((a, b) {
-      if (a == 'No city') return 1;
-      if (b == 'No city') return -1;
-      return a.toLowerCase().compareTo(b.toLowerCase());
-    });
-    final showCityList =
-        _tab == 1 && query.isEmpty && _selectedCity == null && _citiesLoaded;
+    final cards = [
+      for (final o in _waiting)
+        (
+          key: 'pickup_${o.saleId}',
+          entry: _waitingEntry(o),
+          open: () => _open(o, readOnly: false),
+        ),
+      for (final o in _fakturs)
+        (
+          key: 'pickup_${o.id}',
+          entry: _fakturEntry(o),
+          open: () => _openFaktur(o),
+        ),
+    ]
+      ..removeWhere((c) => !c.entry.searchText.contains(query))
+      ..sort((a, b) => a.entry.time.compareTo(b.entry.time));
     return RefreshIndicator(
       onRefresh: () => refreshNow(context, _load),
       child: ListView(
@@ -368,125 +323,94 @@ class PickupsScreenState extends State<PickupsScreen>
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AppPillBar(
-                      items: [
-                        AppPillItem('Orders', count: _waiting.length),
-                        if (_bulk != null)
-                          AppPillItem('Faktur', count: _fakturs.length),
-                      ],
-                      selectedIndex: _tab,
-                      onSelect: (i) => setState(() { _tab = i; _selectedCity = null; }),
-                      padding: EdgeInsets.zero,
-                    ),
-                    const SizedBox(height: 10),
-                    SearchBox(
-                      controller: _search,
-                      hint: 'Customer, faktur no. or item',
-                      onChanged: (_) => setState(() {}),
-                      onClear: () => setState(_search.clear),
-                    ),
-                  ],
-                ),
+              child: SearchBox(
+                controller: _search,
+                hint: 'Customer, faktur no. or item',
+                onChanged: (_) => setState(() {}),
+                onClear: () => setState(_search.clear),
               ),
             ),
           ),
           const SizedBox(height: 12),
-          if (showCityList)
-            for (final city in cityList)
-              Center(child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Padding(padding: const EdgeInsets.only(bottom: 8),
-                  child: KitCard(child: Material(color: AppDesign.card, child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(child: Text(city == 'No city' ? '?' : city.characters.first.toUpperCase())),
-                    title: Text(city),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      StatusChip('${cityCounts[city]}'), const SizedBox(width: 8),
-                      const Icon(CupertinoIcons.chevron_right, size: 16),
-                    ]),
-                    onTap: () {
-                      setState(() => _selectedCity = city);
-                      widget.onCityChanged?.call();
-                    },
-                  )))),
-              )),
-          if (_tab == 1 && _selectedCity != null)
-            Center(child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Container(
-                alignment: Alignment.centerLeft,
-                margin: const EdgeInsets.only(bottom: 8),
-                child: TextButton(
-                  onPressed: () => setState(() => _selectedCity = null),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('‹ $_selectedCity'),
-                    const SizedBox(width: 8),
-                    StatusChip('${cityCounts[_selectedCity] ?? 0}'),
-                  ]),
+          if (_fakturError != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Fakturs not shown. $_fakturError',
+                  style: AppDesign.body(
+                    color: AppDesign.amountAmber,
+                    fontSize: 13,
+                  ),
                 ),
-              ),
-            )),
-          if (_tab == 0
-              ? orders.isEmpty
-              : (showCityList ? cityList.isEmpty : fakturs.isEmpty))
-            SizedBox(
-              height: 180,
-              child: EmptyState(
-                _tab == 0
-                    ? 'No customers waiting to collect'
-                    : _fakturError ?? 'No fakturs waiting to collect',
               ),
             ),
-          if (_tab == 0)
-            for (final o in orders)
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: HistoryCard(
-                      key: ValueKey('pickup_${o.saleId}'),
-                      entry: _waitingEntry(o),
-                      onTap: () => _open(o, readOnly: false),
-                    ),
+          if (cards.isEmpty)
+            const SizedBox(
+              height: 180,
+              child: EmptyState('No customers waiting to collect'),
+            ),
+          for (final card in cards)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: HistoryCard(
+                    key: ValueKey(card.key),
+                    entry: card.entry,
+                    onTap: card.open,
                   ),
                 ),
               ),
-          if (_tab == 1 && !showCityList)
-            for (final o in fakturs)
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: KitCard(
-                      child: InkWell(
-                        onTap: () => _openFaktur(o),
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            (o.customerName ?? '').trim().isEmpty
-                                ? o.numberLabel
-                                : o.customerName!,
-                          ),
-                          subtitle: Text(
-                            '${o.numberLabel} · ${_cities[o.customerId] ?? '—'}\n'
-                            '${plural(o.lines.where((l) => !l.isDeleted && BulkOrderMath.leftForPickup(l, o.takes) > 0).length, 'item')} left · since ${formatAddisDate(_firstLater(o))}',
-                          ),
-                          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            ),
         ],
       ),
+    );
+  }
+
+  HistoryEntry _fakturEntry(BulkOrder o) {
+    final time = toAddisAbabaTime(_firstLater(o));
+    final name = (o.customerName ?? '').trim().isEmpty
+        ? o.numberLabel
+        : o.customerName!.trim();
+    final sub = [
+      _phones[o.customerId]?.trim() ?? '',
+      _cities[o.customerId] ?? '',
+    ].where((s) => s.isNotEmpty).join(' · ');
+    final left = [
+      for (final l in o.lines)
+        if (!l.isDeleted && BulkOrderMath.leftForPickup(l, o.takes) > 0) l,
+    ];
+    return HistoryEntry(
+      id: o.id,
+      partyName: name,
+      partyInitial: name.characters.first.toUpperCase(),
+      partySub: sub,
+      docNo: o.numberLabel,
+      time: time,
+      lines: [
+        for (final l in left)
+          HistoryLine(
+            label: l.productNameSnapshot,
+            qtyText:
+                '${'${_q(BulkOrderMath.leftForPickup(l, o.takes))} ${l.unitLabel ?? ''}'.trim()} waiting',
+          ),
+      ],
+      chips: [
+        const StatusChipData('Faktur', tone: StatusTone.purple),
+        StatusChipData(
+          '${plural(left.length, 'item')} waiting',
+          tone: StatusTone.amber,
+        ),
+      ],
+      searchText: [
+        name,
+        sub,
+        o.numberLabel,
+        for (final l in left) l.productNameSnapshot,
+      ].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
     );
   }
 
@@ -723,7 +647,10 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       if (!l.isDeleted && BulkOrderMath.isLeftForPickup(l, _order.takes)) l,
   ];
   int _left(BulkOrderLine l) => BulkOrderMath.leftForPickup(l, _order.takes);
-  int _given(BulkOrderLine l) => BulkOrderMath.taken(l, _order.takes);
+
+  /// What is left, at the price it was sold for.
+  String _sold(BulkOrderLine l) =>
+      formatMoney(BulkOrderMath.cancelValue(l, _left(l)));
   int _value(BulkOrderLine l) =>
       (MoneyUtils.stringToMilliunits(_controllers[l.id]?.text ?? '0') ?? 0)
           .clamp(0, _left(l));
@@ -749,15 +676,14 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     title: _order.numberLabel,
     subtitle: _order.customerName ?? '',
     header: await loadPrintHeader(),
-    headers: const ['Item', 'Bought', 'Given', 'Left'],
-    rightAligned: const {1, 2, 3},
+    headers: const ['Item', 'Left', 'Sold price'],
+    rightAligned: const {1, 2},
     rows: [
       for (final l in _lines)
           [
             l.productNameSnapshot,
-            _qty(l, BulkOrderMath.activeQty(l)),
-            _qty(l, _given(l)),
             _qty(l, _left(l)),
+            _sold(l),
           ],
     ],
   );
@@ -1040,9 +966,12 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
               rowCount: _lines.length,
               columns: const [
                 LinesTableColumn('Item', flex: 4),
-                LinesTableColumn('Bought', width: 85, align: TextAlign.right),
-                LinesTableColumn('Given', width: 85, align: TextAlign.right),
-                LinesTableColumn('Left', width: 85, align: TextAlign.right),
+                LinesTableColumn('Left', width: 100, align: TextAlign.right),
+                LinesTableColumn(
+                  'Sold price',
+                  width: 130,
+                  align: TextAlign.right,
+                ),
                 LinesTableColumn(
                   'Hand over now',
                   width: 180,
@@ -1053,12 +982,8 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 final l = _lines[i];
                 return [
                   LineItemCell(l.productNameSnapshot),
-                  LineAmountCell(
-                    _qty(l, BulkOrderMath.activeQty(l)),
-                    bold: false,
-                  ),
-                  LineAmountCell(_qty(l, _given(l)), bold: false),
                   LineAmountCell(_qty(l, _left(l))),
+                  LineAmountCell(_sold(l)),
                   if (_canGive) stepper(l) else const SizedBox.shrink(),
                 ];
               },
@@ -1069,8 +994,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                   children: [
                     LineItemCell(
                       '${i + 1}. ${l.productNameSnapshot}',
-                      sub:
-                          'Bought ${_qty(l, BulkOrderMath.activeQty(l))} · Given ${_qty(l, _given(l))} · Left ${_qty(l, _left(l))}',
+                      sub: 'Left ${_qty(l, _left(l))} · Sold price ${_sold(l)}',
                     ),
                     if (_canGive) stepper(l),
                   ],
@@ -1329,6 +1253,15 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     );
     return buildPickupSlipPrint(model: model, header: await loadPrintHeader());
   }
+
+  /// What is left, at the price it was sold for.
+  String _sold(WaitingPickupLine l) =>
+      formatMoney(_previewRefund({l.saleItemId: l.waitingMilliunits}));
+
+  /// These are still left, but the warehouse hands them over, not this page.
+  String? _atWarehouse(WaitingPickupLine l) => l.atWarehouseMilliunits > 0
+      ? '${l.qtyText(l.atWarehouseMilliunits)} at the warehouse'
+      : null;
 
   int _previewRefund(Map<String, int> cancel) {
     final selected =
@@ -1701,10 +1634,8 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           phoneBreakpoint: 760,
           columns: const [
             LinesTableColumn('Item', flex: 4),
-            LinesTableColumn('Bought', width: 70, align: TextAlign.right),
-            LinesTableColumn('Collected', width: 80, align: TextAlign.right),
-            LinesTableColumn('At warehouse', width: 96, align: TextAlign.right),
-            LinesTableColumn('Waiting here', width: 96, align: TextAlign.right),
+            LinesTableColumn('Left', width: 110, align: TextAlign.right),
+            LinesTableColumn('Sold price', width: 130, align: TextAlign.right),
             LinesTableColumn(
               'Hand over now',
               width: 164,
@@ -1716,21 +1647,13 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
             return [
               LineItemCell(
                 l.productName,
-                sub: l.cancelledMilliunits > 0
-                    ? '${l.qtyText(l.cancelledMilliunits)} cancelled'
-                    : null,
-              ),
-              LineAmountCell(l.qtyText(l.orderedMilliunits), bold: false),
-              LineAmountCell(l.qtyText(l.collectedMilliunits), bold: false),
-              LineAmountCell(
-                l.qtyText(l.atWarehouseMilliunits),
-                bold: false,
-                color: l.atWarehouseMilliunits > 0 ? AppDesign.blue : null,
+                sub: _atWarehouse(l),
               ),
               LineAmountCell(
-                l.qtyText(l.freeMilliunits),
-                color: l.freeMilliunits > 0 ? AppDesign.amountAmber : null,
+                l.qtyText(l.waitingMilliunits),
+                color: l.waitingMilliunits > 0 ? AppDesign.amountAmber : null,
               ),
+              LineAmountCell(_sold(l)),
               Align(alignment: Alignment.centerRight, child: _stepper(l)),
             ];
           },
@@ -1741,11 +1664,11 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
               children: [
                 LineItemCell(
                   '${i + 1}. ${l.productName}',
-                  sub:
-                      'Bought ${l.qtyText(l.orderedMilliunits)} · '
-                      'Collected ${l.qtyText(l.collectedMilliunits)} · '
-                      'At warehouse ${l.qtyText(l.atWarehouseMilliunits)} · '
-                      'Waiting here ${l.qtyText(l.freeMilliunits)}',
+                  sub: [
+                    'Left ${l.qtyText(l.waitingMilliunits)}',
+                    'Sold price ${_sold(l)}',
+                    ?_atWarehouse(l),
+                  ].join(' · '),
                 ),
                 const SizedBox(height: 8),
                 Row(

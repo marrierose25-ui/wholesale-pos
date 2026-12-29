@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../sync/sync_outbox.dart';
+import '../sync/sync_pull_applier.dart';
 import 'schema.dart';
 
 /// Thrown when the on-disk database carries a `user_version` newer than
@@ -44,7 +45,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -81,6 +82,7 @@ class LocalDatabase {
         version: schemaVersion,
         onConfigure: (db) async => await db.execute('PRAGMA foreign_keys = ON'),
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
         onDowngrade: _onDowngrade,
       ),
     );
@@ -99,6 +101,7 @@ class LocalDatabase {
           await _backupBeforeSchemaChange(db);
         },
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
         onDowngrade: _onDowngrade,
       ),
     );
@@ -357,6 +360,35 @@ class LocalDatabase {
         whereArgs: [r['id']],
       );
     }
+  }
+
+  /// sqflite runs this in the same transaction that stamps the new version.
+  static Future<void> _onUpgrade(Database db, int from, int to) async {
+    if (from >= 2) return;
+    for (final (table, column, type) in const [
+      (
+        'salesman_payments',
+        'status',
+        "TEXT CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED'))",
+      ),
+      ('salesman_payments', 'decided_by', 'TEXT'),
+      ('salesman_payments', 'decided_at', 'TEXT'),
+      ('salesman_payments', 'shift_id', 'TEXT'),
+      ('bulk_customers', 'discount_on', 'INTEGER NOT NULL DEFAULT 0'),
+    ]) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      if (columns.any((c) => c['name'] == column)) continue;
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+    }
+    // The older app may have pulled rows without these columns: fetch again.
+    await db.delete(
+      'settings',
+      where: 'key IN (?, ?)',
+      whereArgs: [
+        CloudSyncPuller.cursorKeyFor('salesman_payments'),
+        CloudSyncPuller.cursorKeyFor('bulk_customers'),
+      ],
+    );
   }
 
   static Future<void> _onCreate(Database db, int version) async {

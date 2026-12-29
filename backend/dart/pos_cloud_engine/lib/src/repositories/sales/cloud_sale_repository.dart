@@ -112,12 +112,29 @@ class CloudSaleRepository implements SaleRepository {
               'unit_price_minor_units': line.unitPriceMinorUnits,
             },
         ],
-        'payments': {
-          'cash': edit.newPayments.cash,
-          'bank': edit.newPayments.bank,
-          'bank_name': ?edit.newPayments.bankName,
-          'loan': edit.newPayments.loan,
-        },
+        'payments': edit.newPayments.banks.length > 1
+            ? [
+                {
+                  'method': 'CASH',
+                  'amount_minor_units': edit.newPayments.cash,
+                },
+                for (final b in edit.newPayments.banks)
+                  {
+                    'method': 'BANK',
+                    'amount_minor_units': b.amount,
+                    'bank_name': b.name,
+                  },
+                {
+                  'method': 'LOAN',
+                  'amount_minor_units': edit.newPayments.loan,
+                },
+              ]
+            : {
+                'cash': edit.newPayments.cash,
+                'bank': edit.newPayments.bank,
+                'bank_name': ?edit.newPayments.bankName,
+                'loan': edit.newPayments.loan,
+              },
       })
       .then((_) {});
 
