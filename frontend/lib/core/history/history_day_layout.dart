@@ -346,11 +346,21 @@ class _HistoryDayPanel extends StatelessWidget {
             )
             .toList()
           ..sort((a, b) => b.time.compareTo(a.time));
+    final phone = isPhone(context);
+    final searchBox = SearchBox(
+      controller: search,
+      hint: 'Search this day',
+      onChanged: (_) => onSearch(),
+      onClear: () {
+        search.clear();
+        onSearch();
+      },
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // The phone page already carries the day in its header.
-        if (!isPhone(context) || embedded)
+        if (!phone || embedded)
           Text(
             formatHistoryDay(day),
             style: TextStyle(
@@ -360,38 +370,37 @@ class _HistoryDayPanel extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 10),
-        AppPillBar(
-          items: [
-            AppPillItem('All', count: entries.length),
-            for (final f in filters)
-              AppPillItem(
-                f.label,
-                count: entries
-                    .where((e) => e.filterKeys.contains(f.key))
-                    .length,
-              ),
-          ],
-          selectedIndex: index + 1,
-          onSelect: (i) => onFilter(i == 0 ? null : filters[i - 1].key),
-          padding: EdgeInsets.zero,
-        ),
-        const SizedBox(height: 10),
-        SearchBox(
-          controller: search,
-          hint: 'Search this day',
-          onChanged: (_) => onSearch(),
-          onClear: () {
-            search.clear();
-            onSearch();
-          },
-        ),
-        const SizedBox(height: 12),
+        if (phone) ...[searchBox, const SizedBox(height: 10)],
+        if (!phone || filters.isNotEmpty) ...[
+          AppPillBar(
+            items: [
+              AppPillItem('All', count: entries.length),
+              for (final f in filters)
+                AppPillItem(
+                  f.label,
+                  count: entries
+                      .where((e) => e.filterKeys.contains(f.key))
+                      .length,
+                ),
+            ],
+            selectedIndex: index + 1,
+            onSelect: (i) => onFilter(i == 0 ? null : filters[i - 1].key),
+            padding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (!phone) ...[searchBox, const SizedBox(height: 12)],
         if (visible.isEmpty)
           const SizedBox(height: 120, child: EmptyState('No matching entries')),
         for (final e in visible)
           Padding(
-            padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 12),
-            child: HistoryCard(entry: e, onTap: () => onOpen(e)),
+            padding: EdgeInsets.only(bottom: phone ? 10 : 12),
+            child: HistoryCard(
+              entry: e,
+              onTap: () => onOpen(e),
+              // The phone page is one day: the card needs only the time.
+              now: phone ? day : null,
+            ),
           ),
       ],
     );
@@ -445,20 +454,27 @@ class _HistoryPhoneDayState extends State<_HistoryPhoneDay> {
               }
             });
           }
-          final summary = widget.summarize(entries);
+          final summary = widget.summarize(entries).items;
+          final money = [
+            for (final i in summary.skip(1))
+              if (i.valueText.isNotEmpty) i,
+          ];
           return Scaffold(
             backgroundColor: AppDesign.screenBg,
             appBar: AppTopBar(
               title: _dayTitle(widget.day),
               chips: [
-                if (summary.items.isNotEmpty)
-                  StatusChip(summary.items.first.label),
+                if (summary.isNotEmpty)
+                  StatusChip(
+                    '${summary.first.valueText} ${summary.first.label}'.trim(),
+                  ),
               ],
             ),
             body: AppBackground(
               child: ListView(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                 children: [
+                  if (money.isNotEmpty) _DayMoney(money),
                   _HistoryDayPanel(
                     day: widget.day,
                     entries: entries,
@@ -476,4 +492,61 @@ class _HistoryPhoneDayState extends State<_HistoryPhoneDay> {
           );
         },
       );
+}
+
+/// The day's money on top of the phone page: one total on one line, or Total,
+/// Cash, Bank and Loan side by side.
+class _DayMoney extends StatelessWidget {
+  final List<HistorySummaryItem> items;
+  const _DayMoney(this.items);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget label(String text) => Text(
+      text,
+      style: AppDesign.body(color: AppDesign.textSecondary, fontSize: 12.5),
+    );
+    Widget value(HistorySummaryItem i, double size) => FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        i.valueText,
+        style: AppDesign.data(
+          fontSize: size,
+          weight: FontWeight.w700,
+          color: switch (i.tone) {
+            HistorySummaryTone.normal => AppDesign.textStrong,
+            HistorySummaryTone.green => AppDesign.amountGreen,
+            HistorySummaryTone.amber => AppDesign.amountAmber,
+            HistorySummaryTone.red => AppDesign.amountRed,
+          },
+        ),
+      ),
+    );
+    return PhoneBand(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: items.length == 1
+            ? Row(
+                children: [
+                  Expanded(child: label('${items.single.label} for the day')),
+                  value(items.single, 17),
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (n, i) in items.indexed) ...[
+                    if (n > 0) const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [label(i.label), value(i, 15)],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
 }

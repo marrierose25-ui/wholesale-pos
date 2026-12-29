@@ -8,6 +8,8 @@ pages the owner ticked for them under **Users**.
 - On a computer or tablet the pages are in the menu on the left.
 - On a phone Dashboard, POS, Faktur, Register and Salesman are at the bottom;
   **☰** opens the others.
+- In a history on a phone, tap a day: its money is on top, and each entry shows
+  its first three items with their amounts. Tap an entry for all of it.
 - **↻** brings what other devices did and shows the page again.
 - **⋮** holds the less used buttons of a page: history, print, stores.
 

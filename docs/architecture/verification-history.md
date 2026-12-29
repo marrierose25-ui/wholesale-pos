@@ -8,7 +8,7 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test` | **1,774 passed, 3 skipped, 0 failed**; the 3 need a server, two of them are the two rows below |
+| Flutter suite | `flutter test` | **1,778 passed, 3 skipped, 0 failed**; the 3 need a server, two of them are the two rows below |
 | Numbers in a real browser | `flutter test --platform chrome` on quantity box, money, amounts and dates | **27 passed, 0 failed** |
 | Web app with answers cut on purpose | the release build in Chromium, phone and 1280 wide, on the real `pos-api` and a local database | each sale, faktur, payment and item counted once; every page opened as owner and worker without an error |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **95**, pos_contracts **1** passed |
