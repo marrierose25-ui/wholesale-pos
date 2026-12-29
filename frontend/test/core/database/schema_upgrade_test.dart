@@ -72,7 +72,12 @@ void main() {
       'created_at': day,
       'updated_at': day,
     });
-    for (final key in ['salesman_payments', 'bulk_customers', 'sales']) {
+    for (final key in [
+      'salesman_payments',
+      'bulk_customers',
+      'sale_payments',
+      'sales',
+    ]) {
       await old.insert('settings', {
         'key': CloudSyncPuller.cursorKeyFor(key),
         'value': 'x',
