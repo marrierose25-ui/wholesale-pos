@@ -778,7 +778,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
               alignment: Alignment.centerLeft,
               heightFactor: 1,
               child: AppSegmented(
-                blue: true,
                 tabs: [
                   'Orders',
                   'Faktur',

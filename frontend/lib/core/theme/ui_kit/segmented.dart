@@ -4,7 +4,7 @@ import '../app_design.dart';
 import 'phone_kit.dart';
 
 /// Segmented control used for detail tabs (Items | Payments | Pickups |
-/// Changes): grey track, white selected thumb with a soft shadow.
+/// Changes): grey track, blue selected thumb with a soft shadow.
 class AppSegmented extends StatelessWidget {
   final List<String> tabs;
   final int selectedIndex;
@@ -14,16 +14,12 @@ class AppSegmented extends StatelessWidget {
   /// shrinks a little on a narrow phone, so no choice is out of sight.
   final List<int?>? counts;
 
-  /// The selected one in the app's blue instead of white.
-  final bool blue;
-
   const AppSegmented({
     super.key,
     required this.tabs,
     required this.selectedIndex,
     required this.onSelect,
     this.counts,
-    this.blue = false,
   });
 
   @override
@@ -85,12 +81,11 @@ class AppSegmented extends StatelessWidget {
   Widget _segment(int i) {
     final selected = i == selectedIndex;
     final count = counts?[i];
-    final chosen = blue ? AppDesign.onBlue : AppDesign.textStrong;
     final name = Text(
       tabs[i],
       maxLines: 1,
       style: TextStyle(
-        color: selected ? chosen : AppDesign.textMuted,
+        color: selected ? AppDesign.onBlue : AppDesign.textMuted,
         fontSize: 13,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
         fontFamily: AppDesign.fontBody,
@@ -108,11 +103,7 @@ class AppSegmented extends StatelessWidget {
           alignment: Alignment.center,
           padding: EdgeInsets.symmetric(horizontal: counts == null ? 14 : 10),
           decoration: BoxDecoration(
-            color: !selected
-                ? Colors.transparent
-                : blue
-                ? AppDesign.blue
-                : AppDesign.card,
+            color: selected ? AppDesign.blue : Colors.transparent,
             borderRadius: BorderRadius.circular(AppDesign.pillRadius),
             boxShadow: selected ? AppDesign.pillShadow : null,
           ),
@@ -126,8 +117,8 @@ class AppSegmented extends StatelessWidget {
                     Text(
                       '$count',
                       style: TextStyle(
-                        color: selected && blue
-                            ? chosen
+                        color: selected
+                            ? AppDesign.onBlue
                             : count == 0
                             ? AppDesign.textMuted
                             : AppDesign.primary,
