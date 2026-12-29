@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -14,6 +15,14 @@ class _Sales implements SaleRepository {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The test font's letters are twice as wide as the app's.
+  setUpAll(
+    () =>
+        (FontLoader('Outfit')
+              ..addFont(rootBundle.load('assets/fonts/Outfit-Medium.ttf')))
+            .load(),
+  );
   final now = DateTime(2026, 12, 29);
 
   PosInventoryProductMatch match(String id, String name, {bool packs = false}) =>
@@ -133,5 +142,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(focus(boxes(1).first).hasFocus, isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('phone: a long price fits its box on the smallest phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final price = TextEditingController(text: '8500');
+    addTearDown(price.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PhoneLines(
+            lines: [
+              PhoneLine(
+                number: 1,
+                name: 'Oil',
+                unit: const SizedBox(),
+                qty: const SizedBox(),
+                price: KitTextField(controller: price, numeric: true),
+                total: '1',
+                trailing: const SizedBox(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final field = tester.state<EditableTextState>(find.byType(EditableText));
+    double size() => field.widget.style.fontSize!;
+    expect(size(), 14);
+
+    for (final text in ['103806.5', '1245678.55']) {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pumpAndSettle();
+      expect(size(), inInclusiveRange(8.4, 13.99));
+      expect(field.renderEditable.maxScrollExtent, 0, reason: text);
+    }
   });
 }

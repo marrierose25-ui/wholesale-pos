@@ -166,6 +166,36 @@ class KitTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final padding = PhoneLine.fieldPadding(context);
+    final style = AppDesign.data(
+      fontSize: 14,
+      weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
+      color: AppDesign.textStrong,
+    );
+    if (padding == 12) return _field(padding, style);
+    // A long price in a small phone's item line gets smaller instead of cut.
+    final tight = style.copyWith(letterSpacing: 0);
+    return LayoutBuilder(
+      builder: (context, box) => ValueListenableBuilder(
+        valueListenable: controller,
+        builder: (context, value, _) {
+          final text = TextPainter(
+            text: TextSpan(text: value.text, style: tight),
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout();
+          // The cursor needs a few pixels too.
+          final fit = (box.maxWidth - 2 * padding - 5) / text.width;
+          text.dispose();
+          return _field(
+            padding,
+            fit < 1 ? tight.copyWith(fontSize: 14 * fit.clamp(0.6, 1)) : tight,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _field(double padding, TextStyle style) {
     final borderColor = highlight
         ? AppDesign.amountAmber
         : bright
@@ -173,6 +203,7 @@ class KitTextField extends StatelessWidget {
         : AppDesign.fieldBorder;
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
+          gapPadding: padding == 12 ? 4 : 0,
           borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
           borderSide: BorderSide(color: color, width: width),
         );
@@ -198,11 +229,7 @@ class KitTextField extends StatelessWidget {
             : null,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
-        style: AppDesign.data(
-          fontSize: 14,
-          weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
-          color: AppDesign.textStrong,
-        ),
+        style: style,
         decoration: InputDecoration(
           // Windows would draw the box 8 px lower than its neighbours.
           visualDensity: VisualDensity.standard,
