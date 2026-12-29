@@ -202,6 +202,10 @@ class SalesmanSale {
   int get stillOwed => remaining > 0 ? remaining : 0;
   bool get isPaid => remaining <= 0;
 
+  /// Two devices without internet can each take the money of the same sale.
+  /// Both stay counted, so the owner has to see it.
+  int get paidTooMuch => remaining < 0 ? -remaining : 0;
+
   bool get canRelease => releasedAt == null && !isCancelled;
   bool get canEdit => givenAt == null && !isCancelled;
   bool get canCancel => canEdit;

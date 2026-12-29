@@ -182,6 +182,10 @@ class BankSplit {
     return sum;
   }
 
+  /// Whether the banks are on the screen. A half-typed amount in the second
+  /// one must not take its own box away.
+  bool get isUsed => rows.length > 1 || (total ?? 0) > 0;
+
   List<BankPart> get parts => [
     for (final r in rows)
       if (_amount(r.amount) case final a? when a > 0)
