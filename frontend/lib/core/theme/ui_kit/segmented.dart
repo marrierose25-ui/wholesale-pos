@@ -14,12 +14,16 @@ class AppSegmented extends StatelessWidget {
   /// shrinks a little on a narrow phone, so no choice is out of sight.
   final List<int?>? counts;
 
+  /// The selected one in the app's blue instead of white.
+  final bool blue;
+
   const AppSegmented({
     super.key,
     required this.tabs,
     required this.selectedIndex,
     required this.onSelect,
     this.counts,
+    this.blue = false,
   });
 
   @override
@@ -81,11 +85,12 @@ class AppSegmented extends StatelessWidget {
   Widget _segment(int i) {
     final selected = i == selectedIndex;
     final count = counts?[i];
+    final chosen = blue ? AppDesign.onBlue : AppDesign.textStrong;
     final name = Text(
       tabs[i],
       maxLines: 1,
       style: TextStyle(
-        color: selected ? AppDesign.textStrong : AppDesign.textMuted,
+        color: selected ? chosen : AppDesign.textMuted,
         fontSize: 13,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
         fontFamily: AppDesign.fontBody,
@@ -103,7 +108,11 @@ class AppSegmented extends StatelessWidget {
           alignment: Alignment.center,
           padding: EdgeInsets.symmetric(horizontal: counts == null ? 14 : 10),
           decoration: BoxDecoration(
-            color: selected ? AppDesign.card : Colors.transparent,
+            color: !selected
+                ? Colors.transparent
+                : blue
+                ? AppDesign.blue
+                : AppDesign.card,
             borderRadius: BorderRadius.circular(AppDesign.pillRadius),
             boxShadow: selected ? AppDesign.pillShadow : null,
           ),
@@ -117,7 +126,9 @@ class AppSegmented extends StatelessWidget {
                     Text(
                       '$count',
                       style: TextStyle(
-                        color: count == 0
+                        color: selected && blue
+                            ? chosen
+                            : count == 0
                             ? AppDesign.textMuted
                             : AppDesign.primary,
                         fontSize: 12,
