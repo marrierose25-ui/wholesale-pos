@@ -1101,12 +1101,17 @@ class SalesScreenState extends State<SalesScreen> {
             onPressed: _lines.isEmpty ? null : _confirmClear,
           ),
       ],
-      bottomBar: EditorBottomBar(
-        caption: '$count ${count == 1 ? 'item' : 'items'}',
-        value: MoneyUtils.formatBr(_grandTotal),
-        button: BusyButton(
-          label: 'Next: payment',
-          onPressed: _canNext ? () async => _enterPaymentStep() : null,
+      bottomBar: PhoneEntryBar(
+        count: count,
+        totalMinorUnits: _grandTotal,
+        search: _searchFocus,
+        child: EditorBottomBar(
+          caption: '$count ${count == 1 ? 'item' : 'items'}',
+          value: MoneyUtils.formatBr(_grandTotal),
+          button: BusyButton(
+            label: 'Next: payment',
+            onPressed: _canNext ? () async => _enterPaymentStep() : null,
+          ),
         ),
       ),
     );
@@ -1134,18 +1139,22 @@ class SalesScreenState extends State<SalesScreen> {
       selected: _creditCustomer,
       hint: 'Choose customer',
       locked: widget.swap != null || widget.creditRepository == null,
-      onChanged: (c) => setState(() {
-        final wasGiveaway = _creditCustomer?.id == 'giveaway';
-        _creditCustomer = c;
-        _changeTop = false;
-        if (c.id == 'giveaway') {
-          _collectLater = false;
-        }
-        if (wasGiveaway != (c.id == 'giveaway')) {
-          _cashController.clear();
-          _banks.setOnly('');
-        }
-      }),
+      onChanged: (c) {
+        // The field goes away; the focus must not jump back to an item's box.
+        FocusManager.instance.primaryFocus?.unfocus();
+        setState(() {
+          final wasGiveaway = _creditCustomer?.id == 'giveaway';
+          _creditCustomer = c;
+          _changeTop = false;
+          if (c.id == 'giveaway') {
+            _collectLater = false;
+          }
+          if (wasGiveaway != (c.id == 'giveaway')) {
+            _cashController.clear();
+            _banks.setOnly('');
+          }
+        });
+      },
       onCreated: (c) => setState(() {
         if (!_creditCustomers.any((x) => x.id == c.id)) {
           _creditCustomers = [..._creditCustomers, c];
@@ -1302,19 +1311,21 @@ class SalesScreenState extends State<SalesScreen> {
     });
   }
 
+  List<KitOption<int>> _unitOptions(Product product) => [
+    for (var i = 0; i < product.unitOptionCount; i++)
+      KitOption(
+        i,
+        product.unitLabelAt(i),
+        sub: formatMoney(product.priceForUnitIndex(i)),
+      ),
+  ];
+
   Widget _unitSelect(_SaleLine row) {
     final product = row.product!;
     return KitSelect<int>(
       value: row.billedUnitIndex,
       hint: 'Pick unit',
-      options: [
-        for (var i = 0; i < product.unitOptionCount; i++)
-          KitOption(
-            i,
-            product.unitLabelAt(i),
-            sub: formatMoney(product.priceForUnitIndex(i)),
-          ),
-      ],
+      options: _unitOptions(product),
       onChanged: product.unitOptionCount <= 1 ? null : (i) => _setUnit(row, i),
     );
   }
@@ -1352,6 +1363,14 @@ class SalesScreenState extends State<SalesScreen> {
       search: _searchItems,
       onPicked: _addProduct,
     );
+    if (isPhone(context)) {
+      return PhoneLines(
+        lines: [
+          for (var i = 0; i < _lines.length; i++) _compactLine(i, _lines[i]),
+        ],
+        search: search,
+      );
+    }
     return KitCard(
       padding: EdgeInsets.zero,
       child: LayoutBuilder(
@@ -1361,20 +1380,15 @@ class SalesScreenState extends State<SalesScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (isPhone(context)) ...[
-                  Padding(padding: const EdgeInsets.all(12), child: search),
-                  for (final row in _lines) _compactLine(row),
-                ] else ...[
-                  for (var i = 0; i < _lines.length; i++)
-                    _phoneLine(i, _lines[i]),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
-                    ),
-                    child: search,
+                for (var i = 0; i < _lines.length; i++)
+                  _phoneLine(i, _lines[i]),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
                   ),
-                ],
+                  child: search,
+                ),
               ],
             );
           }
@@ -1543,50 +1557,33 @@ class SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  String _moneyText(String text) {
-    final minor = MoneyUtils.stringToMinorUnits(text.trim());
-    return minor == null ? text : formatMoney(minor);
-  }
-
-  /// Phone: one short row per item, changed in a sheet.
-  Widget _compactLine(_SaleLine row) {
+  Widget _compactLine(int index, _SaleLine row) {
     final product = row.product!;
     final total = _rowTotal(row);
-    final qty = row.quantity.text.trim();
     final noUnit = row.billedUnitIndex == null;
-    return DecoratedBox(
+    final over = _rowOverStock(row);
+    return PhoneLine(
       key: ObjectKey(row),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: AppDesign.hairline)),
-      ),
-      child: PhoneLine(
-        name: product.name,
-        detail: [
-          '${qty.isEmpty ? '0' : qty} ${row.billingUnit}',
-          if (!_isGiveaway) '× ${_moneyText(row.price.text)}',
-        ].join(' '),
-        total: total == null ? '–' : formatMoney(total),
-        stock: _stockLine(row),
-        warning: noUnit
-            ? 'Pick the unit of ${product.name} to go on.'
-            : _rowOverStock(row)
-            ? _stockLine(row)
-            : null,
-        color: !noUnit && _rowOverStock(row) ? AppDesign.amountRed : null,
-        openNow: qty.isEmpty,
-        unit: product.unitOptionCount <= 1 ? null : _unitSelect(row),
-        qty: _busy
-            ? null
-            : QtyStepper(
-                controller: row.quantity,
-                hint: '0',
-                fieldWidth: 110,
-                autofocus: qty.isEmpty && !noUnit,
-                onChanged: (_) => setState(() {}),
-              ),
-        priceLabel: noUnit ? 'Price' : 'Price for 1 ${row.billingUnit}',
-        price: _isGiveaway ? null : _priceField(row),
-        onRemove: _busy ? null : () => _removeLine(row),
+      number: index + 1,
+      name: product.name,
+      stock: _stockLine(row),
+      warning: noUnit
+          ? 'Pick the unit of ${product.name} to go on.'
+          : over
+          ? _stockLine(row)
+          : row.quantity.text.trim().isEmpty
+          ? 'Enter a quantity'
+          : null,
+      color: !noUnit && over ? AppDesign.amountRed : null,
+      choices: noUnit ? _unitOptions(product) : const [],
+      onChoose: (i) => _setUnit(row, i),
+      unit: _unitSelect(row),
+      qty: _qtyField(row),
+      price: _isGiveaway ? null : _priceField(row),
+      total: total == null ? '–' : formatMoney(total),
+      trailing: RemoveRowButton(
+        tooltip: 'Remove ${product.name}',
+        onTap: _busy ? null : () => _removeLine(row),
       ),
     );
   }

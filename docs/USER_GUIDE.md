@@ -10,6 +10,10 @@ pages the owner ticked for them under **Users**.
   **☰** opens the others.
 - **↻** brings what other devices did and shows the page again.
 - **⋮** holds the less used buttons of a page: history, print, stores.
+- On a phone items are typed in a table, in POS, a faktur, a purchase and
+  **Edit items**: find the item, press its unit if it has more than one, type the
+  quantity. **Next item** above the keyboard goes back to the search, **Done**
+  closes the keyboard.
 
 ## Selling (POS)
 

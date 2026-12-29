@@ -643,10 +643,15 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             onPressed: _lines.isEmpty || _busy ? null : _confirmClear,
           ),
       ],
-      bottomBar: EditorBottomBar(
-        caption: '$count ${count == 1 ? 'item' : 'items'}',
-        value: MoneyUtils.formatBr(total),
-        button: _postButton(),
+      bottomBar: PhoneEntryBar(
+        count: count,
+        totalMinorUnits: total,
+        search: _searchFocus,
+        child: EditorBottomBar(
+          caption: '$count ${count == 1 ? 'item' : 'items'}',
+          value: MoneyUtils.formatBr(total),
+          button: _postButton(),
+        ),
       ),
     );
   }
@@ -855,6 +860,16 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     );
   }
 
+  Widget _qtyField(_PurchaseLine row) => KitTextField(
+    controller: row.quantity,
+    focusNode: row.quantityFocus,
+    numeric: true,
+    alignRight: true,
+    hint: '0',
+    onChanged: (_) => setState(() {}),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
+
   Widget _priceField(_PurchaseLine row) => KitTextField(
     controller: row.price,
     numeric: true,
@@ -918,6 +933,14 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       search: _searchItems,
       onPicked: _addProduct,
     );
+    if (isPhone(context)) {
+      return PhoneLines(
+        lines: [
+          for (var i = 0; i < _lines.length; i++) _compactLine(i, _lines[i]),
+        ],
+        search: search,
+      );
+    }
     return KitCard(
       padding: EdgeInsets.zero,
       child: LayoutBuilder(
@@ -926,14 +949,9 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (isPhone(context)) ...[
-                  Padding(padding: const EdgeInsets.all(12), child: search),
-                  for (final row in _lines) _compactLine(row),
-                ] else ...[
-                  for (var i = 0; i < _lines.length; i++)
-                    _phoneLine(i, _lines[i]),
-                  Padding(padding: const EdgeInsets.all(12), child: search),
-                ],
+                for (var i = 0; i < _lines.length; i++)
+                  _phoneLine(i, _lines[i]),
+                Padding(padding: const EdgeInsets.all(12), child: search),
               ],
             );
           }
@@ -1025,52 +1043,26 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       ),
       _nameCell(row),
       _unitSelect(row),
-      KitTextField(
-        controller: row.quantity,
-        focusNode: row.quantityFocus,
-        numeric: true,
-        alignRight: true,
-        hint: '0',
-        onChanged: (_) => setState(() {}),
-        onSubmitted: (_) => _searchFocus.requestFocus(),
-      ),
+      _qtyField(row),
       _priceField(row),
       _totalText(row),
       _removeButton(row),
     ),
   );
 
-  /// Phone: one short row per item, changed in a sheet.
-  Widget _compactLine(_PurchaseLine row) {
-    final product = row.product;
-    final unit = product.unitLabelAt(row.billedUnitIndex);
+  Widget _compactLine(int index, _PurchaseLine row) {
     final total = _rowTotal(row);
-    final qty = row.quantity.text.trim();
-    return DecoratedBox(
+    return PhoneLine(
       key: ObjectKey(row),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: AppDesign.hairline)),
-      ),
-      child: PhoneLine(
-        name: product.name,
-        detail: '${qty.isEmpty ? '0' : qty} $unit × ${row.price.text}',
-        total: total == null ? '–' : formatMoney(total),
-        stock: _stockText(product) ?? product.code,
-        openNow: qty.isEmpty,
-        unit: product.unitOptionCount <= 1 ? null : _unitSelect(row),
-        qty: _busy
-            ? null
-            : QtyStepper(
-                controller: row.quantity,
-                hint: '0',
-                fieldWidth: 110,
-                autofocus: qty.isEmpty,
-                onChanged: (_) => setState(() {}),
-              ),
-        priceLabel: 'Bought price for 1 $unit',
-        price: _priceField(row),
-        onRemove: _busy ? null : () => _removeLine(row),
-      ),
+      number: index + 1,
+      name: row.product.name,
+      stock: _stockText(row.product) ?? row.product.code,
+      warning: row.quantity.text.trim().isEmpty ? 'Enter a quantity' : null,
+      unit: _unitSelect(row),
+      qty: _qtyField(row),
+      price: _priceField(row),
+      total: total == null ? '–' : formatMoney(total),
+      trailing: _removeButton(row),
     );
   }
 

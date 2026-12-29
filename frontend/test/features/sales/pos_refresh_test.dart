@@ -81,10 +81,6 @@ void main() {
         await frames();
         await tester.tap(find.text('Super Sugar 1kg').last);
         await frames();
-        if (phone) {
-          await tester.tap(find.text('Done'));
-          await frames();
-        }
       }
 
       void expectEmpty(String after) {

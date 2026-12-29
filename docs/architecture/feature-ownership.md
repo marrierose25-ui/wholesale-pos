@@ -102,7 +102,7 @@ tick. Writes are not, and costs stay hidden without `cost_profit`.
 | Part | Where |
 | --- | --- |
 | Colours, sizes, font | `core/theme/app_design.dart` |
-| Buttons, bars, chips, phone rows | `core/theme/ui_kit/` |
+| Buttons, bars, chips, phone rows | `core/theme/ui_kit/`; `phone_line.dart` is the phone's items table of POS, faktur, purchase and edit items |
 | Periods, tiles, tables, charts | `core/theme/data_kit/` |
 | Result windows and plain error texts | `core/feedback/`: no raw error is ever shown |
 | History lists and previews | `core/history/` |

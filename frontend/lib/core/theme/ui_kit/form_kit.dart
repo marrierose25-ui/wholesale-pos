@@ -8,6 +8,7 @@ import '../app_design.dart';
 import 'busy_button.dart';
 import 'phone_band.dart';
 import 'phone_kit.dart';
+import 'phone_line.dart';
 import 'status_chip.dart';
 
 /// form kit: the card, field, stepper, select and summary rows every
@@ -164,6 +165,7 @@ class KitTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final padding = PhoneLine.fieldPadding(context);
     final borderColor = highlight
         ? AppDesign.amountAmber
         : bright
@@ -186,6 +188,8 @@ class KitTextField extends StatelessWidget {
         obscureText: obscureText,
         maxLines: maxLines,
         textAlign: alignRight ? TextAlign.right : TextAlign.start,
+        // In an item line a new number replaces the old one.
+        selectAllOnFocus: padding < 12 ? true : null,
         keyboardType: numeric
             ? const TextInputType.numberWithOptions(decimal: true)
             : TextInputType.text,
@@ -216,8 +220,8 @@ class KitTextField extends StatelessWidget {
               : readOnly || !enabled
               ? AppDesign.headerTint
               : AppDesign.fieldFill,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: padding,
             vertical: 11,
           ),
           enabledBorder: border(borderColor, highlight || bright ? 1.5 : 1),
@@ -493,7 +497,9 @@ class KitSelect<T> extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
       child: Container(
         height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: PhoneLine.fieldPadding(context),
+        ),
         decoration: BoxDecoration(
           color: enabled ? AppDesign.fieldFill : AppDesign.headerTint,
           borderRadius: BorderRadius.circular(AppDesign.fieldRadius),

@@ -132,18 +132,15 @@ void main() {
     await tester.tap(find.text('Sugar').last);
     await pumpFrames(tester, 5);
     await tester.enterText(
-      find.descendant(
-        of: find.byType(QtyStepper),
-        matching: find.byType(TextField),
-      ),
+      find
+          .descendant(
+            of: find.byWidgetPredicate((w) => w is QtyStepper || w is PhoneLine),
+            matching: find.byType(TextField),
+          )
+          .first,
       '2',
     );
     await tester.pump();
-    // Phone redesign (Dec 2026): the picked line is filled in a sheet.
-    if (find.text('Done').evaluate().isNotEmpty) {
-      await tester.tap(find.text('Done'));
-      await pumpFrames(tester, 10);
-    }
     // Pick Walk-in customer so the form is complete (no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
