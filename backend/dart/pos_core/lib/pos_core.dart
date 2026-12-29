@@ -36,3 +36,4 @@ export 'src/modules/users/domain/entities/user.dart';
 export 'src/modules/warehouse/domain/entities/picklist.dart';
 export 'src/modules/warehouse/domain/entities/picklist_customer.dart';
 export 'src/modules/warehouse/domain/entities/picklist_item.dart';
+export 'src/modules/warehouse/domain/warehouse_quantity.dart';
