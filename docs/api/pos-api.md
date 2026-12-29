@@ -218,6 +218,10 @@ It is a copy of the name, so removing a bank changes no payment.
 
 ## Warehouse Module
 
+Warehouse lines include `qty_scale` with `requested_qty` and `taken_qty`.
+The scale is 1 for whole units or 1000 for thousandths. Give requests send
+`taken_qty` in the line's stored scale.
+
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `create_picklist` | POST | WAREHOUSE | New picklist with items |

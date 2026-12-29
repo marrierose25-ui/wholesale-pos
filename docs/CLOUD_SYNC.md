@@ -91,6 +91,10 @@ the line "No internet. Numbers may be old or missing." stands over it.
 
 ## Stock
 
+Warehouse picklist quantities carry their scale with the row. Requested and
+given amounts are compared in the same scale. Older messages without a scale
+keep the server's stored scale.
+
 - Selling takes stock off in the sale's own transaction, only from a store with
   `pos_direct_deduction`. Each line has one movement `stock:<line id>:deduct`
   and at most one `stock:<line id>:restore`. Transfers, counts, purchases and

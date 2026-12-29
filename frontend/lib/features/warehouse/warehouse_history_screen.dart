@@ -166,7 +166,8 @@ class WarehouseHistorySource implements HistorySource {
     final time = toAddisAbabaTime(p.createdAt);
     String qty(PicklistItem i) {
       final unit = (i.unit ?? '').trim();
-      return unit.isEmpty ? '${i.requestedQty}' : '${i.requestedQty} $unit';
+      final amount = i.formatQty(i.requestedQty);
+      return unit.isEmpty ? amount : '$amount $unit';
     }
 
     return HistoryEntry(

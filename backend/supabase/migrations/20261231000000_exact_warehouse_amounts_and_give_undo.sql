@@ -1,0 +1,410 @@
+-- Exact Warehouse quantities. Existing rows remain at scale 1.
+ALTER TABLE public.picklist_items ADD COLUMN qty_scale integer NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000));
+-- The OUT shape changes, so recreate this function.
+DROP FUNCTION public.pos_warehouse_ask(uuid,text,bigint);
+
+CREATE FUNCTION public.pos_warehouse_ask(p_customer uuid, p_sale_item_id text, p_qty bigint,
+  OUT qty integer, OUT unit text, OUT total bigint, OUT qty_scale integer) RETURNS record
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT CASE WHEN x.whole THEN (p_qty / x.factor)::integer
+              WHEN x.base % 1000 = 0 OR x.base > 2147483000 THEN ((x.base + 999) / 1000)::integer
+              ELSE x.base::integer END,
+         CASE WHEN x.whole THEN NULLIF(btrim(substr(x.quantity_text,
+                 NULLIF(strpos(x.quantity_text, ' '), 0))), '')
+              ELSE public.pos_pack_smallest_unit(x.unit, x.pack_units_json) END,
+         round(x.price::numeric * p_qty / x.factor)::bigint,
+         CASE WHEN x.whole OR x.base % 1000 = 0 OR x.base > 2147483000 THEN 1 ELSE 1000 END
+  FROM (SELECT si.quantity_text, si.unit_price_snapshot_minor_units AS price,
+               p.unit, p.pack_units_json, COALESCE(si.unit_factor_milliunits, 1000) AS factor,
+               p_qty % COALESCE(si.unit_factor_milliunits, 1000) = 0 AS whole,
+               p_qty AS base
+        FROM public.sale_items si LEFT JOIN public.pos_products p
+          ON p.customer_id = si.customer_id AND p.id = si.product_id
+        WHERE si.customer_id = p_customer AND si.id = p_sale_item_id) x;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_fit_sale_lines(p_customer uuid, p_sale text, p_line text DEFAULT NULL) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_line record;
+  v_row record;
+  v_left bigint;
+  v_want bigint;
+BEGIN
+  -- The open lists of a sale ask for what the sale holds and was not given yet.
+  -- A ቀሪ እቃ sale keeps its goods in ቀሪ እቃ and guards them there.
+  FOR v_line IN
+    SELECT si.id, si.unit_price_snapshot_minor_units AS price,
+           si.line_total_minor_units AS total,
+           -- Part of it was given in the smallest unit: go on in that one.
+           CASE WHEN g.small THEN CASE WHEN b.qty % 1000 = 0 OR b.qty > 2147483000 THEN (b.qty + 999) / 1000 ELSE b.qty END ELSE a.qty END AS qty,
+           CASE WHEN g.small THEN g.unit ELSE a.unit END AS unit,
+           CASE WHEN g.small THEN CASE WHEN b.qty % 1000 = 0 OR b.qty > 2147483000 THEN 1 ELSE 1000 END ELSE a.qty_scale END AS scale
+    FROM public.sales s
+    JOIN public.sale_items si ON si.customer_id = s.customer_id AND si.sale_id = s.id
+    CROSS JOIN LATERAL (SELECT (si.billing_quantity_milliunits
+      * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000 AS qty) b
+    CROSS JOIN LATERAL public.pos_warehouse_ask(p_customer, si.id, b.qty) a
+    LEFT JOIN public.pos_products p ON p.customer_id = si.customer_id AND p.id = si.product_id
+    CROSS JOIN LATERAL (
+      SELECT u.unit, COALESCE(bool_and(pi.unit = u.unit), false) AS small
+      FROM (SELECT public.pos_pack_smallest_unit(p.unit, p.pack_units_json) AS unit) u
+      LEFT JOIN (public.picklists l
+        JOIN public.picklist_items pi
+          ON pi.customer_id = l.customer_id AND pi.picklist_id = l.id)
+        ON l.customer_id = s.customer_id AND l.sale_id = s.id
+       AND l.deleted_at IS NULL AND pi.deleted_at IS NULL AND pi.taken_qty > 0
+       AND si.id = COALESCE(pi.sale_item_id,
+             CASE WHEN pi.id LIKE 'auto:%' THEN substr(pi.id, 6) END)
+      GROUP BY u.unit) g
+    WHERE s.customer_id = p_customer AND s.id = p_sale AND NOT s.collect_later
+      AND s.status <> 'VOIDED' AND si.billing_quantity_milliunits > 0
+      AND (p_line IS NULL OR si.id = p_line)
+  LOOP
+    v_left := v_line.qty::bigint * (1000 / v_line.scale);
+    FOR v_row IN
+      SELECT pi.id, pi.picklist_id, pi.requested_qty, pi.taken_qty, pi.qty_scale, pi.unit, o.open,
+             count(*) FILTER (WHERE o.open) OVER () AS opens,
+             sum(pi.taken_qty::bigint * (1000 / pi.qty_scale)) OVER () AS given,
+             -- Goods given in another unit can not be compared: the picker decides.
+             bool_or(pi.taken_qty > 0 AND COALESCE(pi.unit, '')
+               <> COALESCE(v_line.unit, pi.unit, '')) OVER () AS other_unit,
+             row_number() OVER (ORDER BY o.open DESC, l.created_at, pi.id) AS nr
+      FROM public.picklists l
+      JOIN public.picklist_items pi
+        ON pi.customer_id = l.customer_id AND pi.picklist_id = l.id
+      CROSS JOIN LATERAL (SELECT l.status <> 'COMPLETED'
+        OR pi.taken_qty < pi.requested_qty AS open) o
+      WHERE l.customer_id = p_customer AND l.sale_id = p_sale
+        AND l.deleted_at IS NULL AND pi.deleted_at IS NULL
+        AND v_line.id = COALESCE(pi.sale_item_id,
+          CASE WHEN pi.id LIKE 'auto:%' THEN substr(pi.id, 6) END)
+      ORDER BY nr
+    LOOP
+      EXIT WHEN v_row.other_unit OR NOT v_row.open;
+      IF v_row.nr = 1 THEN
+        v_left := GREATEST(v_line.qty::bigint * (1000 / v_line.scale) - v_row.given, 0);
+      END IF;
+      v_want := CASE WHEN v_row.nr = v_row.opens THEN v_left
+        ELSE LEAST(v_left, GREATEST((v_row.requested_qty - v_row.taken_qty)::bigint * (1000 / v_row.qty_scale), 0)) END;
+      v_left := v_left - v_want;
+      -- Preserve the scale of an already fractional line. Promote a whole line
+      -- when the remaining amount needs thousandths.
+      DECLARE
+        v_taken_milli bigint := v_row.taken_qty::bigint * (1000 / v_row.qty_scale);
+        v_requested_milli bigint := v_taken_milli + v_want;
+        v_scale integer := CASE WHEN v_row.qty_scale = 1000 OR v_requested_milli % 1000 <> 0 THEN 1000 ELSE 1 END;
+      BEGIN
+        CONTINUE WHEN v_requested_milli = v_row.requested_qty::bigint * (1000 / v_row.qty_scale)
+          AND v_scale = v_row.qty_scale AND COALESCE(v_row.unit, '') = COALESCE(v_line.unit, v_row.unit, '');
+        UPDATE public.picklist_items SET
+          requested_qty = CASE WHEN v_requested_milli > 0 THEN v_requested_milli / (1000 / v_scale) ELSE requested_qty END,
+          taken_qty = v_taken_milli / (1000 / v_scale), qty_scale = v_scale,
+          unit = COALESCE(v_line.unit, unit), unit_price_minor_units = v_line.price,
+          line_total_minor_units = v_line.total,
+          deleted_at = CASE WHEN v_requested_milli = 0 THEN now() END,
+          updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+        WHERE customer_id = p_customer AND id = v_row.id;
+      END;
+      PERFORM public.pos_fit_sale_list(p_customer, v_row.picklist_id);
+    END LOOP;
+  END LOOP;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_merge_sale_list_item(p_customer uuid, p_id text, p_payload jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_new jsonb := p_payload->'picklist_item';
+  v_old public.picklist_items%ROWTYPE;
+  v_sale text;
+  v_at timestamptz := COALESCE((v_new->>'updated_at')::timestamptz, now());
+  v_later boolean;
+  v_line text;
+  v_known boolean;
+  v_edit boolean;
+  v_asked bigint;
+  v_given bigint;
+BEGIN
+  SELECT * INTO v_old FROM public.picklist_items
+  WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
+  SELECT s.id, s.collect_later INTO v_sale, v_later FROM public.picklists l
+  JOIN public.sales s ON s.customer_id = l.customer_id AND s.id = l.sale_id
+  WHERE l.customer_id = p_customer
+    AND l.id = COALESCE(v_old.picklist_id, v_new->>'picklist_id');
+  v_line := COALESCE(NULLIF(v_new->>'sale_item_id', ''), v_old.sale_item_id,
+    CASE WHEN p_id LIKE 'auto:%' THEN substr(p_id, 6) END);
+  v_known := EXISTS (SELECT 1 FROM public.sale_items
+    WHERE customer_id = p_customer AND id = v_line AND sale_id = v_sale);
+  -- An old client sends the stored integers without a scale.
+  IF NOT (v_new ? 'qty_scale') AND v_old.qty_scale IS NOT NULL THEN
+    v_new := v_new || jsonb_build_object('qty_scale', v_old.qty_scale);
+  END IF;
+  -- Compare both messages in the same scale before merging progress.
+  IF v_old.id IS NOT NULL AND v_old.qty_scale = 1
+     AND COALESCE((v_new->>'qty_scale')::int, 1) = 1000 THEN
+    v_old.requested_qty := v_old.requested_qty::bigint * 1000;
+    v_old.taken_qty := v_old.taken_qty::bigint * 1000;
+    v_old.qty_scale := 1000;
+  ELSIF v_old.qty_scale = 1000 AND COALESCE((v_new->>'qty_scale')::int, 1) = 1 THEN
+    v_new := v_new || jsonb_build_object(
+      'requested_qty', COALESCE((v_new->>'requested_qty')::bigint, 0) * 1000,
+      'taken_qty', COALESCE((v_new->>'taken_qty')::bigint, 0) * 1000, 'qty_scale', 1000);
+  END IF;
+  v_given := CASE
+    WHEN v_old.updated_at < v_at AND NOT p_payload ? 'sale_edit_id'
+      THEN COALESCE((v_new->>'taken_qty')::bigint, 0)
+    ELSE GREATEST(v_old.taken_qty, COALESCE((v_new->>'taken_qty')::bigint, 0)) END;
+  IF v_sale IS NOT NULL AND v_line IS NOT NULL AND NOT v_known THEN
+    -- The sale does not hold this item any more: only what was given stays.
+    RETURN v_new || jsonb_build_object(
+      'sale_item_id', NULL, 'taken_qty', v_given,
+      'requested_qty', CASE WHEN v_given > 0 THEN v_given
+        ELSE COALESCE(v_old.requested_qty, (v_new->>'requested_qty')::bigint) END,
+      'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'),
+      'deleted_at', CASE WHEN v_given = 0
+        THEN COALESCE(NULLIF(v_new->>'deleted_at', '')::timestamptz, now()) END);
+  END IF;
+  IF v_sale IS NULL OR v_later OR v_old.id IS NULL
+     OR COALESCE(v_old.pickup_milliunits, 0) > 0 THEN
+    RETURN v_new;
+  END IF;
+  -- The last edit of the sale says how much the list asks for, the warehouse
+  -- how much was given. Each may come from a device that did not know of the
+  -- other, so neither overwrites the other's number.
+  v_edit := EXISTS (
+    SELECT 1 FROM public.sale_revisions r
+    WHERE r.customer_id = p_customer AND r.sale_id = v_sale
+      AND r.id = p_payload->>'sale_edit_id'
+      AND NOT EXISTS (
+        SELECT 1 FROM public.sale_revisions x
+        WHERE x.customer_id = p_customer AND x.sale_id = v_sale
+          AND x.revision_no > r.revision_no AND x.kind <> 'PAYMENTS'));
+  IF v_edit THEN
+    v_asked := COALESCE((v_new->>'requested_qty')::bigint, 0);
+  ELSE
+    -- What a later message of the same device says instead of its edit; the
+    -- sale itself has the last word (pos_fit_sale_lines).
+    v_asked := GREATEST(v_old.requested_qty,
+      CASE WHEN v_known THEN (v_new->>'requested_qty')::bigint END);
+    v_new := v_new || jsonb_build_object(
+      'unit', v_old.unit,
+      'unit_price_minor_units', v_old.unit_price_minor_units,
+      'line_total_minor_units', v_old.line_total_minor_units,
+      'deleted_at', CASE WHEN v_old.updated_at < v_at AND NOT p_payload ? 'sale_edit_id'
+        THEN v_new->>'deleted_at' END);
+  END IF;
+  IF v_known AND p_payload ? 'sale_edit_id' THEN
+    v_new := v_new || jsonb_build_object('deleted_at', NULL);
+  END IF;
+  RETURN v_new || jsonb_build_object(
+    'qty_scale', COALESCE((v_new->>'qty_scale')::int, v_old.qty_scale, 1),
+    'taken_qty', v_given,
+    'requested_qty', GREATEST(v_asked, v_given),
+    'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_take_off_warehouse(p_customer uuid, p_sale_item_id text, p_qty bigint) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_row record;
+  v_take bigint;
+BEGIN
+  -- Takes p_qty of a ቀሪ እቃ line off its lists and returns what it could not.
+  -- Goods already given stay on their list.
+  FOR v_row IN
+    SELECT pi.id, pi.picklist_id, pi.taken_qty, pi.requested_qty, pi.qty_scale,
+           pi.pickup_milliunits,
+           pi.pickup_milliunits
+             - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty AS untaken
+    FROM public.picklist_items pi
+    JOIN public.picklists p
+      ON p.customer_id = pi.customer_id AND p.id = pi.picklist_id
+    WHERE pi.customer_id = p_customer AND pi.sale_item_id = p_sale_item_id
+      AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+      AND pi.pickup_milliunits > 0 AND pi.taken_qty < pi.requested_qty
+    ORDER BY pi.taken_qty > 0, pi.updated_at, pi.id
+    FOR UPDATE OF pi
+  LOOP
+    EXIT WHEN p_qty <= 0;
+    v_take := LEAST(v_row.untaken, p_qty);
+    -- What was given must stay what it is, so a list that was partly given
+    -- gets smaller by whole pieces of it only. Thousandths hold a part amount
+    -- that whole units can't: promote the row to scale 1000 first.
+    IF v_row.taken_qty > 0 AND v_take < v_row.untaken
+       AND v_take * v_row.requested_qty % v_row.pickup_milliunits <> 0 THEN
+      IF v_row.qty_scale = 1 THEN
+        UPDATE public.picklist_items
+        SET requested_qty = requested_qty * 1000,
+            taken_qty = taken_qty * 1000, qty_scale = 1000
+        WHERE customer_id = p_customer AND id = v_row.id;
+        v_row.requested_qty := v_row.requested_qty * 1000;
+        v_row.taken_qty := v_row.taken_qty * 1000;
+        v_row.qty_scale := 1000;
+      END IF;
+      CONTINUE WHEN v_take * v_row.requested_qty % v_row.pickup_milliunits <> 0;
+    END IF;
+    UPDATE public.picklist_items pi SET
+      pickup_milliunits = v_row.pickup_milliunits - v_take,
+      requested_qty = CASE WHEN v_row.taken_qty > 0 AND v_take = v_row.untaken THEN v_row.taken_qty
+        WHEN v_row.taken_qty > 0
+          THEN v_row.requested_qty - v_take * v_row.requested_qty / v_row.pickup_milliunits
+        WHEN v_take < v_row.untaken THEN a.qty ELSE pi.requested_qty END,
+      unit = CASE WHEN v_row.taken_qty = 0 AND v_take < v_row.untaken
+        THEN a.unit ELSE pi.unit END,
+      qty_scale = CASE WHEN v_row.taken_qty = 0 AND v_take < v_row.untaken THEN a.qty_scale ELSE pi.qty_scale END,
+      line_total_minor_units = a.total,
+      deleted_at = CASE WHEN v_row.taken_qty = 0 AND v_take = v_row.untaken
+        THEN now() END,
+      updated_at = GREATEST(now(), pi.updated_at + interval '1 microsecond')
+    FROM public.pos_warehouse_ask(
+      p_customer, p_sale_item_id, v_row.pickup_milliunits - v_take) a
+    WHERE pi.customer_id = p_customer AND pi.id = v_row.id;
+    PERFORM public.pos_fit_sale_list(p_customer, v_row.picklist_id);
+    p_qty := p_qty - v_take;
+  END LOOP;
+  RETURN p_qty;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_send_pickup_to_warehouse(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_warehouse_store text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_sale      record;
+  v_item      record;
+  v_line      jsonb;
+  v_item_id   text;
+  v_qty       bigint;
+  v_ordered   bigint;
+  v_used      bigint;
+  v_waiting   bigint;
+  v_at_wh     bigint;
+  v_picklist  text := gen_random_uuid()::text;
+  v_count     int := 0;
+  v_seen      text[] := '{}';
+  v_ask       record;
+BEGIN
+  PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
+  IF p_sale_id IS NULL OR btrim(p_sale_id) = ''
+     OR p_warehouse_store IS NULL OR btrim(p_warehouse_store) = ''
+     OR p_lines IS NULL OR jsonb_typeof(p_lines) <> 'array'
+     OR jsonb_array_length(p_lines) = 0 THEN
+    RAISE EXCEPTION 'Incomplete warehouse send.';
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  SELECT * INTO v_sale FROM public.sales s
+  WHERE s.customer_id = p_customer AND s.id = p_sale_id
+    AND s.collect_later AND s.status = 'COMPLETED'
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Waiting sale not found.';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.stores st
+    WHERE st.customer_id = p_customer AND st.id = p_warehouse_store
+      AND st.deleted_at IS NULL AND st.pos_direct_deduction
+      AND st.auto_picklist
+  ) THEN
+    RAISE EXCEPTION 'Choose a warehouse store.';
+  END IF;
+
+  INSERT INTO public.picklists (
+    id, customer_id, customer_name, status, created_by, sale_id,
+    created_at, updated_at, received_at)
+  VALUES (
+    v_picklist, p_customer,
+    COALESCE(NULLIF(btrim(v_sale.customer_name), ''), 'Walk-in customer'),
+    'PENDING', p_user, p_sale_id, now(), now(), now());
+
+  FOR v_line IN SELECT * FROM jsonb_array_elements(p_lines) LOOP
+    v_item_id := NULLIF(btrim(v_line->>'sale_item_id'), '');
+    v_qty := COALESCE((v_line->>'quantity_milliunits')::bigint, 0);
+    IF v_item_id IS NULL OR v_qty <= 0 THEN
+      RAISE EXCEPTION 'Send line needs a sale line and positive quantity.';
+    END IF;
+    IF v_item_id = ANY(v_seen) THEN
+      RAISE EXCEPTION 'Duplicate send line: %.', v_item_id;
+    END IF;
+    v_seen := array_append(v_seen, v_item_id);
+    SELECT * INTO v_item FROM public.sale_items si
+    WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+      AND si.id = v_item_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Sale line not found.';
+    END IF;
+    v_ordered := public.pos_billed_to_smallest(
+      v_item.billing_quantity_milliunits, v_item.unit_factor_milliunits);
+    SELECT COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
+         + COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'CANCEL'), 0)
+      INTO v_used
+    FROM public.sale_pickups pk
+    WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id;
+    v_waiting := GREATEST(v_ordered - v_used, 0);
+    v_at_wh := public.pos_pickup_at_warehouse(p_customer, v_item_id);
+    v_waiting := GREATEST(v_waiting - v_at_wh, 0);
+    IF v_qty > v_waiting THEN
+      RAISE EXCEPTION 'Send exceeds the free waiting quantity.';
+    END IF;
+    SELECT * INTO v_ask
+    FROM public.pos_warehouse_ask(p_customer, v_item_id, v_qty);
+    INSERT INTO public.picklist_items (
+      id, customer_id, picklist_id, product_name, requested_qty, taken_qty,
+      qty_scale, unit, unit_price_minor_units, line_total_minor_units,
+      sale_item_id, pickup_milliunits, pickup_store_id,
+      updated_at, received_at)
+    VALUES (
+      gen_random_uuid()::text, p_customer, v_picklist,
+      v_item.product_name_snapshot, v_ask.qty, 0, v_ask.qty_scale, v_ask.unit,
+      COALESCE(v_item.unit_price_snapshot_minor_units, 0),
+      COALESCE(v_ask.total, 0),
+      v_item_id, v_qty, p_warehouse_store, now(), now());
+    v_count := v_count + 1;
+  END LOOP;
+
+  INSERT INTO public.pos_audit_logs
+    (id, customer_id, user_id, action, details, created_at)
+  VALUES (gen_random_uuid(), p_customer, p_user, 'PICKUP_SENT_TO_WAREHOUSE',
+    'Sent ' || v_count || ' line(s) to warehouse for sale ' || p_sale_id || '.',
+    now());
+  RETURN jsonb_build_object('ok', true, 'picklist_id', v_picklist);
+END;
+$$;
+
+CREATE FUNCTION public.pos_patch_function(p_name text, p_old text, p_new text) RETURNS void
+LANGUAGE plpgsql SET search_path TO '' AS $$
+DECLARE v text := pg_catalog.pg_get_functiondef(p_name::regprocedure);
+BEGIN
+  IF length(v) - length(replace(v, p_old, '')) <> length(p_old) THEN
+    RAISE EXCEPTION '% is not the expected version: %', p_name, p_old;
+  END IF;
+  EXECUTE replace(v, p_old, p_new);
+END $$;
+REVOKE ALL ON FUNCTION public.pos_patch_function(text,text,text) FROM PUBLIC;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$          taken_qty, unit, unit_price_minor_units, line_total_minor_units,$old$,
+    $new$          taken_qty, qty_scale, unit, unit_price_minor_units, line_total_minor_units,$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$          COALESCE((pi->>'taken_qty')::int, 0),$old$,
+    $new$          COALESCE((pi->>'taken_qty')::int, 0), COALESCE((pi->>'qty_scale')::int, 1),$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$          taken_qty     = EXCLUDED.taken_qty,$old$,
+    $new$          taken_qty     = EXCLUDED.taken_qty, qty_scale = EXCLUDED.qty_scale,$new$);
+END $do$;
+DROP FUNCTION public.pos_patch_function(text,text,text);
+
+REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) TO service_role;

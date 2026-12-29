@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart'
@@ -9,6 +10,124 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 
 /// A device in the shop that still has the first schema opens this app.
 void main() {
+  test('version two keeps existing Warehouse quantities at scale one', () async {
+    sqfliteFfiInit();
+    final temp = await Directory.systemTemp.createTemp('pos_v2_upgrade');
+    addTearDown(() => temp.delete(recursive: true));
+    final path = '${temp.path}/till.db';
+    final schema = jsonDecode(
+      File('test/core/database/schema_v2.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final old = await databaseFactoryFfi.openDatabase(path);
+    for (final kind in ['table ', 'index ', 'trigger ']) {
+      for (final entry in schema.entries) {
+        if (entry.key.startsWith(kind)) await old.execute(entry.value as String);
+      }
+    }
+    await old.insert('picklists', {
+      'id': 'list', 'customer_name': 'Customer', 'created_by': 'owner',
+      'created_at': '2026-12-20T08:00:00', 'updated_at': '2026-12-20T08:00:00',
+    });
+    await old.insert('picklist_items', {
+      'id': 'line', 'picklist_id': 'list', 'product_name': 'Rice',
+      'requested_qty': 12, 'taken_qty': 3, 'unit': 'kg',
+      'updated_at': '2026-12-20T08:00:00',
+    });
+    await old.execute('PRAGMA user_version = 2');
+    await old.close();
+    final db = await LocalDatabase.openAt(path);
+    final line = (await db.query('picklist_items')).single;
+    expect((line['requested_qty'], line['taken_qty'], line['qty_scale']), (12, 3, 1));
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    await db.close();
+  });
+  test('a late update fetches list lines again and repairs a stale 1500', () async {
+    sqfliteFfiInit();
+    final temp = await Directory.systemTemp.createTemp('pos_v2_scale');
+    addTearDown(() => temp.delete(recursive: true));
+    final path = '${temp.path}/till.db';
+    final schema = jsonDecode(
+      File('test/core/database/schema_v2.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final old = await databaseFactoryFfi.openDatabase(path);
+    for (final kind in ['table ', 'index ', 'trigger ']) {
+      for (final entry in schema.entries) {
+        if (entry.key.startsWith(kind)) await old.execute(entry.value as String);
+      }
+    }
+    const day = '2026-12-20T08:00:00.000';
+    // A list pulled from the server: 1.5 kg stored by the old app as 1500.
+    await old.insert('picklists', {
+      'id': 'server-list', 'customer_name': 'Customer', 'created_by': 'owner',
+      'created_at': day, 'updated_at': day,
+    });
+    await old.insert('picklist_items', {
+      'id': 'server-line', 'picklist_id': 'server-list', 'product_name': 'Rice',
+      'requested_qty': 1500, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
+    });
+    await old.insert('settings', {
+      'key': CloudSyncPuller.cursorKeyFor('picklist_items'), 'value': '2026-12-20',
+    });
+    await old.insert('sync_outbox', {
+      'id': 'out-server', 'entity_type': 'picklist_item',
+      'entity_id': 'server-line', 'operation': 'UPSERT',
+      'payload': '{"picklist_item":{"id":"server-line","requested_qty":1500}}',
+      'created_at': day,
+    });
+    // A list made on this device: its queued change is kept.
+    await old.insert('picklists', {
+      'id': 'local-list', 'customer_name': 'Shop', 'created_by': 'owner',
+      'created_at': day, 'updated_at': day,
+    });
+    await old.insert('picklist_items', {
+      'id': 'local-line', 'picklist_id': 'local-list', 'product_name': 'Sugar',
+      'requested_qty': 12, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
+    });
+    await old.insert('sync_outbox', {
+      'id': 'out-local-list', 'entity_type': 'picklist',
+      'entity_id': 'local-list', 'operation': 'UPSERT',
+      'payload': '{"picklist":{"id":"local-list"}}', 'created_at': day,
+    });
+    await old.insert('sync_outbox', {
+      'id': 'out-local-line', 'entity_type': 'picklist_item',
+      'entity_id': 'local-line', 'operation': 'UPSERT',
+      'payload': '{"picklist_item":{"id":"local-line","requested_qty":12}}',
+      'created_at': day,
+    });
+    await old.execute('PRAGMA user_version = 2');
+    await old.close();
+
+    final db = await LocalDatabase.openAt(path);
+    expect(
+      await db.query('settings', where: 'key = ?',
+          whereArgs: [CloudSyncPuller.cursorKeyFor('picklist_items')]),
+      isEmpty,
+    );
+    expect(
+      [for (final r in await db.query('sync_outbox')) r['id']],
+      ['out-local-list', 'out-local-line'],
+    );
+    // The fetch puts the pulled line right again.
+    await SyncPullApplier(db).apply(SyncPullResult(changes: {
+      'picklist_items': [
+        {
+          'id': 'server-line',
+          'picklist_id': 'server-list',
+          'product_name': 'Rice',
+          'requested_qty': 1500,
+          'taken_qty': 0,
+          'qty_scale': 1000,
+          'unit': 'kg',
+          'updated_at': '2026-12-20T08:00:01+00:00',
+        },
+      ],
+    }));
+    final line = (await db.query('picklist_items',
+        where: "id = 'server-line'")).single;
+    expect((line['requested_qty'], line['taken_qty'], line['qty_scale']),
+        (1500, 0, 1000));
+    await db.close();
+  });
   test('an update keeps every row and asks for the changed ones again', () async {
     sqfliteFfiInit();
     final temp = await Directory.systemTemp.createTemp('pos_upgrade_test');

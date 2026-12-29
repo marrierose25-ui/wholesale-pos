@@ -2969,6 +2969,7 @@ class SyncPullApplier {
         'product_name': productName,
         'requested_qty': _int(row['requested_qty']),
         'taken_qty': _int(row['taken_qty']),
+        'qty_scale': row['qty_scale'] == null ? 1 : _int(row['qty_scale']),
         // Schema 21 pricing. These ride the cloud row and must land here too,
         // otherwise a list created in the PWA shows 0.00 Br on the till even
         // though the cloud has the price.

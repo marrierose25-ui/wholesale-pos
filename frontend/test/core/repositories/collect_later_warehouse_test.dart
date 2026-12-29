@@ -276,6 +276,57 @@ void main() {
     expect(line.freeMilliunits, 10000);
   });
 
+  test('a fractional warehouse give and refund preserve stock', () async {
+    await saveSale(id: 'fraction', storeId: 'counter', qtyBilling: 2, takeNowBilling: 500);
+    await pickups.sendToWarehouse(
+      saleId: 'fraction', quantitiesMilliunits: {'item-fraction': 1500},
+      warehouseStoreId: 'wh', userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    expect((item.requestedQty, item.qtyScale), (1500, 1000));
+    await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 750)]);
+    await pickups.cancelRemainder(
+      saleId: 'fraction', cancelMilliunits: {'item-fraction': 750},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    expect(await pickups.listWaiting(), isEmpty);
+    expect(await onHand('counter'), 19500);
+    expect(await onHand('wh'), 49250);
+    final rows = await db.query('sale_pickups', where: "sale_id = 'fraction'");
+    expect(rows.where((r) => r['kind'] == 'CANCEL').single['quantity_milliunits'], 750);
+  });
+
+  test('part of a partly given list can be refunded in thousandths', () async {
+    await saveSale(id: 'part', storeId: 'counter', qtyBilling: 2, takeNowBilling: 0);
+    await pickups.sendToWarehouse(
+      saleId: 'part', quantitiesMilliunits: {'item-part': 2000},
+      warehouseStoreId: 'wh', userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    expect((item.requestedQty, item.takenQty, item.qtyScale), (2, 0, 1));
+    await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 1)]);
+    await pickups.cancelRemainder(
+      saleId: 'part', cancelMilliunits: {'item-part': 500},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    final updated = (await picklists.getItems(list.id)).single;
+    expect(
+      (updated.requestedQty, updated.takenQty, updated.qtyScale),
+      (1500, 1000, 1000),
+    );
+    expect(updated.leftMilliunits, 500);
+    final line = (await pickups.listWaiting()).single.lines.single;
+    expect((line.waitingMilliunits, line.atWarehouseMilliunits), (500, 500));
+    expect(await onHand('counter'), 19500);
+    expect(await onHand('wh'), 49000);
+    final cancel = await db.query(
+      'sale_pickups', where: "sale_id = 'part' AND kind = 'CANCEL'",
+    );
+    expect(cancel.single['quantity_milliunits'], 500);
+  });
+
   test('half a carton is sent in kg, and a refund ends the list', () async {
     await db.update('products', {
       'unit': 'carton',

@@ -54,11 +54,20 @@ export function pickQuantityFor(
   unitFactor: number | null,
   product: { unit: unknown; pack_units_json: unknown } | null,
   small = false,
-): { qty: number; unit: string | null } {
+): { qty: number; scale: number; unit: string | null } {
   const label = (raw: unknown) =>
     typeof raw === "string" && raw.trim() !== "" ? raw : null;
   const factor = unitFactor ?? 1000;
-  if (!product) return { qty: Math.ceil(billed / 1000), unit: null };
+  const smallest = (base: number, unit: string | null) => {
+    if (base % 1000 === 0) return { qty: base / 1000, scale: 1, unit };
+    if (base > 2147483000) {
+      return { qty: Math.ceil(base / 1000), scale: 1, unit };
+    }
+    return { qty: base, scale: 1000, unit };
+  };
+  if (!product) {
+    return smallest(Math.floor((billed * factor + 500) / 1000), null);
+  }
   const packUnits = parsePackUnits(product.pack_units_json);
   const count = packUnits.length + 1;
   const labelAt = (i: number) =>
@@ -71,10 +80,10 @@ export function pickQuantityFor(
     }
   }
   if (!small && billed % 1000 === 0 && billedIndex !== null) {
-    return { qty: billed / 1000, unit: labelAt(billedIndex) };
+    return { qty: billed / 1000, scale: 1, unit: labelAt(billedIndex) };
   }
   const base = Math.floor((billed * factor + 500) / 1000);
-  return { qty: Math.ceil(base / 1000), unit: labelAt(count - 1) };
+  return smallest(base, labelAt(count - 1));
 }
 
 /**
@@ -180,7 +189,7 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
       );
     const givenIn = onLists.filter((r) => r.taken_qty > 0)
       .map((r) => r.unit || null);
-    let pick = item ? ask(false) : { qty: 0, unit: null };
+    let pick = item ? ask(false) : { qty: 0, scale: 1, unit: null };
     // Part of it was given in the smallest unit: go on in that one.
     if (item && givenIn.some((u) => u !== pick.unit)) pick = ask(true);
     if (onLists.length === 0) {
@@ -189,26 +198,38 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
     }
     // Goods given in another unit can not be compared: the picker decides.
     if (item && givenIn.some((u) => u !== pick.unit)) continue;
-    const given = onLists.reduce((sum, r) => sum + Number(r.taken_qty), 0);
-    const left = Math.max(pick.qty - given, 0);
+    const given = onLists.reduce(
+      (sum, r) => sum + Number(r.taken_qty) * (1000 / Number(r.qty_scale ?? 1)),
+      0,
+    );
+    const left = Math.max(pick.qty * (1000 / pick.scale) - given, 0);
     const open = onLists.find((r) =>
       statusOf.get(r.picklist_id) !== "COMPLETED"
     );
     if (!open) {
       if (left > 0) {
-        missing.set(lineId, Math.floor(billed * left / pick.qty));
+        missing.set(
+          lineId,
+          Math.floor(billed * left / (pick.qty * (1000 / pick.scale))),
+        );
       }
       continue;
     }
-    const requested = Number(open.taken_qty) + left;
+    const oldScale = Number(open.qty_scale ?? 1);
+    const takenMilli = Number(open.taken_qty) * (1000 / oldScale);
+    const requestedMilli = takenMilli + left;
+    const scale = oldScale === 1000 || requestedMilli % 1000 !== 0 ? 1000 : 1;
+    const requested = requestedMilli / (1000 / scale);
     if (
-      requested === Number(open.requested_qty) &&
+      requested === Number(open.requested_qty) && scale === oldScale &&
       (!item || (open.unit || null) === pick.unit)
     ) continue;
     touched.add(open.picklist_id);
     const { error } = await db.from("picklist_items").update(
       requested === 0 ? { deleted_at: now, updated_at: now } : {
         requested_qty: requested,
+        taken_qty: takenMilli / (1000 / scale),
+        qty_scale: scale,
         ...(item
           ? {
             unit: pick.unit,
@@ -348,6 +369,7 @@ async function createAutoPicklist(
       picklist_id: picklistId,
       product_name: line.product_name_snapshot,
       requested_qty: pick.qty,
+      qty_scale: pick.scale,
       taken_qty: 0,
       unit: pick.unit,
       unit_price_minor_units: cap(line.unit_price_snapshot_minor_units),

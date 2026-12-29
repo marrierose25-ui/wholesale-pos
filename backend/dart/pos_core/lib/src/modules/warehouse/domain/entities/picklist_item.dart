@@ -17,6 +17,7 @@ class PicklistItem {
   final String productName;
   final int requestedQty;
   final int takenQty;
+  final int qtyScale;
 
   /// Free-form unit of measure ("kg", "bag", "bottle"). Nullable so pre-21
   /// rows and quantity-only lines stay valid.
@@ -44,6 +45,7 @@ class PicklistItem {
     required this.productName,
     required this.requestedQty,
     required this.takenQty,
+    this.qtyScale = 1,
     required this.updatedAt,
     this.unit,
     this.unitPriceMinorUnits = 0,
@@ -55,6 +57,17 @@ class PicklistItem {
   /// True once the worker has taken everything the line asked for.
   bool get isFulfilled => takenQty >= requestedQty;
 
+  int get requestedMilliunits => requestedQty * (1000 ~/ qtyScale);
+  int get takenMilliunits => takenQty * (1000 ~/ qtyScale);
+  int get leftMilliunits => requestedMilliunits - takenMilliunits;
+
+  String formatQty(int qty) {
+    if (qtyScale == 1) return '$qty';
+    final whole = qty ~/ 1000;
+    final fraction = (qty % 1000).toString().padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
+    return fraction.isEmpty ? '$whole' : '$whole.$fraction';
+  }
+
   /// Returns a copy with the fulfillment progress updated. Used by the
   /// Warehouse screen when a worker ticks an item off.
   ///
@@ -65,6 +78,7 @@ class PicklistItem {
     String? productName,
     int? requestedQty,
     int? takenQty,
+    int? qtyScale,
     String? unit,
     int? unitPriceMinorUnits,
     int? lineTotalMinorUnits,
@@ -78,6 +92,7 @@ class PicklistItem {
       productName: productName ?? this.productName,
       requestedQty: requestedQty ?? this.requestedQty,
       takenQty: takenQty ?? this.takenQty,
+      qtyScale: qtyScale ?? this.qtyScale,
       updatedAt: updatedAt ?? this.updatedAt,
       unit: unit ?? this.unit,
       unitPriceMinorUnits: unitPriceMinorUnits ?? this.unitPriceMinorUnits,
@@ -94,6 +109,7 @@ class PicklistItem {
       'product_name': productName,
       'requested_qty': requestedQty,
       'taken_qty': takenQty,
+      'qty_scale': qtyScale,
       'unit': unit,
       'unit_price_minor_units': unitPriceMinorUnits,
       'line_total_minor_units': lineTotalMinorUnits,
@@ -110,6 +126,7 @@ class PicklistItem {
       productName: map['product_name'] as String,
       requestedQty: (map['requested_qty'] as num?)?.toInt() ?? 0,
       takenQty: (map['taken_qty'] as num?)?.toInt() ?? 0,
+      qtyScale: (map['qty_scale'] as num?)?.toInt() ?? 1,
       unit: map['unit'] as String?,
       unitPriceMinorUnits:
           (map['unit_price_minor_units'] as num?)?.toInt() ?? 0,

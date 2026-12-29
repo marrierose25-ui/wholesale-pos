@@ -110,10 +110,10 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       context,
       title: 'Give ${item.productName}',
       unitLabel: item.unit ?? '',
-      maxMilli: left * 1000,
-      wholeOnly: true,
+      maxMilli: item.leftMilliunits,
+      wholeOnly: item.qtyScale == 1,
       onConfirm: (milli) async {
-        final n = milli ~/ 1000;
+        final n = milli ~/ (1000 ~/ item.qtyScale);
         final ok = await runAction<bool>(
           context,
           action: () async {
@@ -127,7 +127,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
           },
           successTitle: 'Given',
           successDetail: (_) =>
-              '${item.productName} $n ${item.unit ?? ''}'.trim(),
+              '${item.productName} ${item.formatQty(n)} ${item.unit ?? ''}'.trim(),
           failTitle: 'Not given',
         );
         return ok == true;
@@ -269,9 +269,9 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         for (final i in _items)
           [
             i.productName,
-            _qty(i.requestedQty, i.unit),
-            '${i.takenQty}',
-            '${i.requestedQty - i.takenQty}',
+            _qty(i.formatQty(i.requestedQty), i.unit),
+            i.formatQty(i.takenQty),
+            i.formatQty(i.requestedQty - i.takenQty),
           ],
       ],
     );
@@ -419,8 +419,8 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     return MoreMenu(tooltip: 'Row options', items: items);
   }
 
-  String _qty(int n, String? unit) =>
-      (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
+  String _qty(String n, String? unit) =>
+      (unit == null || unit.isEmpty) ? n : '$n $unit';
 
   Widget _giveCell(PicklistItem item, {Key? key}) {
     final left = item.requestedQty - item.takenQty;
@@ -451,16 +451,16 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
             item.productName,
             sub: item.isFulfilled
                 ? 'Done ✓'
-                : '$left left',
+                : '${item.formatQty(left)} left',
             subColor: item.isFulfilled ? AppDesign.amountGreen : null,
           ),
-          LineAmountCell(_qty(item.requestedQty, item.unit), bold: false),
+          LineAmountCell(_qty(item.formatQty(item.requestedQty), item.unit), bold: false),
           LineAmountCell(
-            '${item.takenQty}',
+            item.formatQty(item.takenQty),
             color: item.isFulfilled ? AppDesign.amountGreen : null,
           ),
           LineAmountCell(
-            '$left',
+            item.formatQty(left),
             color: left == 0 ? AppDesign.amountGreen : null,
           ),
           _giveCell(item),
@@ -477,9 +477,9 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
               child: LineItemCell(
                 '${i + 1}. ${item.productName}',
                 sub:
-                    '${item.takenQty} of ${_qty(item.requestedQty, item.unit)} '
+                    '${item.formatQty(item.takenQty)} of ${_qty(item.formatQty(item.requestedQty), item.unit)} '
                     'given'
-                    '${left > 0 && !item.isFulfilled ? ' · $left left' : ''}',
+                    '${left > 0 && !item.isFulfilled ? ' · ${item.formatQty(left)} left' : ''}',
                 subColor: item.isFulfilled ? AppDesign.amountGreen : null,
               ),
             ),

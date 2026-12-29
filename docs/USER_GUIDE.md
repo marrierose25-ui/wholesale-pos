@@ -92,6 +92,10 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 
 ## ቀሪ እቃ and Warehouse
 
+Warehouse lists show the exact amount sold. For example, 1.5 kg asks for
+1.5 kg, and 1.25 cartons of 10 pieces asks for 12.5 pieces. Fractional
+amounts can be given in parts until the list is complete.
+
 - **Warehouse** has a list each for **Orders**, **Faktur**, **Salesman** and
   **ቀሪ እቃ**.
 - **ቀሪ እቃ** lists goods that are paid but not taken, of sales and fakturs

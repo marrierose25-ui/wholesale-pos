@@ -1021,6 +1021,7 @@ CREATE TABLE picklist_items (
   product_name TEXT NOT NULL,
   requested_qty INTEGER NOT NULL,
   taken_qty INTEGER NOT NULL DEFAULT 0,
+  qty_scale INTEGER NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000)),
   unit TEXT,
   unit_price_minor_units INTEGER NOT NULL DEFAULT 0,
   line_total_minor_units INTEGER NOT NULL DEFAULT 0,

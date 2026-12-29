@@ -608,7 +608,7 @@ class SqfliteSaleRepository implements SaleRepository {
     for (final lineId in {...rows.map(lineOf), ...byLine.keys}) {
       final item = byLine[lineId];
       final mine = rows.where((r) => lineOf(r) == lineId).toList();
-      ({int qty, String? unit})? pick;
+      ({int qty, int scale, String? unit})? pick;
       if (item != null) {
         final saleItem = SaleItem.fromMap(item);
         pick = await _pickQuantityFor(
@@ -635,10 +635,11 @@ class SqfliteSaleRepository implements SaleRepository {
         // Goods given in another unit can not be compared: the picker decides.
         if (otherUnit()) continue;
       }
-      var left = pick?.qty ?? 0;
+      // Compare amounts in thousandths before choosing a storage scale.
+      var left = (pick?.qty ?? 0) * (1000 ~/ (pick?.scale ?? 1));
       Map<String, Object?>? open;
       for (final r in mine) {
-        left -= r['taken_qty'] as int;
+        left -= (r['taken_qty'] as int) * (1000 ~/ (r['qty_scale'] as int? ?? 1));
         if (r['list_status'] != Picklist.statusCompleted) open = r;
       }
       if (left < 0) left = 0;
@@ -649,14 +650,20 @@ class SqfliteSaleRepository implements SaleRepository {
             SaleItem.fromMap({
               ...item,
               // The part the finished list has not covered.
-              'billing_quantity_milliunits': billed * left ~/ pick!.qty,
+              'billing_quantity_milliunits': billed * left ~/
+                  (pick!.qty * (1000 ~/ pick.scale)),
             }),
           );
         }
         continue;
       }
-      final requested = (open['taken_qty'] as int) + left;
-      if (requested == open['requested_qty'] && pick?.unit == open['unit']) {
+      final oldScale = open['qty_scale'] as int? ?? 1;
+      final takenMilli = (open['taken_qty'] as int) * (1000 ~/ oldScale);
+      final requestedMilli = takenMilli + left;
+      final scale = oldScale == 1000 || requestedMilli % 1000 != 0 ? 1000 : 1;
+      final requested = requestedMilli ~/ (1000 ~/ scale);
+      final taken = takenMilli ~/ (1000 ~/ scale);
+      if (requested == open['requested_qty'] && scale == oldScale && pick?.unit == open['unit']) {
         continue;
       }
       touched.add(open['picklist_id'] as String);
@@ -667,6 +674,8 @@ class SqfliteSaleRepository implements SaleRepository {
             ? {'deleted_at': nowText, 'updated_at': nowText}
             : {
                 'requested_qty': requested,
+                'taken_qty': taken,
+                'qty_scale': scale,
                 if (pick != null) 'unit': pick.unit,
                 if (item != null) ...{
                   'unit_price_minor_units': price,
@@ -1066,6 +1075,7 @@ class SqfliteSaleRepository implements SaleRepository {
           ({
             SaleItem item,
             int qty,
+            int scale,
             String? unit,
             int? pickupMilliunits,
             String? pickupStoreId,
@@ -1095,6 +1105,7 @@ class SqfliteSaleRepository implements SaleRepository {
       lines.add((
         item: item,
         qty: pick.qty,
+        scale: pick.scale,
         unit: pick.unit,
         pickupMilliunits: pickupMilliunits,
         pickupStoreId: pickupMilliunits == null ? null : storeId,
@@ -1153,6 +1164,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'sale_item_id': item.id,
         'product_name': item.productNameSnapshot,
         'requested_qty': line.qty,
+        'qty_scale': line.scale,
         'taken_qty': 0,
         'unit': line.unit,
         'unit_price_minor_units': item.unitPriceSnapshotMinorUnits,
@@ -1252,10 +1264,10 @@ class SqfliteSaleRepository implements SaleRepository {
   /// selling 12 Piece of a carton product asks for "12 Piece", never
   /// "12 Carton". A whole number of billed units is picked as is. A fraction
   /// (1.5 Carton, 0.3 kg) is converted to the smallest unit with the same
-  /// half-up rounding as the stock deduction, then rounded UP to a whole
-  /// smallest unit so the picker never under-picks. [small] asks in the
+  /// half-up rounding as the stock deduction. Fractional smallest units
+  /// retain thousandths. [small] asks in the
   /// smallest unit anyway.
-  static Future<({int qty, String? unit})> _pickQuantityFor(
+  static Future<({int qty, int scale, String? unit})> _pickQuantityFor(
     Transaction txn,
     SaleItem item,
     int billed, {
@@ -1272,7 +1284,9 @@ class SqfliteSaleRepository implements SaleRepository {
         (raw == null || raw.trim().isEmpty) ? null : raw;
     final factor = item.unitFactorMilliunits ?? 1000;
     if (rows.isEmpty) {
-      return (qty: (billed + 999) ~/ 1000, unit: null);
+      final q = WarehouseQuantity.forSale(billedMilliunits: billed,
+          unitFactorMilliunits: factor, billedUnitAvailable: false);
+      return (qty: q.qty, scale: q.scale, unit: null);
     }
     final biggest = rows.single['unit'] as String?;
     final packUnits = Product.packUnitsFromJson(rows.single['pack_units_json']);
@@ -1286,11 +1300,11 @@ class SqfliteSaleRepository implements SaleRepository {
         break;
       }
     }
-    if (!small && billed % 1000 == 0 && billedIndex != null) {
-      return (qty: billed ~/ 1000, unit: labelAt(billedIndex));
-    }
-    final base = baseMilliunitsFor(billed, item.unitFactorMilliunits);
-    return (qty: (base + 999) ~/ 1000, unit: smallestLabel);
+    final q = WarehouseQuantity.forSale(billedMilliunits: billed,
+        unitFactorMilliunits: factor, billedUnitAvailable: billedIndex != null,
+        smallestUnit: small);
+    return (qty: q.qty, scale: q.scale,
+        unit: q.billedUnit ? labelAt(billedIndex!) : smallestLabel);
   }
 
   static void _validateLineItem(SaleItem item) {

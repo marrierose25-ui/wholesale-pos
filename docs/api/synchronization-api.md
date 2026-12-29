@@ -1,5 +1,9 @@
 # Synchronization API
 
+Picklist item rows carry `qty_scale` alongside `requested_qty` and
+`taken_qty`. The scale is 1 for whole units and 1000 for thousandths.
+Messages without the scale retain the stored scale when merging an existing row.
+
 The native POS uses a transactional outbox. Local writes commit with an outbox row; a background worker pushes pending entries and pulls cloud changes. Inventory stock movements use the same synchronization pipeline but have their own durable identities and conflict rules.
 
 ## Transport and authentication

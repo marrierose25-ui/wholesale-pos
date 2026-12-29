@@ -1,6 +1,6 @@
 # Device database
 
-SQLite, schema version **2**. The version is defined once:
+SQLite, schema version **3**. The version is defined once:
 `LocalDatabase.schemaVersion` in
 `backend/dart/pos_local_engine/lib/src/database/local_database.dart`. Every
 table, index and trigger is written once in `schema.dart` beside it, which is
@@ -30,6 +30,9 @@ next to it.
   added to by the code, and `salesman_payments` too, apart from the owner's
   answer (`status`).
 - **Stock can not go below zero.** A trigger refuses it.
+- Warehouse lines store requested and given quantities in the same scale.
+  `qty_scale` is 1 for whole units and 1000 for thousandths. Existing lines
+  retain scale 1 when the device is upgraded.
 - `PRAGMA foreign_keys` is on for every connection.
 
 ## Tables

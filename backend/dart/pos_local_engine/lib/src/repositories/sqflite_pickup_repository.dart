@@ -100,7 +100,7 @@ class SqflitePickupRepository implements PickupRepository {
   /// What a list asks for [qty] of a sale line: the sold unit when it is a
   /// whole number of them, otherwise the smallest unit. Half a carton is never
   /// "1 carton". Same rule as the server's `pos_warehouse_ask`.
-  Future<({int qty, String? unit, int total})> _warehouseAsk(
+  Future<({int qty, int scale, String? unit, int total})> _warehouseAsk(
     DatabaseExecutor txn,
     Map<String, Object?> saleItem,
     int qty,
@@ -109,10 +109,16 @@ class SqflitePickupRepository implements PickupRepository {
     final factor = item.unitFactorMilliunits ?? 1000;
     final total =
         (item.unitPriceSnapshotMinorUnits * qty + factor ~/ 2) ~/ factor;
+    final q = WarehouseQuantity.forSale(
+      billedMilliunits: qty,
+      unitFactorMilliunits: 1000,
+      billedUnitAvailable: false,
+    );
     if (qty % factor == 0) {
       final space = item.quantityText.indexOf(' ');
       return (
         qty: qty ~/ factor,
+        scale: 1,
         unit: space < 0 ? null : item.quantityText.substring(space + 1).trim(),
         total: total,
       );
@@ -128,7 +134,8 @@ class SqflitePickupRepository implements PickupRepository {
       products.firstOrNull?['pack_units_json'],
     );
     return (
-      qty: (qty + 999) ~/ 1000,
+      qty: q.qty,
+      scale: q.scale,
       unit: packUnits.lastOrNull?.unit ??
           products.firstOrNull?['unit'] as String?,
       total: total,
@@ -150,7 +157,7 @@ class SqflitePickupRepository implements PickupRepository {
     final rows = await txn.rawQuery(
       '''
       SELECT pi.id, pi.picklist_id, pi.pickup_milliunits, pi.taken_qty,
-             pi.requested_qty, pi.pickup_milliunits
+             pi.requested_qty, pi.qty_scale, pi.pickup_milliunits
                - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty
                AS untaken
       FROM picklist_items pi
@@ -178,10 +185,20 @@ class SqflitePickupRepository implements PickupRepository {
       final given = _int(row['taken_qty']);
       final take = untaken < left ? untaken : left;
       // What was given must stay what it is, so a list that was partly given
-      // gets smaller by whole pieces of it only.
+      // gets smaller by whole pieces of it only. Thousandths hold a part
+      // amount that whole units can't: promote the row to scale 1000 first.
       final sent = _int(row['pickup_milliunits']);
-      final requested = _int(row['requested_qty']);
-      if (given > 0 && take < untaken && take * requested % sent != 0) continue;
+      var requested = _int(row['requested_qty']);
+      var givenStored = given;
+      var scale = _int(row['qty_scale'] ?? 1);
+      if (given > 0 && take < untaken && take * requested % sent != 0) {
+        if (scale == 1) {
+          requested *= 1000;
+          givenStored *= 1000;
+          scale = 1000;
+        }
+        if (take * requested % sent != 0) continue;
+      }
       final remain = sent - take;
       final ask = await _warehouseAsk(txn, saleItem, remain);
       await txn.update(
@@ -189,12 +206,15 @@ class SqflitePickupRepository implements PickupRepository {
         {
           'pickup_milliunits': remain,
           'line_total_minor_units': ask.total,
-          if (given > 0)
+          if (given > 0) ...{
             'requested_qty': take == untaken
-                ? given
-                : requested - take * requested ~/ sent
-          else if (remain > 0) ...{
+                ? givenStored
+                : requested - take * requested ~/ sent,
+            'taken_qty': givenStored,
+            'qty_scale': scale,
+          } else if (remain > 0) ...{
             'requested_qty': ask.qty,
+            'qty_scale': ask.scale,
             'unit': ask.unit,
           } else
             'deleted_at': nowText,
@@ -1005,6 +1025,7 @@ class SqflitePickupRepository implements PickupRepository {
           'sale_item_id': entry.key,
           'product_name': item['product_name_snapshot'] as String,
           'requested_qty': ask.qty,
+          'qty_scale': ask.scale,
           'taken_qty': 0,
           'unit': ask.unit,
           'unit_price_minor_units': item['unit_price_snapshot_minor_units'],

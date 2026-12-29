@@ -307,3 +307,175 @@ Deno.test("the list of a sale keeps its goods; an edit of the sale changes it", 
   await fitPicklistsToSale(db as any, ctx, "s-1");
   assertEquals(waiting()[2], "149/250 kg");
 });
+
+Deno.test("an auto picklist asks for the exact amount sold", async () => {
+  const { createAutoPicklistForSale } = await import(
+    "../modules/sales/auto_picklist.ts"
+  );
+  const db = picklistDb(seedPicklist(), []);
+  const tables = (db as unknown as { tables: Map<string, Row[]> }).tables;
+  tables.set("sales", [{
+    id: "s-1",
+    customer_id: CID,
+    status: "COMPLETED",
+    collect_later: false,
+    cashier_id: OWNER_ID,
+    customer_name: "Kebede Trading",
+    created_at: "2026-01-01T00:00:00Z",
+  }]);
+  tables.set("stores", [{
+    id: "st-1",
+    customer_id: CID,
+    deleted_at: null,
+    pos_direct_deduction: true,
+    auto_picklist: true,
+  }]);
+  tables.set("pos_products", [
+    { id: "rice", customer_id: CID, unit: "kg", pack_units_json: null },
+    {
+      id: "sugar",
+      customer_id: CID,
+      unit: "Carton",
+      pack_units_json: '[{"unit":"Piece","factor_milliunits":10000}]',
+    },
+  ]);
+  tables.set("sale_items", [
+    {
+      id: "l-1",
+      customer_id: CID,
+      sale_id: "s-1",
+      product_id: "rice",
+      product_name_snapshot: "Rice",
+      stock_store_id: "st-1",
+      billing_quantity_milliunits: 1500,
+      unit_factor_milliunits: 1000,
+      unit_price_snapshot_minor_units: 100,
+      line_total_minor_units: 150,
+    },
+    {
+      id: "l-2",
+      customer_id: CID,
+      sale_id: "s-1",
+      product_id: "sugar",
+      product_name_snapshot: "Sugar",
+      stock_store_id: "st-1",
+      billing_quantity_milliunits: 1250,
+      unit_factor_milliunits: 10000,
+      unit_price_snapshot_minor_units: 100,
+      line_total_minor_units: 125,
+    },
+  ]);
+  const ctx = { customerId: CID, userId: OWNER_ID } as any;
+  await createAutoPicklistForSale(db as any, ctx, "s-1");
+  const lines = tables.get("picklist_items")!.map((i) =>
+    `${i.requested_qty}/${i.qty_scale} ${i.unit}`
+  );
+  assertEquals(lines, ["1500/1000 kg", "12500/1000 Piece"]);
+});
+
+Deno.test("fitting a list to a part-given sale keeps thousandths", async () => {
+  const { fitPicklistsToSale } = await import(
+    "../modules/sales/auto_picklist.ts"
+  );
+  const db = picklistDb(
+    seedPicklist({ sale_id: "s-1", status: "PARTIAL" }),
+    [seedItem({
+      id: "auto:l-1",
+      requested_qty: 1500,
+      qty_scale: 1000,
+      taken_qty: 1000,
+      unit: "kg",
+      product_name: "Rice",
+    })],
+  );
+  const tables = (db as unknown as { tables: Map<string, Row[]> }).tables;
+  tables.set("sales", [{
+    id: "s-1",
+    customer_id: CID,
+    status: "COMPLETED",
+    collect_later: false,
+    cashier_id: OWNER_ID,
+    customer_name: "Kebede Trading",
+  }]);
+  const line = (qty: number) => ({
+    id: "l-1",
+    customer_id: CID,
+    sale_id: "s-1",
+    product_id: "rice",
+    product_name_snapshot: "Rice",
+    stock_store_id: "st-1",
+    billing_quantity_milliunits: qty,
+    unit_factor_milliunits: 1000,
+    unit_price_snapshot_minor_units: 100,
+    line_total_minor_units: 100,
+  });
+  tables.set("pos_products", [
+    { id: "rice", customer_id: CID, unit: "kg", pack_units_json: null },
+  ]);
+  const ctx = { customerId: CID, userId: OWNER_ID } as any;
+  tables.set("sale_items", [line(1500)]);
+  await fitPicklistsToSale(db as any, ctx, "s-1");
+  assertEquals(
+    tables.get("picklist_items")!.map((i) =>
+      `${i.taken_qty}/${i.requested_qty}@${i.qty_scale}`
+    ),
+    ["1000/1500@1000"],
+  );
+  // Edited to 2.5 kg: 1.5 kg is left.
+  tables.set("sale_items", [line(2500)]);
+  await fitPicklistsToSale(db as any, ctx, "s-1");
+  assertEquals(
+    tables.get("picklist_items")!.map((i) =>
+      `${i.taken_qty}/${i.requested_qty}@${i.qty_scale}`
+    ),
+    ["1000/2500@1000"],
+  );
+});
+
+Deno.test("fitting an open whole list to 3.5 kg promotes it to thousandths", async () => {
+  const { fitPicklistsToSale } = await import(
+    "../modules/sales/auto_picklist.ts"
+  );
+  const db = picklistDb(
+    seedPicklist({ sale_id: "s-1", status: "PARTIAL" }),
+    [seedItem({
+      id: "auto:l-1",
+      requested_qty: 5,
+      qty_scale: 1,
+      taken_qty: 2,
+      unit: "kg",
+      product_name: "Rice",
+    })],
+  );
+  const tables = (db as unknown as { tables: Map<string, Row[]> }).tables;
+  tables.set("sales", [{
+    id: "s-1",
+    customer_id: CID,
+    status: "COMPLETED",
+    collect_later: false,
+    cashier_id: OWNER_ID,
+    customer_name: "Kebede Trading",
+  }]);
+  tables.set("pos_products", [
+    { id: "rice", customer_id: CID, unit: "kg", pack_units_json: null },
+  ]);
+  const ctx = { customerId: CID, userId: OWNER_ID } as any;
+  tables.set("sale_items", [{
+    id: "l-1",
+    customer_id: CID,
+    sale_id: "s-1",
+    product_id: "rice",
+    product_name_snapshot: "Rice",
+    stock_store_id: "st-1",
+    billing_quantity_milliunits: 3500,
+    unit_factor_milliunits: 1000,
+    unit_price_snapshot_minor_units: 100,
+    line_total_minor_units: 100,
+  }]);
+  await fitPicklistsToSale(db as any, ctx, "s-1");
+  const item = tables.get("picklist_items")![0];
+  assertEquals(
+    [item.taken_qty, item.requested_qty, item.qty_scale],
+    [2000, 3500, 1000],
+  );
+});

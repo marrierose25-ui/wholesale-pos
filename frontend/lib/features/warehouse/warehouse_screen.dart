@@ -574,14 +574,14 @@ class WarehouseScreenState extends State<WarehouseScreen>
           for (final i in entry.items)
             HistoryLine(
               label: i.productName,
-              qtyText: _qtyText(i.requestedQty, i.unit),
+              qtyText: _qtyText(i.formatQty(i.requestedQty), i.unit),
             )
         else
           for (final i in entry.items)
             if (!i.isFulfilled)
               HistoryLine(
                 label: i.productName,
-                qtyText: _qtyText(i.requestedQty - i.takenQty, i.unit),
+                qtyText: _qtyText(i.formatQty(i.requestedQty - i.takenQty), i.unit),
               ),
       ],
       chips: [
@@ -682,8 +682,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
-  String _qtyText(int n, String? unit) =>
-      (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
+  String _qtyText(String n, String? unit) =>
+      (unit == null || unit.isEmpty) ? n : '$n $unit';
 
   String _milliText(int milli, String? unit) {
     final text = MoneyUtils.milliunitsToString(milli);
