@@ -87,6 +87,11 @@ void main() {
     entries.value = [...entries.value, _entry('B', newer)];
     await tester.pumpAndSettle();
     expect(find.byType(HistoryCard), findsNWidgets(2));
+    // Each entry is a card of its own: off the sides of the phone, with a gap.
+    final first = tester.getRect(find.byType(HistoryCard).first);
+    final second = tester.getRect(find.byType(HistoryCard).last);
+    expect((first.left, first.right), (14, 386));
+    expect(second.top - first.bottom, 14);
     entries.value = [];
     await tester.pumpAndSettle();
     expect(find.byType(HistoryCard), findsNothing);

@@ -355,7 +355,7 @@ class PickupsScreenState extends State<PickupsScreen>
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 520),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.only(bottom: 14),
                   child: HistoryCard(
                     key: ValueKey(card.key),
                     entry: card.entry,

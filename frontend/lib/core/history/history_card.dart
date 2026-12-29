@@ -92,18 +92,18 @@ class HistoryCard extends StatelessWidget {
               TableRow(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Text(
                       line.label,
                       style: AppDesign.body(
                         color: AppDesign.textStrong,
-                        fontSize: 13.5,
+                        fontSize: 14,
                         weight: FontWeight.w500,
                       ),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 3, 0, 3),
+                    padding: const EdgeInsets.fromLTRB(10, 4, 0, 4),
                     child: Text(
                       line.qtyText,
                       textAlign: TextAlign.right,
@@ -112,7 +112,7 @@ class HistoryCard extends StatelessWidget {
                   ),
                   if (showAmount)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 3, 0, 3),
+                      padding: const EdgeInsets.fromLTRB(14, 4, 0, 4),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerRight,
@@ -121,7 +121,7 @@ class HistoryCard extends StatelessWidget {
                               ? '—'
                               : formatMoney(line.amountMinor!),
                           style: AppDesign.data(
-                            fontSize: 13.5,
+                            fontSize: 14,
                             weight: FontWeight.w600,
                             color: line.amountMinor == null
                                 ? AppDesign.textMuted
@@ -139,7 +139,7 @@ class HistoryCard extends StatelessWidget {
       ..._progress(),
       if (entry.chips.isNotEmpty || entry.totalMinor != null)
         Padding(
-          padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 8),
+          padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 10),
           child: Row(
             children: [
               Expanded(
@@ -162,63 +162,71 @@ class HistoryCard extends StatelessWidget {
         ),
       if (entry.voidNote != null) _voidNote(),
     ];
-    return PhoneBand(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Ink(
-                color: AppDesign.historyStrip,
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 9),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.partyName,
-                            style:
-                                AppDesign.body(
-                                  color: AppDesign.textStrong,
-                                  fontSize: 15,
-                                  weight: FontWeight.w700,
-                                ).copyWith(
-                                  decoration: entry.partyStruck
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
-                          ),
+    // Unlike other cards, a history entry stays a rounded card on a phone.
+    return Material(
+      color: AppDesign.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: AppDesign.historyStrip),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Ink(
+              color: AppDesign.historyStrip,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entry.partyName,
+                          style:
+                              AppDesign.body(
+                                color: AppDesign.textStrong,
+                                fontSize: 16,
+                                weight: FontWeight.w700,
+                              ).copyWith(
+                                decoration: entry.partyStruck
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
                         ),
-                        const SizedBox(width: 10),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            formatHistoryTime(entry.time, now: now),
-                            style: small.copyWith(fontWeight: FontWeight.w600),
-                          ),
+                      ),
+                      const SizedBox(width: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          formatHistoryTime(entry.time, now: now),
+                          style: small.copyWith(fontWeight: FontWeight.w600),
                         ),
-                      ],
+                      ),
+                    ],
+                  ),
+                  if (where.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(where, style: small),
                     ),
-                    if (where.isNotEmpty) Text(where, style: small),
-                  ],
+                ],
+              ),
+            ),
+            if (body.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 11, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: body,
                 ),
               ),
-              if (body.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 9, 16, 11),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: body,
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
       ),
     );
