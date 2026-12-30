@@ -100,4 +100,18 @@ class CloudPicklistRepository implements PicklistRepository {
   Future<void> deletePicklist(String picklistId) async {
     await _api.call('delete_picklist', {'picklist_id': picklistId});
   }
+
+  @override
+  Future<void> undoGive(
+    String picklistId,
+    String itemId,
+    int quantity, {
+    required String userId,
+  }) async {
+    await _api.call('undo_give_picklist_item', {
+      'picklist_id': picklistId,
+      'item_id': itemId,
+      'quantity': quantity,
+    });
+  }
 }

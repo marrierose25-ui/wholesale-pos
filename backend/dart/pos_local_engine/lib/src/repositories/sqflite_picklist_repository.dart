@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'feature_gate.dart';
 import 'stock_posting.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/warehouse.dart';
@@ -285,6 +286,85 @@ class SqflitePicklistRepository implements PicklistRepository {
         await _enqueueItem(txn, itemId);
       }
       await _softDeleteHeader(txn, picklistId, nowText);
+    });
+  }
+
+  @override
+  Future<void> undoGive(
+    String picklistId,
+    String itemId,
+    int quantity, {
+    required String userId,
+  }) async {
+    if (quantity <= 0) {
+      throw Exception('Enter a quantity above zero.');
+    }
+    await _db.transaction((txn) async {
+      await requireFeature(txn, userId, feature: 'owner');
+      final rows = await txn.query(
+        'picklist_items',
+        where: 'id = ? AND picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [itemId, picklistId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw Exception('Picklist item not found.');
+      }
+      final row = rows.first;
+      final takenQty = (row['taken_qty'] as int?) ?? 0;
+      if (quantity > takenQty) {
+        throw Exception('Only $takenQty can be undone.');
+      }
+      final newTaken = takenQty - quantity;
+      final newUndone = ((row['undone_qty'] as int?) ?? 0) + quantity;
+      final nowText = DateTime.now().toIso8601String();
+      await txn.update(
+        'picklist_items',
+        {
+          'taken_qty': newTaken,
+          'undone_qty': newUndone,
+          'updated_at': nowText,
+        },
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+      await _enqueueItem(txn, itemId);
+
+      final allItems = await txn.query(
+        'picklist_items',
+        columns: ['requested_qty', 'taken_qty'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [picklistId],
+      );
+      var allDone = allItems.isNotEmpty;
+      var anyGiven = false;
+      for (final item in allItems) {
+        final req = (item['requested_qty'] as int?) ?? 0;
+        final tak = (item['taken_qty'] as int?) ?? 0;
+        if (tak > 0) anyGiven = true;
+        if (tak < req) allDone = false;
+      }
+      final newStatus = allDone
+          ? Picklist.statusCompleted
+          : (anyGiven ? Picklist.statusPartial : Picklist.statusPending);
+      await txn.update(
+        'picklists',
+        {'status': newStatus, 'updated_at': nowText},
+        where: 'id = ?',
+        whereArgs: [picklistId],
+      );
+      await _enqueuePicklist(txn, picklistId);
+
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'actor_user_id': userId,
+        'action': 'PICKLIST_GIVE_UNDONE',
+        'entity_type': 'picklist_item',
+        'entity_id': itemId,
+        'details':
+            'Undid giving $quantity of ${row['product_name']} (picklist $picklistId).',
+        'created_at': nowText,
+      });
     });
   }
 

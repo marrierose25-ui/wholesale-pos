@@ -479,3 +479,28 @@ export async function deletePicklist(
   );
   return json({ ok: true });
 }
+
+export async function undoGivePicklistItem(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const picklistId = str(body.picklist_id);
+  const itemId = str(body.item_id);
+  const quantity = Number(body.quantity ?? 0);
+  if (!picklistId || !itemId || !Number.isInteger(quantity) || quantity <= 0) {
+    return json({ ok: false, error: "Enter a quantity above zero." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_undo_give_picklist_item", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_picklist_id: picklistId,
+    p_item_id: itemId,
+    p_qty: quantity,
+  });
+  if (error) {
+    const status = error.code === "P0002" ? 404 : 400;
+    return json({ ok: false, error: error.message }, status);
+  }
+  return json({ ok: true, item: data });
+}

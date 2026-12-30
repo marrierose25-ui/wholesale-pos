@@ -6,5 +6,6 @@ export {
   getCustomers,
   getPicklistItems,
   listPicklists,
+  undoGivePicklistItem,
   updatePicklistItems,
 } from "./picklist_items.ts";

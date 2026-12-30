@@ -676,4 +676,56 @@ SELECT pg_temp.expect_error('4.8k a cancelled order cannot be cancelled again',
   $q$SELECT public.pos_web_transition_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', 'CANCEL')$q$,
   'cannot be cancelled');
 
+-- 7a: pos_merge_sale_list_item with undone_qty (given 5, undo 2 -> taken 3, undone 2)
+INSERT INTO public.picklists (customer_id, id, customer_name, status, created_by, sale_id, created_at, updated_at)
+VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pl-undo', 'Walk-in', 'IN_PROGRESS', 'pu-owner', 'pu-sale', now(), now());
+INSERT INTO public.picklist_items (
+  customer_id, id, picklist_id, product_name, requested_qty, taken_qty, undone_qty, qty_scale,
+  unit, unit_price_minor_units, line_total_minor_units, sale_item_id, updated_at)
+VALUES (
+  'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pli-undo', 'pu-pl-undo', 'Carton item', 5, 3, 2, 1,
+  'Carton', 1000, 5000,
+  (SELECT id FROM public.sale_items WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND sale_id = 'pu-sale' LIMIT 1),
+  '2026-12-30T10:00:00Z');
+
+SELECT pg_temp.expect_true('7a.1 late message taken 5 undone 0 stays 3',
+  (public.pos_merge_sale_list_item(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pli-undo',
+    jsonb_build_object('picklist_item', jsonb_build_object(
+      'id', 'pu-pli-undo', 'picklist_id', 'pu-pl-undo', 'product_name', 'Carton item',
+      'requested_qty', 5, 'taken_qty', 5, 'undone_qty', 0, 'qty_scale', 1,
+      'updated_at', '2026-12-30T09:00:00Z'))
+  )->>'taken_qty')::int = 3,
+  '');
+
+SELECT pg_temp.expect_true('7a.2 newer message from unaware device taken 8 undone 0 becomes 6',
+  (public.pos_merge_sale_list_item(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pli-undo',
+    jsonb_build_object('picklist_item', jsonb_build_object(
+      'id', 'pu-pli-undo', 'picklist_id', 'pu-pl-undo', 'product_name', 'Carton item',
+      'requested_qty', 8, 'taken_qty', 8, 'undone_qty', 0, 'qty_scale', 1,
+      'updated_at', '2026-12-30T11:00:00Z'))
+  )->>'taken_qty')::int = 6,
+  '');
+
+SELECT pg_temp.expect_true('7a.3 aware device gives 1 more taken 4 undone 2 stays 4',
+  (public.pos_merge_sale_list_item(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pli-undo',
+    jsonb_build_object('picklist_item', jsonb_build_object(
+      'id', 'pu-pli-undo', 'picklist_id', 'pu-pl-undo', 'product_name', 'Carton item',
+      'requested_qty', 5, 'taken_qty', 4, 'undone_qty', 2, 'qty_scale', 1,
+      'updated_at', '2026-12-30T11:00:00Z'))
+  )->>'taken_qty')::int = 4,
+  '');
+
+SELECT pg_temp.expect_true('7a.4 old app without undone_qty gives 1 more taken 4 stays 4',
+  (public.pos_merge_sale_list_item(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pli-undo',
+    jsonb_build_object('picklist_item', jsonb_build_object(
+      'id', 'pu-pli-undo', 'picklist_id', 'pu-pl-undo', 'product_name', 'Carton item',
+      'requested_qty', 5, 'taken_qty', 4,
+      'updated_at', '2026-12-30T11:00:00Z'))
+  )->>'taken_qty')::int = 4,
+  '');
+
 ROLLBACK;

@@ -80,6 +80,14 @@ class _FakeRepo implements PicklistRepository {
   Future<void> deletePicklist(String picklistId) async {
     deletedPicklistId = picklistId;
   }
+
+  @override
+  Future<void> undoGive(
+    String picklistId,
+    String itemId,
+    int quantity, {
+    required String userId,
+  }) async {}
 }
 
 Picklist _picklist({

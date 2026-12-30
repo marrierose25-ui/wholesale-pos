@@ -32,4 +32,12 @@ abstract class PicklistRepository {
 
   /// Soft-deletes a whole list (header + lines) so every device hides it.
   Future<void> deletePicklist(String picklistId);
+
+  /// Undoes a given quantity of one line (owner only).
+  Future<void> undoGive(
+    String picklistId,
+    String itemId,
+    int quantity, {
+    required String userId,
+  });
 }

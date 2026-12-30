@@ -1012,6 +1012,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "add_customer",
   "delete_picklist_item",
   "delete_picklist",
+  "undo_give_picklist_item",
   "list_stores",
   "list_sellable_stores",
   "search_pos_products",

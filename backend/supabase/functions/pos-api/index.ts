@@ -222,6 +222,7 @@ export const ACTIONS: Record<string, Handler> = {
   add_customer: warehouse.addCustomer,
   delete_picklist_item: warehouse.deletePicklistItem,
   delete_picklist: warehouse.deletePicklist,
+  undo_give_picklist_item: warehouse.undoGivePicklistItem,
 
   // Inventory foundation: stores + per-store product stock.
   list_stores: inventory.listStores,

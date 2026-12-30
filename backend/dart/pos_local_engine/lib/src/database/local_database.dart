@@ -399,6 +399,10 @@ class LocalDatabase {
         await db.execute('ALTER TABLE picklist_items ADD COLUMN qty_scale '
             'INTEGER NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000))');
       }
+      if (!columns.any((c) => c['name'] == 'undone_qty')) {
+        await db.execute('ALTER TABLE picklist_items ADD COLUMN undone_qty '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (undone_qty >= 0)');
+      }
       // An older app could not store the scale of a pulled line: 1.5 kg
       // arrived as 1500 at scale 1. Fetch the lines again, and repair the
       // stored rows now so a Give made before the first sync is queued in the

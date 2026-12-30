@@ -49,6 +49,7 @@ const VOID_RELEASE_ACTIONS = new Set([
 const OWNER_ONLY = new Set([
   // Voids: a cashier may request_void, only an owner may void/approve/reject.
   "void_sale",
+  "undo_give_picklist_item",
   "void_refund_amount",
   "approve_void",
   "reject_void",

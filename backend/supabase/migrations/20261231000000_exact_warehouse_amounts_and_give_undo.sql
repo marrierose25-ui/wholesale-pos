@@ -1,5 +1,6 @@
 -- Exact Warehouse quantities. Existing rows remain at scale 1.
 ALTER TABLE public.picklist_items ADD COLUMN qty_scale integer NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000));
+ALTER TABLE public.picklist_items ADD COLUMN undone_qty integer NOT NULL DEFAULT 0 CHECK (undone_qty >= 0);
 -- The OUT shape changes, so recreate this function.
 DROP FUNCTION public.pos_warehouse_ask(uuid,text,bigint);
 
@@ -129,6 +130,9 @@ DECLARE
   v_edit boolean;
   v_asked bigint;
   v_given bigint;
+  v_undone bigint;
+  v_msg_total bigint;
+  v_old_total bigint;
 BEGIN
   SELECT * INTO v_old FROM public.picklist_items
   WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
@@ -140,29 +144,38 @@ BEGIN
     CASE WHEN p_id LIKE 'auto:%' THEN substr(p_id, 6) END);
   v_known := EXISTS (SELECT 1 FROM public.sale_items
     WHERE customer_id = p_customer AND id = v_line AND sale_id = v_sale);
-  -- An old client sends the stored integers without a scale.
+  -- An old client sends the stored integers without a scale or undone_qty.
   IF NOT (v_new ? 'qty_scale') AND v_old.qty_scale IS NOT NULL THEN
     v_new := v_new || jsonb_build_object('qty_scale', v_old.qty_scale);
+  END IF;
+  IF NOT (v_new ? 'undone_qty') AND v_old.id IS NOT NULL THEN
+    v_new := v_new || jsonb_build_object('undone_qty', COALESCE(v_old.undone_qty, 0));
   END IF;
   -- Compare both messages in the same scale before merging progress.
   IF v_old.id IS NOT NULL AND v_old.qty_scale = 1
      AND COALESCE((v_new->>'qty_scale')::int, 1) = 1000 THEN
     v_old.requested_qty := v_old.requested_qty::bigint * 1000;
     v_old.taken_qty := v_old.taken_qty::bigint * 1000;
+    v_old.undone_qty := COALESCE(v_old.undone_qty, 0)::bigint * 1000;
     v_old.qty_scale := 1000;
   ELSIF v_old.qty_scale = 1000 AND COALESCE((v_new->>'qty_scale')::int, 1) = 1 THEN
     v_new := v_new || jsonb_build_object(
       'requested_qty', COALESCE((v_new->>'requested_qty')::bigint, 0) * 1000,
-      'taken_qty', COALESCE((v_new->>'taken_qty')::bigint, 0) * 1000, 'qty_scale', 1000);
+      'taken_qty', COALESCE((v_new->>'taken_qty')::bigint, 0) * 1000,
+      'undone_qty', COALESCE((v_new->>'undone_qty')::bigint, 0) * 1000,
+      'qty_scale', 1000);
   END IF;
-  v_given := CASE
+  v_undone := GREATEST(COALESCE(v_old.undone_qty, 0), COALESCE((v_new->>'undone_qty')::bigint, 0));
+  v_old_total := COALESCE(v_old.taken_qty, 0) + COALESCE(v_old.undone_qty, 0);
+  v_msg_total := COALESCE((v_new->>'taken_qty')::bigint, 0) + COALESCE((v_new->>'undone_qty')::bigint, 0);
+  v_given := GREATEST(CASE
     WHEN v_old.updated_at < v_at AND NOT p_payload ? 'sale_edit_id'
-      THEN COALESCE((v_new->>'taken_qty')::bigint, 0)
-    ELSE GREATEST(v_old.taken_qty, COALESCE((v_new->>'taken_qty')::bigint, 0)) END;
+      THEN v_msg_total
+    ELSE GREATEST(v_old_total, v_msg_total) END - v_undone, 0);
   IF v_sale IS NOT NULL AND v_line IS NOT NULL AND NOT v_known THEN
     -- The sale does not hold this item any more: only what was given stays.
     RETURN v_new || jsonb_build_object(
-      'sale_item_id', NULL, 'taken_qty', v_given,
+      'sale_item_id', NULL, 'taken_qty', v_given, 'undone_qty', v_undone,
       'requested_qty', CASE WHEN v_given > 0 THEN v_given
         ELSE COALESCE(v_old.requested_qty, (v_new->>'requested_qty')::bigint) END,
       'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'),
@@ -171,6 +184,11 @@ BEGIN
   END IF;
   IF v_sale IS NULL OR v_later OR v_old.id IS NULL
      OR COALESCE(v_old.pickup_milliunits, 0) > 0 THEN
+    IF v_old.id IS NOT NULL THEN
+      RETURN v_new || jsonb_build_object(
+        'taken_qty', GREATEST(v_msg_total - v_undone, 0),
+        'undone_qty', v_undone);
+    END IF;
     RETURN v_new;
   END IF;
   -- The last edit of the sale says how much the list asks for, the warehouse
@@ -204,6 +222,7 @@ BEGIN
   RETURN v_new || jsonb_build_object(
     'qty_scale', COALESCE((v_new->>'qty_scale')::int, v_old.qty_scale, 1),
     'taken_qty', v_given,
+    'undone_qty', v_undone,
     'requested_qty', GREATEST(v_asked, v_given),
     'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'));
 END;
@@ -499,13 +518,13 @@ REVOKE ALL ON FUNCTION public.pos_patch_function(text,text,text) FROM PUBLIC;
 DO $do$ BEGIN
   PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
     $old$          taken_qty, unit, unit_price_minor_units, line_total_minor_units,$old$,
-    $new$          taken_qty, qty_scale, unit, unit_price_minor_units, line_total_minor_units,$new$);
+    $new$          taken_qty, undone_qty, qty_scale, unit, unit_price_minor_units, line_total_minor_units,$new$);
   PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
     $old$          COALESCE((pi->>'taken_qty')::int, 0),$old$,
-    $new$          COALESCE((pi->>'taken_qty')::int, 0), COALESCE((pi->>'qty_scale')::int, 1),$new$);
+    $new$          COALESCE((pi->>'taken_qty')::int, 0), COALESCE((pi->>'undone_qty')::int, 0), COALESCE((pi->>'qty_scale')::int, 1),$new$);
   PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
     $old$          taken_qty     = EXCLUDED.taken_qty,$old$,
-    $new$          taken_qty     = EXCLUDED.taken_qty, qty_scale = EXCLUDED.qty_scale,$new$);
+    $new$          taken_qty     = EXCLUDED.taken_qty, undone_qty = EXCLUDED.undone_qty, qty_scale = EXCLUDED.qty_scale,$new$);
   -- pos_bulk_order_cancel_lines: remember each cancelled line in a group.
   PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
     $old$  v_rest boolean := NOT v_cancel_all;$old$,
@@ -1084,6 +1103,72 @@ $new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
+CREATE OR REPLACE FUNCTION public.pos_undo_give_picklist_item(
+  p_customer uuid,
+  p_actor text,
+  p_picklist_id text,
+  p_item_id text,
+  p_qty integer
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_item public.picklist_items%ROWTYPE;
+  v_new_taken integer;
+  v_new_undone integer;
+  v_status text;
+BEGIN
+  IF COALESCE(p_qty, 0) <= 0 THEN
+    RAISE EXCEPTION 'Enter a quantity above zero.' USING ERRCODE = 'P0001';
+  END IF;
+  SELECT * INTO v_item FROM public.picklist_items
+  WHERE customer_id = p_customer AND id = p_item_id AND picklist_id = p_picklist_id
+    AND deleted_at IS NULL
+  FOR UPDATE;
+  IF v_item.id IS NULL THEN
+    RAISE EXCEPTION 'Picklist item not found.' USING ERRCODE = 'P0002';
+  END IF;
+  IF p_qty > v_item.taken_qty THEN
+    RAISE EXCEPTION 'Only % can be undone.', v_item.taken_qty USING ERRCODE = 'P0001';
+  END IF;
+  v_new_taken := v_item.taken_qty - p_qty;
+  v_new_undone := COALESCE(v_item.undone_qty, 0) + p_qty;
+  UPDATE public.picklist_items
+  SET taken_qty = v_new_taken,
+      undone_qty = v_new_undone,
+      updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+  WHERE customer_id = p_customer AND id = v_item.id;
+  SELECT CASE
+    WHEN bool_and(taken_qty >= requested_qty) THEN 'COMPLETED'
+    WHEN bool_or(taken_qty > 0) THEN 'IN_PROGRESS'
+    ELSE 'PENDING'
+  END INTO v_status
+  FROM public.picklist_items
+  WHERE customer_id = p_customer AND picklist_id = p_picklist_id AND deleted_at IS NULL;
+  UPDATE public.picklists
+  SET status = COALESCE(v_status, 'PENDING'),
+      updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+  WHERE customer_id = p_customer AND id = p_picklist_id;
+  INSERT INTO public.audit_logs (customer_id, id, actor_user_id, action, entity_type, entity_id, details, created_at)
+  VALUES (
+    p_customer,
+    gen_random_uuid()::text,
+    p_actor,
+    'PICKLIST_GIVE_UNDONE',
+    'picklist_item',
+    v_item.id,
+    format('Undid giving %s of %s (picklist %s).', p_qty, v_item.product_name, p_picklist_id),
+    now()
+  );
+  RETURN jsonb_build_object(
+    'id', v_item.id,
+    'picklist_id', p_picklist_id,
+    'taken_qty', v_new_taken,
+    'undone_qty', v_new_undone,
+    'status', COALESCE(v_status, 'PENDING')
+  );
+END;
+$$;
+
 REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) TO service_role;
 REVOKE ALL ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text,text) FROM PUBLIC, anon, authenticated;
@@ -1091,3 +1176,5 @@ GRANT EXECUTE ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,big
 
 REVOKE ALL ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) TO service_role;
+REVOKE ALL ON FUNCTION public.pos_undo_give_picklist_item(uuid,text,text,text,integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_undo_give_picklist_item(uuid,text,text,text,integer) TO service_role;
