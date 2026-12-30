@@ -4,6 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart' show BulkOrderRepository, Date
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -167,7 +168,7 @@ void main() {
           .where((e) => e.filterKeys.contains('faktur'))
           .toList();
       expect(entries, hasLength(1));
-      expect(entries.single.lines.single.qtyText, '20 bag');
+      expect(entries.single.lines.single.qtyText, '50 bag · 20 given');
       final warehouse = WarehouseHistorySource(
         SqflitePicklistRepository(db),
         bulkOrders: bulk,
@@ -176,7 +177,7 @@ void main() {
           .where((e) => e.filterKeys.contains('faktur'))
           .toList();
       expect(gives, hasLength(1));
-      expect(gives.single.lines.single.qtyText, '30 bag');
+      expect(gives.single.lines.single.qtyText, '50 bag · 30 given');
       expect((await bulk.get('order')).hasPickupLeft, isFalse);
       expect(find.text('Almaz'), findsNothing);
       expect(find.text('No customers waiting to collect'), findsOneWidget);
@@ -189,6 +190,55 @@ void main() {
       await tester.pump(const Duration(milliseconds: 30));
     }
   }
+
+  testWidgets('history keeps what was bought, given and refunded', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      // 30 of 50 were given by warehouse and 20 wait in ቀሪ እቃ: refund them.
+      await bulk.cancelLines(
+        orderId: 'order',
+        quantitiesMilliunits: {'line': 20000},
+        userId: 'owner',
+      );
+      for (final source in <HistorySource>[
+        PickupHistorySource(pickups, bulkOrders: bulk),
+        WarehouseHistorySource(SqflitePicklistRepository(db), bulkOrders: bulk),
+      ]) {
+        final entry = (await source.load(
+          DateRange.today(),
+        )).singleWhere((e) => e.filterKeys.contains('faktur'));
+        expect(
+          entry.lines.single.qtyText,
+          '50 bag · 30 given · 20 refunded',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => source.open(context, entry),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await frames(tester);
+        for (final text in ['50 bag', '30 bag', '20 bag', '0 bag']) {
+          expect(find.text(text), findsOneWidget);
+        }
+        await tester.tap(find.text('By time'));
+        await frames(tester, 5);
+        expect(find.textContaining('Given by warehouse'), findsOneWidget);
+        expect(find.textContaining('Sent to ቀሪ እቃ'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  });
 
   Future<void> open(
     WidgetTester tester, {

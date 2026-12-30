@@ -18,6 +18,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import 'faktur_give_history.dart';
 
 /// Launches the swap checkout for [order]: the owner confirms the refund on
 /// the pickups screen, then this callback opens the sale form in swap mode
@@ -464,7 +465,11 @@ HistoryEntry _doneEntry(WaitingPickupOrder o) {
       for (final l in o.lines)
         HistoryLine(
           label: l.productName,
-          qtyText: '${l.qtyText(l.collectedMilliunits)} collected',
+          qtyText: l.cancelledMilliunits > 0
+              ? '${l.qtyText(l.orderedMilliunits)} · '
+                    '${_q(l.collectedMilliunits)} collected · '
+                    '${_q(l.cancelledMilliunits)} refunded'
+              : '${l.qtyText(l.collectedMilliunits)} collected',
         ),
     ],
     chips: [const StatusChipData('Done', tone: StatusTone.green)],
@@ -479,19 +484,11 @@ HistoryEntry _doneEntry(WaitingPickupOrder o) {
   );
 }
 
-bool _pickupTake(BulkOrder order, BulkOrderTake take) =>
-    take.isTake &&
-    order.takes.any(
-      (later) =>
-          later.isLater &&
-          later.lineId == take.lineId &&
-          !take.createdAt.isBefore(later.createdAt),
-    );
-
 class PickupHistorySource implements HistorySource {
   final PickupRepository repository;
   final BulkOrderRepository? bulkOrders;
   final Map<String, WaitingPickupOrder> _sales = {};
+  final Map<String, BulkOrder> _fakturs = {};
 
   PickupHistorySource(this.repository, {this.bulkOrders});
 
@@ -506,6 +503,7 @@ class PickupHistorySource implements HistorySource {
   @override
   Future<List<HistoryEntry>> load(DateRange range) async {
     _sales.clear();
+    _fakturs.clear();
     final entries = <HistoryEntry>[];
     for (final sale in await repository.listDone(from: range.start)) {
       if (sale.saleDate.isBefore(range.start) ||
@@ -518,55 +516,9 @@ class PickupHistorySource implements HistorySource {
     final bulk = bulkOrders;
     if (bulk == null) return entries;
     for (final order in await bulk.list()) {
-      final days = <DateTime, List<BulkOrderTake>>{};
-      for (final take in order.takes) {
-        if (!_pickupTake(order, take) ||
-            take.createdAt.isBefore(range.start) ||
-            !take.createdAt.isBefore(range.end)) {
-          continue;
-        }
-        final t = toAddisAbabaTime(take.createdAt);
-        days.putIfAbsent(DateTime(t.year, t.month, t.day), () => []).add(take);
-      }
-      for (final day in days.entries) {
-        final qty = <String, int>{};
-        for (final t in day.value) {
-          qty.update(
-            t.lineId,
-            (n) => n + t.quantityMilliunits,
-            ifAbsent: () => t.quantityMilliunits,
-          );
-        }
-        final name = (order.customerName ?? '').trim().isEmpty
-            ? order.numberLabel
-            : order.customerName!.trim();
-        entries.add(
-          HistoryEntry(
-            id: 'faktur_${order.id}_${day.key.toIso8601String()}',
-            partyName: name,
-            partyInitial: name.characters.first.toUpperCase(),
-            partySub: '',
-            docNo: order.numberLabel,
-            day: day.key,
-            time: toAddisAbabaTime(day.value.last.createdAt),
-            lines: [
-              for (final l in order.lines)
-                if (qty.containsKey(l.id))
-                  HistoryLine(
-                    label: l.productNameSnapshot,
-                    qtyText: '${_q(qty[l.id]!)} ${l.unitLabel ?? ''}'.trim(),
-                  ),
-            ],
-            chips: const [StatusChipData('Faktur', tone: StatusTone.purple)],
-            filterKeys: const {'faktur'},
-            searchText: [
-              name,
-              order.numberLabel,
-              for (final l in order.lines)
-                if (qty.containsKey(l.id)) l.productNameSnapshot,
-            ].join(' ').toLowerCase(),
-          ),
-        );
+      for (final entry in fakturGiveEntries(order, range, pickup: true)) {
+        _fakturs[entry.id] = order;
+        entries.add(entry);
       }
     }
     return entries;
@@ -583,27 +535,7 @@ class PickupHistorySource implements HistorySource {
       MaterialPageRoute(
         builder: (_) => sale != null
             ? _DonePickupDetail(order: sale, repository: repository)
-            : HistoryPreviewScaffold(
-                title: entry.docNo,
-                chips: entry.chips,
-                details: [
-                  HistoryDetail('Customer', entry.partyName),
-                  HistoryDetail('Date', formatHistoryDay(entry.day)),
-                ],
-                tabs: [
-                  HistoryTab(
-                    'Items',
-                    (_) => KitCard(
-                      child: Column(
-                        children: [
-                          for (final line in entry.lines)
-                            SummaryRow(line.label, line.qtyText),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            : FakturGiveDetail(order: _fakturs[entry.id]!, entry: entry),
       ),
     );
   }
@@ -900,7 +832,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       final name = (t.createdByName ?? '').trim();
       history.add((
         time: t.createdAt,
-        text: '● ${_pickupTake(_order, t) ? 'Handed over' : 'Given by warehouse'}: '
+        text: '● ${isPickupTake(_order, t) ? 'Handed over' : 'Given by warehouse'}: '
             '${lineText(t)} ${formatAddisDateTime(t.createdAt)}'
             '${name.isEmpty ? '' : ' · $name'}',
       ));
