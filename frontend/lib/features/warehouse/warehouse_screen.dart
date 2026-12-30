@@ -1088,6 +1088,40 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
       .toList();
 
   int _given(BulkOrderLine l) => BulkOrderMath.taken(l, _order.takes);
+
+  Future<void> _undoGiveLine(BulkOrderLine l) async {
+    final given = _given(l);
+    if (given <= 0 || _order.archivedAt != null) return;
+    await showTakeQuantitySheet(
+      context,
+      title: l.productNameSnapshot,
+      unitLabel: l.unitLabel ?? '',
+      maxMilli: given,
+      confirmLabel: 'Undo give',
+      onConfirm: (milli) async {
+        final done = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.untake(
+              lineId: l.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => l.productNameSnapshot,
+          failTitle: 'Could not undo give',
+        );
+        if (done == true && mounted) {
+          _changed = true;
+          widget.onDataChanged?.call();
+          Navigator.of(context).pop(true);
+        }
+        return done == true;
+      },
+    );
+  }
   int _left(BulkOrderLine l) => BulkOrderMath.untaken(l, _order.takes);
   int _ordered(BulkOrderLine l) => BulkOrderMath.activeQty(l);
 
@@ -1392,13 +1426,24 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
               ),
             ),
             _giveCell(l),
-            if (widget.canTake && left > 0 && !_later(l))
+            if ((widget.canTake && left > 0 && !_later(l)) ||
+                (widget.currentUser.role == 'OWNER' &&
+                    _given(l) > 0 &&
+                    _order.archivedAt == null))
               MoreMenu(
                 items: [
-                  MoreMenuItem(
-                    label: 'Send this to ቀሪ እቃ',
-                    onTap: () => _leave(l),
-                  ),
+                  if (widget.canTake && left > 0 && !_later(l))
+                    MoreMenuItem(
+                      label: 'Send this to ቀሪ እቃ',
+                      onTap: () => _leave(l),
+                    ),
+                  if (widget.currentUser.role == 'OWNER' &&
+                      _given(l) > 0 &&
+                      _order.archivedAt == null)
+                    MoreMenuItem(
+                      label: 'Undo give',
+                      onTap: () => _undoGiveLine(l),
+                    ),
                 ],
               ),
           ],
