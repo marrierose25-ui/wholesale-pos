@@ -138,6 +138,11 @@ void main() {
       'created_by': ownerId,
       'created_at': yesterday.add(const Duration(hours: 12)).toIso8601String(),
     });
+    await db.insert('cash_movements', {
+      'id': 'cm-refund-float', 'shift_id': 'shift-1', 'user_id': ownerId,
+      'type': 'DEPOSIT', 'amount_minor_units': 5000, 'reason': 'Cash in',
+      'created_at': today.add(const Duration(hours: 8)).toIso8601String(),
+    });
     await sales.voidSale(
       'old-sale',
       ownerId,
@@ -211,12 +216,12 @@ void main() {
     expect(day.bankSales, 0);
     expect(day.creditRepaymentsCash, 2000);
     expect(day.voidRefundsCash, 5000);
-    expect(day.creditsIn, 3000);
+    expect(day.creditsIn, 8000);
     expect(day.debitsOut, 700);
     expect(day.cashRefunds, 0);
     expect(day.cashPaymentChanges, 0);
     // The faktur payment is a note: the drawer does not count it.
-    expect(day.drawerEnd, 9300);
+    expect(day.drawerEnd, 14300);
     expect(day.reconciles, isTrue);
   });
 

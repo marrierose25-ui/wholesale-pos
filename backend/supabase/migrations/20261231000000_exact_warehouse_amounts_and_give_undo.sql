@@ -425,6 +425,7 @@ DECLARE
   v_cash bigint;
   v_shift text;
   v_drawer bigint := public.pos_drawer_now(p_customer);
+  v_group text := COALESCE(p_group, gen_random_uuid()::text);
 BEGIN
   IF v_method NOT IN ('CASH', 'BANK', 'BOTH') THEN
     RAISE EXCEPTION 'Choose how to give the money back.';
@@ -442,7 +443,7 @@ BEGIN
     created_by, created_at, received_at, group_id, bank_name, shift_id)
   SELECT p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
          p.method, p.amount, p.paid, 0, p_actor, now(), now(),
-         p_group, public.pos_bank_name(p.method, p_bank), v_shift
+         v_group, public.pos_bank_name(p.method, p_bank), v_shift
   FROM (VALUES
     ('CASH', v_cash, LEAST(v_cash, p_from_paid)),
     ('BANK', p_amount - v_cash, p_from_paid - LEAST(v_cash, p_from_paid))
@@ -560,6 +561,34 @@ DO $do$ BEGIN
           deferred := deferred + 1;
           CONTINUE;
         END IF;
+        IF EXISTS (
+          SELECT 1 FROM public.sync_mirror m
+          WHERE m.customer_id = p_customer AND m.entity_type = 'bulk_order'
+            AND m.entity_id = bcan->>'order_id' AND m.apply_status = 'PENDING'
+        ) THEN
+          UPDATE public.sync_mirror
+          SET apply_error = 'DEFERRED: bulk order is still waiting.', received_at = now()
+          WHERE customer_id = p_customer
+            AND entity_type = rec.entity_type AND entity_id = rec.entity_id;
+          deferred := deferred + 1;
+          CONTINUE;
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM public.bulk_order_cancels c
+          WHERE c.customer_id = p_customer AND c.id = rec.entity_id
+        ) THEN
+          PERFORM 1 FROM public.bulk_order_lines l
+          WHERE l.customer_id = p_customer AND l.order_id = bcan->>'order_id'
+            AND l.id = bcan->>'line_id'
+            AND l.cancelled_milliunits >= COALESCE((bcan->>'quantity_milliunits')::bigint, 0)
+              + COALESCE((SELECT SUM(c.quantity_milliunits) FROM public.bulk_order_cancels c
+                  WHERE c.customer_id = p_customer AND c.order_id = l.order_id
+                    AND c.line_id = l.id), 0)
+          FOR UPDATE;
+          IF NOT FOUND THEN
+            RAISE EXCEPTION 'These goods were not cancelled on the faktur.';
+          END IF;
+        END IF;
         INSERT INTO public.bulk_order_cancels (
           customer_id, id, order_id, line_id, group_id, quantity_milliunits,
           was_pickup, refund_method, created_by, created_at, received_at)
@@ -573,6 +602,73 @@ DO $do$ BEGIN
           COALESCE(NULLIF(bcan->>'created_at', '')::timestamptz, now()),
           now())
         ON CONFLICT (customer_id, id) DO NOTHING;$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_register_days(uuid,date,date)',
+    $old$    'cash_payment_changes', COALESCE(m.changes, 0),$old$,
+    $new$    'edited_sale_from', CASE WHEN COALESCE((
+      SELECT SUM(v.cash) FROM public.pos_drawer_moves v
+      WHERE v.customer_id = p_customer
+        AND (v.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date = x.day
+        AND v.kind IN ('DEPOSIT_VOID', 'OUT_VOID')
+    ), 0) <> 0 THEN NULL ELSE (
+      SELECT MIN((s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date)
+      FROM public.sale_revisions r JOIN public.sales s
+        ON s.customer_id = r.customer_id AND s.id = r.sale_id
+      WHERE r.customer_id = p_customer AND r.kind <> 'RETURN'
+        AND s.status IN ('COMPLETED', 'VOIDED')
+        AND (r.edited_at AT TIME ZONE 'Africa/Addis_Ababa')::date = x.day
+        AND (s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date < x.day
+    ) END,
+    'cash_payment_changes', COALESCE(m.changes, 0),$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_cashier_performance(uuid,timestamptz,timestamptz)',
+    $old$  SELECT COALESCE(jsonb_agg(t ORDER BY t.total_revenue DESC), '[]'::jsonb) INTO res FROM (
+    SELECT s.cashier_id::text AS cashier_id,
+           count(*)::int AS total_sales,
+           COALESCE(sum(
+             s.total_minor_units - COALESCE((
+               SELECT SUM(pk.refund_minor_units)
+               FROM public.sale_pickups pk
+               WHERE pk.customer_id = s.customer_id AND pk.sale_id = s.id
+                 AND pk.kind = 'CANCEL'), 0)), 0)::bigint AS total_revenue
+    FROM public.sales s
+    WHERE s.customer_id = p_customer AND s.status = 'COMPLETED'
+      AND s.payment_method IN ('CASH', 'BANK', 'MIXED')
+      AND NOT public.pos_is_demo(p_customer, s.cashier_id)
+      AND (p_start IS NULL OR s.created_at >= p_start)
+      AND (p_end IS NULL OR s.created_at < p_end)
+    GROUP BY 1
+  ) t;$old$,
+    $new$  SELECT COALESCE(jsonb_agg(t ORDER BY t.total_revenue DESC), '[]'::jsonb) INTO res FROM (
+    SELECT x.cashier_id, count(*)::int AS total_sales,
+           COALESCE(sum(x.revenue), 0)::bigint AS total_revenue
+    FROM (
+      SELECT s.cashier_id::text AS cashier_id,
+        s.total_minor_units - COALESCE((
+          SELECT SUM(pk.refund_minor_units) FROM public.sale_pickups pk
+          WHERE pk.customer_id = s.customer_id AND pk.sale_id = s.id AND pk.kind = 'CANCEL'
+        ), 0) AS revenue
+      FROM public.sales s
+      WHERE s.customer_id = p_customer AND s.status = 'COMPLETED'
+        AND NOT public.pos_is_demo(p_customer, s.cashier_id)
+        AND (p_start IS NULL OR s.created_at >= p_start)
+        AND (p_end IS NULL OR s.created_at < p_end)
+      UNION ALL
+      SELECT o.created_by::text, SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+        * l.unit_price_minor_units + 500) / 1000)
+      FROM public.bulk_orders o JOIN public.bulk_order_lines l
+        ON l.customer_id = o.customer_id AND l.order_id = o.id
+      WHERE o.customer_id = p_customer AND o.checked_at IS NOT NULL
+        AND l.deleted_at IS NULL AND l.quantity_milliunits > l.cancelled_milliunits
+        AND NOT public.pos_is_demo(p_customer, o.created_by)
+        AND (p_start IS NULL OR o.checked_at >= p_start)
+        AND (p_end IS NULL OR o.checked_at < p_end)
+      GROUP BY o.id, o.created_by
+    ) x
+    GROUP BY x.cashier_id
+  ) t;$new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 

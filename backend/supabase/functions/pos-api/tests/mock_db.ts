@@ -98,6 +98,7 @@ function parseOr(expr: string): ((row: Row) => boolean)[] {
 type Filter = (row: Row) => boolean;
 
 class MockQuery implements PromiseLike<QueryResult> {
+  private columns: string | null = null;
   private db: MockDb;
   private table: string;
   private filters: Filter[] = [];
@@ -120,6 +121,7 @@ class MockQuery implements PromiseLike<QueryResult> {
     opts?: { head?: boolean; [key: string]: unknown } | null,
   ): this {
     this.wantRows = true; // select, or insert/update returning representation
+    this.columns = typeof _cols === "string" ? _cols : null;
     if (opts?.head) this.headCount = true;
     return this;
   }
@@ -277,7 +279,11 @@ class MockQuery implements PromiseLike<QueryResult> {
       }
       // The live service never answers more than 1000 rows at once.
       const rows = matched.slice(0, 1000);
-      return { data: rows.map((r) => ({ ...r })), error: null };
+      const columns = this.columns?.split(",").map((c) => c.trim());
+      const project = this.db.projectColumns && columns && !columns.includes("*");
+      return { data: rows.map((r) => project
+        ? Object.fromEntries(columns!.filter((c) => c in r).map((c) => [c, r[c]]))
+        : { ...r }), error: null };
     } catch (e) {
       return { data: null, error: { message: errorMessage(e) } };
     }
@@ -565,6 +571,7 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
 };
 
 export class MockDb {
+  projectColumns = false;
   private tables = new Map<string, Row[]>();
   private rpcHandlers: Record<string, RpcHandler>;
   readonly rpcCalls: { name: string; params: RpcParams }[] = [];

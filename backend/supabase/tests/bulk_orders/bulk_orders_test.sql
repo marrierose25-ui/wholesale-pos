@@ -846,6 +846,9 @@ SELECT pg_temp.expect_true('cancel: line and REFUND payment share one group',
     WHERE c.customer_id = '99999999-9999-9999-9999-999999999999'
       AND p.kind = 'REFUND' LIMIT 1));
 
+UPDATE public.bulk_order_lines SET cancelled_milliunits = 1000
+WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-sl1';
+
 SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',
   jsonb_build_object('bulk_order_cancel', jsonb_build_object(
     'id', 'bo-cancel-1', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
@@ -857,7 +860,7 @@ SELECT pg_temp.expect_true('sync: cancel row applied and cancelled_milliunits un
   pg_temp.verdict('bulk_order_cancel', 'bo-cancel-1') = 'APPLIED:'
   AND (SELECT count(*) = 1 FROM public.bulk_order_cancels
     WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1')
-  AND (SELECT cancelled_milliunits = 0 FROM public.bulk_order_lines
+  AND (SELECT cancelled_milliunits = 1000 FROM public.bulk_order_lines
     WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-sl1'));
 
 SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',

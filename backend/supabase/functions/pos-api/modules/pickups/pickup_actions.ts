@@ -387,14 +387,18 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
   if (!from || !to) {
     return json({ ok: false, error: "From and to are required." }, 400);
   }
-  const rows: any[] = await allRows(() => db.from("sale_pickups")
-    .select(
-      "id, sale_id, sale_item_id, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
-    )
-    .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
-    .gte("created_at", from).lt("created_at", to));
-  rows.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)) ||
-    str(b.id).localeCompare(str(a.id)));
+  const rows: any[] = await allRows(() =>
+    db.from("sale_pickups")
+      .select(
+        "id, sale_id, sale_item_id, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
+      )
+      .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+      .gte("created_at", from).lt("created_at", to)
+  );
+  rows.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
   if (rows.length === 0) return json({ ok: true, refunds: [] });
   const saleIds = [...new Set(rows.map((r) => str(r.sale_id)).filter(Boolean))];
   const itemIds = [
@@ -406,17 +410,21 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
   const sales = new Map<string, any>();
   for (let i = 0; i < saleIds.length; i += 500) {
     const ids = saleIds.slice(i, i + 500);
-    const saleRows = await allRows(() => db.from("sales")
-      .select("id, receipt_number, customer_name, customer_id, created_at")
-      .eq("customer_id", ctx.customerId).in("id", ids));
+    const saleRows = await allRows(() =>
+      db.from("sales")
+        .select("id, receipt_number, customer_name, customer_id, created_at")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
     for (const s of saleRows) sales.set(s.id, s);
   }
   const items = new Map<string, any>();
   for (let i = 0; i < itemIds.length; i += 500) {
     const ids = itemIds.slice(i, i + 500);
-    const itemRows = await allRows(() => db.from("sale_items")
-      .select("id, product_name_snapshot, product_id")
-      .eq("customer_id", ctx.customerId).in("id", ids));
+    const itemRows = await allRows(() =>
+      db.from("sale_items")
+        .select("id, product_name_snapshot, product_id")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
     for (const item of itemRows) items.set(item.id, item);
   }
   const productIds = [
@@ -427,17 +435,21 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
   const products = new Map<string, any>();
   for (let i = 0; i < productIds.length; i += 500) {
     const ids = productIds.slice(i, i + 500);
-    const productRows = await allRows(() => db.from("pos_products")
-      .select("id, unit, pack_units_json")
-      .eq("customer_id", ctx.customerId).in("id", ids));
+    const productRows = await allRows(() =>
+      db.from("pos_products")
+        .select("id, unit, pack_units_json")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
     for (const product of productRows) products.set(product.id, product);
   }
   const names = new Map<string, string>();
   for (let i = 0; i < actorIds.length; i += 500) {
     const ids = actorIds.slice(i, i + 500);
-    const users = await allRows(() => db.from("pos_users")
-      .select("id, username")
-      .eq("customer_id", ctx.customerId).in("id", ids));
+    const users = await allRows(() =>
+      db.from("pos_users")
+        .select("id, username")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
     for (const user of users) names.set(user.id, user.username);
   }
   const groups = new Map<string, any[]>();
@@ -460,12 +472,19 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
       if (amount > 0) {
         const method = row.refund_method ?? "CASH";
         const bank = row.bank_name ?? null;
-        const prior = parts.find((part) => part.method === method && part.bank_name === bank);
+        const prior = parts.find((part) =>
+          part.method === method && part.bank_name === bank
+        );
         if (prior) prior.amount_minor_units += amount;
-        else parts.push({ method, bank_name: bank, amount_minor_units: amount });
+        else {parts.push({
+            method,
+            bank_name: bank,
+            amount_minor_units: amount,
+          });}
       }
       const qty = Number(row.quantity_milliunits ?? 0);
-      const itemTotal = itemTotals.get(row.sale_item_id) ?? { quantity: 0, amount: 0 };
+      const itemTotal = itemTotals.get(row.sale_item_id) ??
+        { quantity: 0, amount: 0 };
       itemTotal.quantity += qty;
       itemTotal.amount += amount;
       itemTotals.set(row.sale_item_id, itemTotal);
@@ -487,8 +506,10 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
     }
     // One order of the parts for every device: cash, bank, loan.
     const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
-    parts.sort((a, b) => rank(a.method) - rank(b.method) ||
-      str(a.bank_name).localeCompare(str(b.bank_name)));
+    parts.sort((a, b) =>
+      rank(a.method) - rank(b.method) ||
+      str(a.bank_name).localeCompare(str(b.bank_name))
+    );
     const customer = str(sale.customer_name).trim();
     refunds.push({
       id: first.id,
@@ -517,60 +538,140 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
 export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
   const from = str(body?.from);
   const to = str(body?.to);
+  const orderId = str(body?.order_id);
+  const forOrder = (query: any) =>
+    orderId ? query.eq("order_id", orderId) : query;
   if (!from || !to) {
     return json({ ok: false, error: "From and to are required." }, 400);
   }
-  const cancelRows: any[] = await allRows(() => db.from("bulk_order_cancels")
-    .select("id, order_id, line_id, group_id, quantity_milliunits, was_pickup, refund_method, created_by, created_at")
-    .eq("customer_id", ctx.customerId)
-    .gte("created_at", from).lt("created_at", to));
-  cancelRows.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)) ||
-    str(b.id).localeCompare(str(a.id)));
+  // Old REFUND payments without a group_id on a faktur with a LATER take.
+  const oldRows: any[] = await allRows(() =>
+    forOrder(
+      db.from("bulk_order_payments")
+        .select(
+          "id, order_id, method, bank_name, amount_minor_units, created_by, created_at",
+        )
+        .eq("customer_id", ctx.customerId).eq("kind", "REFUND")
+        .gte("created_at", from).lt("created_at", to)
+        .is("group_id", null),
+    )
+  );
+  const cancelRows: any[] = await allRows(() =>
+    forOrder(
+      db.from("bulk_order_cancels")
+        .select(
+          "id, order_id, line_id, group_id, quantity_milliunits, was_pickup, refund_method, created_by, created_at",
+        )
+        .eq("customer_id", ctx.customerId)
+        .gte("created_at", from).lt("created_at", to),
+    )
+  );
+  cancelRows.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
   const groups = new Map<string, any[]>();
   for (const row of cancelRows) {
     const group = groups.get(str(row.group_id)) ?? [];
     group.push(row);
     groups.set(str(row.group_id), group);
   }
-  const orderIds = [...new Set(cancelRows.map((r) => str(r.order_id)).filter(Boolean))];
-  const lineIds = [...new Set(cancelRows.map((r) => str(r.line_id)).filter(Boolean))];
-  const actorIds = [...new Set(cancelRows.map((r) => str(r.created_by)).filter(Boolean))];
+  const orderIds = [
+    ...new Set(
+      [...cancelRows, ...oldRows].map((r) => str(r.order_id)).filter(Boolean),
+    ),
+  ];
+  const lineIds = [
+    ...new Set(cancelRows.map((r) => str(r.line_id)).filter(Boolean)),
+  ];
+  const actorIds = [
+    ...new Set(
+      [...cancelRows, ...oldRows].map((r) => str(r.created_by)).filter(Boolean),
+    ),
+  ];
   const orders = new Map<string, any>();
   for (let i = 0; i < orderIds.length; i += 500) {
     const ids = orderIds.slice(i, i + 500);
-    for (const o of await allRows(() => db.from("bulk_orders")
-      .select("id, order_no, customer_id, created_at")
-      .eq("customer_id", ctx.customerId).in("id", ids))) orders.set(o.id, o);
+    for (
+      const o of await allRows(() =>
+        db.from("bulk_orders")
+          .select("id, order_no, pos_customer_id, created_at")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) orders.set(o.id, o);
   }
   const lines = new Map<string, any>();
   for (let i = 0; i < lineIds.length; i += 500) {
     const ids = lineIds.slice(i, i + 500);
-    for (const l of await allRows(() => db.from("bulk_order_lines")
-      .select("id, product_name_snapshot, product_id")
-      .eq("customer_id", ctx.customerId).in("id", ids))) lines.set(l.id, l);
+    for (
+      const l of await allRows(() =>
+        db.from("bulk_order_lines")
+          .select("id, product_name_snapshot, product_id")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) lines.set(l.id, l);
   }
-  const productIds = [...new Set([...lines.values()].map((l) => str(l.product_id)).filter(Boolean))];
+  const productIds = [
+    ...new Set(
+      [...lines.values()].map((l) => str(l.product_id)).filter(Boolean),
+    ),
+  ];
   const products = new Map<string, any>();
   for (let i = 0; i < productIds.length; i += 500) {
     const ids = productIds.slice(i, i + 500);
-    for (const p of await allRows(() => db.from("pos_products")
-      .select("id, unit, pack_units_json")
-      .eq("customer_id", ctx.customerId).in("id", ids))) products.set(p.id, p);
+    for (
+      const p of await allRows(() =>
+        db.from("pos_products")
+          .select("id, unit, pack_units_json")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) products.set(p.id, p);
   }
   const names = new Map<string, string>();
   for (let i = 0; i < actorIds.length; i += 500) {
     const ids = actorIds.slice(i, i + 500);
-    for (const u of await allRows(() => db.from("pos_users")
-      .select("id, username")
-      .eq("customer_id", ctx.customerId).in("id", ids))) names.set(u.id, u.username);
+    for (
+      const u of await allRows(() =>
+        db.from("pos_users")
+          .select("id, username")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) names.set(u.id, u.username);
   }
-  const customerIds = [...new Set([...orders.values()].map((o) => str(o.pos_customer_id)).filter(Boolean))];
+  const customerIds = [
+    ...new Set(
+      [...orders.values()].map((o) => str(o.pos_customer_id)).filter(Boolean),
+    ),
+  ];
   const customerNames = new Map<string, string>();
   for (let i = 0; i < customerIds.length; i += 500) {
     const ids = customerIds.slice(i, i + 500);
-    for (const c of await allRows(() => db.from("pos_customers")
-      .select("id, name")
-      .eq("customer_id", ctx.customerId).in("id", ids))) customerNames.set(c.id, c.name);
+    for (
+      const c of await allRows(() =>
+        db.from("pos_customers")
+          .select("id, name")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) customerNames.set(c.id, c.name);
+  }
+  const payments = new Map<string, any[]>();
+  const groupIds = [...groups.keys()];
+  for (let i = 0; i < groupIds.length; i += 500) {
+    const ids = groupIds.slice(i, i + 500);
+    for (
+      const pay of await allRows(() =>
+        db.from("bulk_order_payments")
+          .select("group_id, method, bank_name, amount_minor_units")
+          .eq("customer_id", ctx.customerId).eq("kind", "REFUND").in(
+            "group_id",
+            ids,
+          )
+      )
+    ) {
+      const group = payments.get(str(pay.group_id)) ?? [];
+      group.push(pay);
+      payments.set(str(pay.group_id), group);
+    }
   }
   const refunds: any[] = [];
   for (const [groupId, group] of groups) {
@@ -578,9 +679,7 @@ export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
     if (pickupRows.length === 0) continue;
     const first = pickupRows[0];
     const order = orders.get(str(first.order_id)) ?? {};
-    const payRows: any[] = await allRows(() => db.from("bulk_order_payments")
-      .select("method, bank_name, amount_minor_units")
-      .eq("customer_id", ctx.customerId).eq("kind", "REFUND").eq("group_id", groupId));
+    const payRows = payments.get(groupId) ?? [];
     const parts: any[] = [];
     let total = 0;
     for (const pay of payRows) {
@@ -589,13 +688,17 @@ export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
       total += amount;
       const method = pay.method ?? "CASH";
       const bank = pay.bank_name ?? null;
-      const prior = parts.find((p) => p.method === method && p.bank_name === bank);
+      const prior = parts.find((p) =>
+        p.method === method && p.bank_name === bank
+      );
       if (prior) prior.amount_minor_units += amount;
       else parts.push({ method, bank_name: bank, amount_minor_units: amount });
     }
     const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
-    parts.sort((a, b) => rank(a.method) - rank(b.method) ||
-      str(a.bank_name).localeCompare(str(b.bank_name)));
+    parts.sort((a, b) =>
+      rank(a.method) - rank(b.method) ||
+      str(a.bank_name).localeCompare(str(b.bank_name))
+    );
     pickupRows.sort((a, b) => str(a.line_id).localeCompare(str(b.line_id)));
     const refundLines: any[] = [];
     for (const row of pickupRows) {
@@ -604,21 +707,26 @@ export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
       refundLines.push({
         sale_item_id: str(row.line_id),
         product_name: line.product_name_snapshot ?? "",
-        stock_unit: product ? smallestUnitLabel(product.unit, product.pack_units_json) : "",
+        stock_unit: product
+          ? smallestUnitLabel(product.unit, product.pack_units_json)
+          : "",
         quantity_milliunits: Number(row.quantity_milliunits ?? 0),
         amount_minor_units: 0,
       });
     }
     const chosen = str(first.refund_method);
-    const note = total > 0 ? null
+    const note = total > 0
+      ? null
       : (chosen === "REST" ? "Taken off the unpaid rest" : "No money back");
     const no = order.order_no != null ? Number(order.order_no) : null;
     refunds.push({
       id: `faktur:${groupId}`,
       sale_id: str(first.order_id),
       receipt_number: no != null ? `F-${String(no).padStart(5, "0")}` : "",
-      customer_name: str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() || "Walk-in customer",
-      customer_id: order.customer_id ?? null,
+      customer_name:
+        str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() ||
+        "Walk-in customer",
+      customer_id: order.pos_customer_id ?? null,
       sale_date: first.created_at,
       created_at: first.created_at,
       created_by: first.created_by,
@@ -629,30 +737,24 @@ export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
       lines: refundLines,
     });
   }
-  // Old REFUND payments without a group_id on a faktur with a LATER take.
-  const oldRows: any[] = await allRows(() => db.from("bulk_order_payments")
-    .select("id, order_id, method, bank_name, amount_minor_units, created_by, created_at")
-    .eq("customer_id", ctx.customerId).eq("kind", "REFUND")
-    .gte("created_at", from).lt("created_at", to)
-    .is("group_id", null));
   if (oldRows.length > 0) {
-    const oldOrderIds = [...new Set(oldRows.map((r) => str(r.order_id)).filter(Boolean))];
+    const oldOrderIds = [
+      ...new Set(oldRows.map((r) => str(r.order_id)).filter(Boolean)),
+    ];
     const laterOrders = new Set<string>();
     for (let i = 0; i < oldOrderIds.length; i += 500) {
       const ids = oldOrderIds.slice(i, i + 500);
-      for (const t of await allRows(() => db.from("bulk_order_takes")
-        .select("order_id")
-        .eq("customer_id", ctx.customerId).eq("kind", "LATER").in("order_id", ids))) {
+      for (
+        const t of await allRows(() =>
+          db.from("bulk_order_takes")
+            .select("order_id")
+            .eq("customer_id", ctx.customerId).eq("kind", "LATER").in(
+              "order_id",
+              ids,
+            )
+        )
+      ) {
         laterOrders.add(str(t.order_id));
-      }
-    }
-    const oldNames = new Map<string, string>();
-    const oldActors = [...new Set(oldRows.map((r) => str(r.created_by)).filter(Boolean))];
-    for (let i = 0; i < oldActors.length; i += 500) {
-      const ids = oldActors.slice(i, i + 500);
-      for (const u of await allRows(() => db.from("pos_users")
-        .select("id, username").eq("customer_id", ctx.customerId).in("id", ids))) {
-        oldNames.set(u.id, u.username);
       }
     }
     for (const row of oldRows) {
@@ -665,21 +767,29 @@ export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
         id: `faktur-old:${str(row.id)}`,
         sale_id: str(row.order_id),
         receipt_number: no != null ? `F-${String(no).padStart(5, "0")}` : "",
-        customer_name: str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() || "Walk-in customer",
-        customer_id: order.customer_id ?? null,
+        customer_name:
+          str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() ||
+          "Walk-in customer",
+        customer_id: order.pos_customer_id ?? null,
         sale_date: row.created_at,
         created_at: row.created_at,
         created_by: row.created_by,
-        actor_name: oldNames.get(str(row.created_by)) ?? null,
+        actor_name: names.get(str(row.created_by)) ?? null,
         note: "Items were not recorded then",
         refund_minor_units: amount,
-        parts: [{ method: row.method ?? "CASH", bank_name: row.bank_name ?? null, amount_minor_units: amount }],
+        parts: [{
+          method: row.method ?? "CASH",
+          bank_name: row.bank_name ?? null,
+          amount_minor_units: amount,
+        }],
         lines: [],
       });
     }
   }
-  refunds.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)) ||
-    str(b.id).localeCompare(str(a.id)));
+  refunds.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
   return json({ ok: true, refunds });
 }
 

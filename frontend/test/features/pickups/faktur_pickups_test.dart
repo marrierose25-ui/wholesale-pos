@@ -421,6 +421,7 @@ void main() {
       expect(await stock(), before);
       final shifts = SqfliteShiftRepository(db);
       final shift = await shifts.ensureActiveShift('owner');
+      await shifts.addCashMovement(shift.id, 'DEPOSIT', 25000, 'Cash in', userId: 'owner');
       await tester.tap(find.text('OK'));
       await frames(tester);
       await tester.tap(find.byKey(const Key('faktur_refund')));
@@ -439,7 +440,7 @@ void main() {
       // Cash given back leaves the drawer.
       expect(
         (await shifts.getShiftSummary(shift))['expected_cash'],
-        shift.openingCashMinorUnits - 5 * 5000,
+        shift.openingCashMinorUnits,
       );
       // The result card closes by itself.
       await frames(tester, 60);
@@ -466,7 +467,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      await SqfliteShiftRepository(db).ensureActiveShift('owner');
+      final shifts = SqfliteShiftRepository(db);
+      final shift = await shifts.ensureActiveShift('owner');
+      await shifts.addCashMovement(shift.id, 'DEPOSIT', 100000, 'Cash in', userId: 'owner');
       await bulk.payFaktur(
         orderId: 'order',
         cashMinor: 50000,

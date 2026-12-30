@@ -606,7 +606,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   label: 'Drawer end',
                   value: formatMoney(d.drawerEnd),
                   caption: d.cashPaymentChanges != 0
-                      ? '${d.editedSaleFrom == null ? 'Sale edits' : 'Edit of a sale from ${formatMonthDay(d.editedSaleFrom!)}'} ${formatMoney(d.cashPaymentChanges)}'
+                      ? '${d.editedSaleFrom == null ? 'Changes to earlier days' : 'Edit of a sale from ${formatMonthDay(d.editedSaleFrom!)}'} ${formatMoney(d.cashPaymentChanges)}'
                       : null,
                   tone: StatusTone.blue,
                 ),

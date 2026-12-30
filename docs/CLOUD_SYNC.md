@@ -115,6 +115,9 @@ keep the server's stored scale.
 
 ## Faktur
 
+`bulk_order_cancels` records the lines of each refund group. A cancel row
+counts only when the corresponding quantity was cancelled on the faktur.
+
 - Making a faktur takes its goods out of the stock (`bulk_order_reserve`); an
   edit or a cancel sends only the difference. Giving goods moves no stock.
 - `LATER` marks goods left for pickup.

@@ -725,7 +725,7 @@ class RegisterScreenState extends State<RegisterScreen>
           if (day.cashPaymentChanges != 0)
             SummaryRow(
               day.editedSaleFrom == null
-                  ? 'Cash changes from edits'
+                  ? 'Changes to earlier days'
                   : 'Edit of a sale from ${formatMonthDay(day.editedSaleFrom!)}',
               money(day.cashPaymentChanges),
             ),

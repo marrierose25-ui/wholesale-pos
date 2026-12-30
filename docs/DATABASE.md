@@ -25,7 +25,7 @@ next to it.
 - **Balances are worked out, not stored:** what a customer owes, what is left of
   a faktur, workers' pay and the drawer all come from their rows.
 - **Append-only tables:** `sale_pickups`, `bulk_order_takes` and
-  `bulk_order_payments` have triggers that refuse a change or a delete;
+  `bulk_order_payments` and `bulk_order_cancels` have triggers that refuse a change or a delete;
   `stock_movements`, `credit_repayments` and `salesman_adjustments` are only ever
   added to by the code, and `salesman_payments` too, apart from the owner's
   answer (`status`).

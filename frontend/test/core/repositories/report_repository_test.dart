@@ -274,4 +274,13 @@ void main() {
     expect(performance.first['total_sales'], 2);
     expect(performance.first['total_revenue'], 8000);
   });
+
+  test('Cashier performance includes loan revenue', () async {
+    await seedSale(id: 'cash', totalMinorUnits: 30000, createdAt: DateTime.now());
+    await seedSale(id: 'loan', totalMinorUnits: 50000, createdAt: DateTime.now(),
+        paymentMethod: 'LOAN', customerId: 'cust-1');
+    final performance = await repository.getCashierPerformance();
+    expect(performance.single['total_sales'], 2);
+    expect(performance.single['total_revenue'], 80000);
+  });
 }

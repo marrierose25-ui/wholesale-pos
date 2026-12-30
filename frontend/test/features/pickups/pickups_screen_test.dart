@@ -101,6 +101,7 @@ class _FakePickups implements PickupRepository {
   Future<List<PickupRefund>> listFakturRefunds({
     required DateTime from,
     required DateTime to,
+    String? orderId,
   }) async => const [];
 }
 

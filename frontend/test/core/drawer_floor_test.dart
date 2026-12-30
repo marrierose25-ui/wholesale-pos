@@ -172,6 +172,19 @@ void main() {
     expect(await drawer(), 10000);
   });
 
+  test('workers cannot be paid without an open shift and cash', () async {
+    await db.update('shifts', {'status': 'CLOSED'}, where: "id = 'sh-1'");
+    await db.insert('workers_pay_entries', {
+      'id': 'wp:p-1', 'kind': 'PURCHASE', 'source_id': 'dp-1',
+      'amount_minor_units': 20000, 'created_by': 'owner', 'created_at': iso,
+    });
+    await expectLater(workers.payWorkers(amountMinor: 15000, userId: 'owner'),
+        throwsA(predicate((e) => '$e'.contains('It holds 0 Br.'))));
+    expect(await db.query('cash_movements'), isEmpty);
+    expect(await db.query('shifts', where: "status = 'OPEN'"), isEmpty);
+    expect(await db.query('workers_pay_entries', where: "kind = 'PAYMENT'"), isEmpty);
+  });
+
   test('a synced cash out below zero is accepted, and Cash in can put it right', () async {
     await db.insert('cash_movements', {
       'id': 'sync-out', 'shift_id': 'sh-1', 'user_id': 'owner',

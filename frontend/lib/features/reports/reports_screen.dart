@@ -543,7 +543,6 @@ class ReportsScreenState extends State<ReportsScreen> {
     var bankTotal = 0;
     var loanTotal = 0;
     final customerTotals = <String, int>{};
-    final cashierTotals = <String, int>{};
     final byProduct = <String, _ProductAgg>{};
     final byDay = <(DateTime, int)>[];
     for (final sale in sales) {
@@ -557,11 +556,6 @@ class ReportsScreenState extends State<ReportsScreen> {
         customerTotals[customer] =
             (customerTotals[customer] ?? 0) + sale.revenueAfterRefundsMinorUnits;
       }
-      final cashier = (sale.cashierName ?? '').trim().isEmpty
-          ? sale.cashierId
-          : sale.cashierName!.trim();
-      cashierTotals[cashier] =
-          (cashierTotals[cashier] ?? 0) + sale.revenueAfterRefundsMinorUnits;
       for (final item in sale.items) {
         final agg = byProduct.putIfAbsent(
           item.productId,
@@ -602,15 +596,6 @@ class ReportsScreenState extends State<ReportsScreen> {
         topCustomer = name;
       }
     });
-    String bestCashier = '—';
-    var bestTotal = -1;
-    cashierTotals.forEach((name, total) {
-      if (total > bestTotal) {
-        bestTotal = total;
-        bestCashier = name;
-      }
-    });
-
     int? profitMinor;
     int? prevProfitMinor;
     if (_canSeeCosts) {
@@ -664,6 +649,15 @@ class ReportsScreenState extends State<ReportsScreen> {
             );
     } catch (_) {
       cashiers = const [];
+    }
+    var bestCashier = '—';
+    var bestTotal = -1;
+    for (final row in cashiers) {
+      final total = (row['total_revenue'] as num?)?.toInt() ?? 0;
+      if (total > bestTotal) {
+        bestTotal = total;
+        bestCashier = row['username']?.toString() ?? row['cashier_id']?.toString() ?? 'Unknown';
+      }
     }
     final cashierRows = [
       for (final row in cashiers)

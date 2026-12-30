@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
@@ -34,7 +32,7 @@ void main() {
     required String voidAt,
     bool z = false,
   }) async {
-    final stamp = (String s) => z ? '${s}Z' : s;
+    String stamp(String s) => z ? '${s}Z' : s;
     await db.insert('shifts', {
       'id': 'sh-1', 'cashier_id': 'owner', 'opening_cash_minor_units': 0,
       'status': 'OPEN', 'opened_at': stamp('${day1.substring(0, 10)}T00:00:00'),
@@ -58,17 +56,17 @@ void main() {
       'amount_minor_units': 20000, 'reason': 'Cash in',
       'created_at': stamp('${day1}T12:00:00'),
       'void_status': 'APPROVED', 'voided_by': 'owner',
-      'voided_at': stamp('$voidAt'),
+      'voided_at': stamp(voidAt),
     });
     await db.insert('sale_revisions', {
       'id': 'rev-1', 'sale_id': 'sale-1', 'revision_no': 1,
-      'edited_by': 'owner', 'edited_at': stamp('$editAt'), 'kind': 'PAYMENTS',
+      'edited_by': 'owner', 'edited_at': stamp(editAt), 'kind': 'PAYMENTS',
       'before_json': '{}', 'after_json': '{}',
     });
     await db.insert('sale_payment_changes', {
       'id': 'chg-1', 'sale_id': 'sale-1', 'revision_id': 'rev-1',
       'method': 'CASH', 'delta_minor_units': -5000,
-      'created_at': stamp('$editAt'), 'user_id': 'owner',
+      'created_at': stamp(editAt), 'user_id': 'owner',
     });
   }
 
@@ -96,7 +94,7 @@ void main() {
       expect(d2.cashPaymentChanges, -25000);
       expect(d2.drawerEnd, 45000);
       expect(d2.reconciles, isTrue);
-      expect(d2.editedSaleFrom, '2026-12-21');
+      expect(d2.editedSaleFrom, isNull); // The day also contains a Cash in void.
     });
   }
 

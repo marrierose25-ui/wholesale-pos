@@ -822,6 +822,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
   late BulkOrder _order = widget.order;
   final _controllers = <String, TextEditingController>{};
   List<PickupRefund> _refunds = const [];
+  String? _refundError;
   bool _busy = false;
   bool get _canGive =>
       widget.currentUser.role == 'OWNER' ||
@@ -850,11 +851,14 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     }
     final now = DateTime.now();
     widget.refundsRepository?.listFakturRefunds(
+      orderId: _order.id,
       from: now.subtract(const Duration(days: 3650)),
       to: now.add(const Duration(days: 1)),
     ).then((rows) {
       if (mounted) setState(() => _refunds = rows);
-    }).catchError((_) {});
+    }).catchError((Object e) {
+      if (mounted) setState(() => _refundError = friendlyError(e));
+    });
   }
 
   @override
@@ -1151,6 +1155,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_refundError != null) Text(_refundError!),
             KitCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

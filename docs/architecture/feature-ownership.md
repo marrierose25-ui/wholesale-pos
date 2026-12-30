@@ -43,7 +43,7 @@ and `backend/supabase/migrations/`.
 | `pos_customers`, `credit_repayments` | `CreditRepository`; balances are worked out, never stored | Customers |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` | Register |
 | `workers_pay_entries` | `WorkersPayRepository` | Register > Workers' pay |
-| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `faktur_cities`, `bulk_customers`, `bulk_customer_prices` | `BulkOrderRepository` | Faktur |
+| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `bulk_order_cancels`, `faktur_cities`, `bulk_customers`, `bulk_customer_prices` | `BulkOrderRepository` | Faktur |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` | Warehouse |
 | `salesman_*` | `SalesmanRepository`; rules in `pos_core` `salesman.dart` | Salesman; the Register reads its cash and waiting payments. Bought prices never reach a worker's device or browser. |
 | `shop_profile` | `ShopProfileRepository` | Settings > Shop details, Settings > Banks |

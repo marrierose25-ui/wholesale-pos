@@ -260,8 +260,10 @@ class CloudPickupRepository implements PickupRepository {
   Future<List<PickupRefund>> listFakturRefunds({
     required DateTime from,
     required DateTime to,
+    String? orderId,
   }) async {
     final json = await _api.call('list_faktur_refunds', {
+      if (orderId != null) 'order_id': orderId,
       'from': from.toUtc().toIso8601String(),
       'to': to.toUtc().toIso8601String(),
     });

@@ -1,5 +1,8 @@
 # Synchronization API
 
+Faktur refund groups include `bulk_order_cancels` rows identifying the
+cancelled lines. These rows are append-only.
+
 Picklist item rows carry `qty_scale` alongside `requested_qty` and
 `taken_qty`. The scale is 1 for whole units and 1000 for thousandths.
 Messages without the scale retain the stored scale when merging an existing row.

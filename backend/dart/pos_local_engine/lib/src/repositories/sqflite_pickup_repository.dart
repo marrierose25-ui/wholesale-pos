@@ -568,6 +568,7 @@ class SqflitePickupRepository implements PickupRepository {
   Future<List<PickupRefund>> listFakturRefunds({
     required DateTime from,
     required DateTime to,
+    String? orderId,
   }) async {
     final cancelRows = await _db.rawQuery(
       '''
@@ -582,9 +583,10 @@ class SqflitePickupRepository implements PickupRepository {
       LEFT JOIN bulk_order_lines bl ON bl.id = bc.line_id
       LEFT JOIN users u ON u.id = bc.created_by
       WHERE bc.created_at >= ? AND bc.created_at < ?
+        AND (? IS NULL OR bc.order_id = ?)
       ORDER BY bc.created_at DESC, bc.id DESC
       ''',
-      [from.toIso8601String(), to.toIso8601String()],
+      [from.toIso8601String(), to.toIso8601String(), orderId, orderId],
     );
     final groups = <String, List<Map<String, Object?>>>{};
     for (final row in cancelRows) {
@@ -674,6 +676,7 @@ class SqflitePickupRepository implements PickupRepository {
       LEFT JOIN users u ON u.id = bp.created_by
       WHERE bp.kind = 'REFUND' AND (bp.group_id IS NULL OR bp.group_id = '')
         AND bp.created_at >= ? AND bp.created_at < ?
+        AND (? IS NULL OR bp.order_id = ?)
         AND EXISTS (
           SELECT 1 FROM bulk_order_takes t
           JOIN bulk_order_lines l ON l.id = t.line_id
@@ -681,7 +684,7 @@ class SqflitePickupRepository implements PickupRepository {
         )
       ORDER BY bp.created_at DESC, bp.id DESC
       ''',
-      [from.toIso8601String(), to.toIso8601String()],
+      [from.toIso8601String(), to.toIso8601String(), orderId, orderId],
     );
     for (final row in oldRows) {
       final amount = _int(row['amount_minor_units']);

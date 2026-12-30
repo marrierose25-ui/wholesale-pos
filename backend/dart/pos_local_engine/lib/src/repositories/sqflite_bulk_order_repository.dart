@@ -1291,6 +1291,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     }
     final now = DateTime.now();
     var paidLeft = fromPaid;
+    final refundGroup = groupId ?? _uuid.v4();
     for (final part in [
       (method: 'CASH', amount: parts.cash),
       (method: 'BANK', amount: parts.bank),
@@ -1308,7 +1309,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         'amount_minor_units': part.amount,
         'items_part_minor_units': paidPart,
         'workers_part_minor_units': 0,
-        'group_id': groupId,
+        'group_id': refundGroup,
         'shift_id': shiftId,
         'created_by': userId,
         'created_at': now.toIso8601String(),
@@ -1346,6 +1347,15 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       }
       final row = await _orderRow(txn, orderId);
       if (row['archived_at'] != null) throw Exception('This faktur is in history.');
+      if (column == 'released_at' && !set && row['released_at'] != null) {
+        final order = await _hydrate(txn, row);
+        final count = order.lines.where((line) =>
+            !line.isDeleted && BulkOrderMath.taken(line, order.takes) > 0).length;
+        if (count > 0) {
+          throw Exception('${count == 1 ? '1 item was' : '$count items were'} '
+              'already given. Undo the Give first.');
+        }
+      }
       final base = await _snapshot(txn, orderId);
       final now = DateTime.now().toIso8601String();
       await txn.update(

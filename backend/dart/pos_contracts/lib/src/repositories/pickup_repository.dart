@@ -284,6 +284,7 @@ abstract class PickupRepository {
   Future<List<PickupRefund>> listFakturRefunds({
     required DateTime from,
     required DateTime to,
+    String? orderId,
   });
 
   /// Warehouse stores (auto-picklist) available for "Send to warehouse".

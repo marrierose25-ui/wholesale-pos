@@ -232,10 +232,12 @@ Future<bool> showEditPaymentsDialog(
                       if (!await _confirmOldDayEdit(
                         dialogContext,
                         sale,
-                        (total - sale.totalMinorUnits).abs(),
+                        c - before.cash,
+                        cashChange: true,
                       )) {
                         return;
                       }
+                      if (!dialogContext.mounted) return;
                       final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
@@ -478,6 +480,7 @@ Future<bool> showReturnItemsDialog(
       )) {
         return;
       }
+      if (!dialogContext.mounted) return;
       final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
@@ -535,7 +538,9 @@ MoneyBackChoice _wayItWasPaid(Sale sale, int refund) {
 Future<bool> _confirmOldDayEdit(
   BuildContext context,
   Sale sale,
-  int difference,
+  int difference, {
+  bool cashChange = false,
+}
 ) async {
   final now = DateTime.now();
   final nowDay = DateTime(now.year, now.month, now.day);
@@ -549,8 +554,8 @@ Future<bool> _confirmOldDayEdit(
     context,
     title: 'Edit of an older sale',
     message: 'This sale is from ${formatMonthDayOf(sale.createdAt)}. '
-        'That day stays as it was closed. The difference of '
-        '${MoneyUtils.formatBr(difference)} counts today.',
+        'That day stays as it was closed. '
+        '${cashChange ? (difference == 0 ? 'The cash in the Register does not change.' : 'The cash in the Register changes by ${MoneyUtils.formatBr(difference)} today.') : 'The difference of ${MoneyUtils.formatBr(difference)} counts today.'}',
     confirmLabel: 'Save edit',
   );
 }

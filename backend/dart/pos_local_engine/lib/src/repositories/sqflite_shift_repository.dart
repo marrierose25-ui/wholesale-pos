@@ -457,16 +457,6 @@ class SqfliteShiftRepository implements ShiftRepository {
     ];
   }
 
-  /// Every movement of money, one row each: the shift, the time, the kind and
-  /// the signed amounts in cash (the drawer) and by bank (only written down).
-  /// All register figures are sums over this list, so they always agree. The
-  /// server has the same list as the view `pos_drawer_moves`.
-  ///
-  /// A sale stays on its own day with all the money it brought, also after a
-  /// return or a void: the money given back is a row of its own on the day it
-  /// went back. A return lowers the sale's payments, so what it took off them
-  /// is added again. An edit that fixes a mistake is not: the sale then brought
-  /// the corrected amount.
   /// UTC Julian day of [col], taking the Addis offset into account when the
   /// local row has no zone suffix. Used to place a move in the shift that was
   /// open at that moment.
@@ -646,9 +636,10 @@ class SqfliteShiftRepository implements ShiftRepository {
     final before = await drawer();
     final result = await change();
     final after = await drawer();
-    if (before != null && after != null && after < 0 && after < before) {
+    final held = before ?? 0;
+    if (after != null && after < 0 && after < held) {
       throw Exception('Not enough cash in the Register. It holds '
-          '${MoneyUtils.formatBr(before < 0 ? 0 : before)}. '
+          '${MoneyUtils.formatBr(held < 0 ? 0 : held)}. '
           'Do Cash in first, or use the bank.');
     }
     return result;
@@ -772,7 +763,8 @@ class SqfliteShiftRepository implements ShiftRepository {
           bankRefunds: moves.refunds.bank,
           workersPaid: -moves.cash('WORKERS'),
           salesmanCash: moves.cash('SALESMAN'),
-          editedSaleFrom: editedFrom[key],
+          editedSaleFrom: moves.cash('DEPOSIT_VOID') + moves.cash('OUT_VOID') == 0
+              ? editedFrom[key] : null,
         ),
       );
     }
