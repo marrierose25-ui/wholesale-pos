@@ -387,15 +387,14 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
   if (!from || !to) {
     return json({ ok: false, error: "From and to are required." }, 400);
   }
-  const { data, error } = await db.from("sale_pickups")
+  const rows: any[] = await allRows(() => db.from("sale_pickups")
     .select(
       "id, sale_id, sale_item_id, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
     )
     .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
-    .gte("created_at", from).lt("created_at", to)
-    .order("created_at", { ascending: false });
-  if (error) return rpcFailure(error.message);
-  const rows: any[] = Array.isArray(data) ? data : [];
+    .gte("created_at", from).lt("created_at", to));
+  rows.sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id)));
   if (rows.length === 0) return json({ ok: true, refunds: [] });
   const saleIds = [...new Set(rows.map((r) => str(r.sale_id)).filter(Boolean))];
   const itemIds = [
@@ -405,18 +404,20 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
     ...new Set(rows.map((r) => str(r.created_by)).filter(Boolean)),
   ];
   const sales = new Map<string, any>();
-  if (saleIds.length > 0) {
-    const { data: saleRows } = await db.from("sales")
+  for (let i = 0; i < saleIds.length; i += 500) {
+    const ids = saleIds.slice(i, i + 500);
+    const saleRows = await allRows(() => db.from("sales")
       .select("id, receipt_number, customer_name, customer_id, created_at")
-      .eq("customer_id", ctx.customerId).in("id", saleIds);
-    for (const s of saleRows ?? []) sales.set(s.id, s);
+      .eq("customer_id", ctx.customerId).in("id", ids));
+    for (const s of saleRows) sales.set(s.id, s);
   }
   const items = new Map<string, any>();
-  if (itemIds.length > 0) {
-    const { data: itemRows } = await db.from("sale_items")
+  for (let i = 0; i < itemIds.length; i += 500) {
+    const ids = itemIds.slice(i, i + 500);
+    const itemRows = await allRows(() => db.from("sale_items")
       .select("id, product_name_snapshot, product_id")
-      .eq("customer_id", ctx.customerId).in("id", itemIds);
-    for (const i of itemRows ?? []) items.set(i.id, i);
+      .eq("customer_id", ctx.customerId).in("id", ids));
+    for (const item of itemRows) items.set(item.id, item);
   }
   const productIds = [
     ...new Set(
@@ -424,18 +425,20 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
     ),
   ];
   const products = new Map<string, any>();
-  if (productIds.length > 0) {
-    const { data: productRows } = await db.from("pos_products")
+  for (let i = 0; i < productIds.length; i += 500) {
+    const ids = productIds.slice(i, i + 500);
+    const productRows = await allRows(() => db.from("pos_products")
       .select("id, unit, pack_units_json")
-      .eq("customer_id", ctx.customerId).in("id", productIds);
-    for (const p of productRows ?? []) products.set(p.id, p);
+      .eq("customer_id", ctx.customerId).in("id", ids));
+    for (const product of productRows) products.set(product.id, product);
   }
   const names = new Map<string, string>();
-  if (actorIds.length > 0) {
-    const { data: users } = await db.from("pos_users")
+  for (let i = 0; i < actorIds.length; i += 500) {
+    const ids = actorIds.slice(i, i + 500);
+    const users = await allRows(() => db.from("pos_users")
       .select("id, username")
-      .eq("customer_id", ctx.customerId).in("id", actorIds);
-    for (const u of users ?? []) names.set(u.id, u.username);
+      .eq("customer_id", ctx.customerId).in("id", ids));
+    for (const user of users) names.set(user.id, user.username);
   }
   const groups = new Map<string, any[]>();
   for (const row of rows) {
@@ -449,36 +452,43 @@ export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
     const first = group[0];
     const sale = sales.get(first.sale_id) ?? {};
     const parts: any[] = [];
-    const refundLines: any[] = [];
+    const itemTotals = new Map<string, { quantity: number; amount: number }>();
     let total = 0;
     for (const row of group) {
       const amount = Number(row.refund_minor_units ?? 0);
       total += amount;
       if (amount > 0) {
-        parts.push({
-          method: row.refund_method ?? "CASH",
-          bank_name: row.bank_name ?? null,
-          amount_minor_units: amount,
-        });
+        const method = row.refund_method ?? "CASH";
+        const bank = row.bank_name ?? null;
+        const prior = parts.find((part) => part.method === method && part.bank_name === bank);
+        if (prior) prior.amount_minor_units += amount;
+        else parts.push({ method, bank_name: bank, amount_minor_units: amount });
       }
       const qty = Number(row.quantity_milliunits ?? 0);
-      if (qty > 0) {
-        const item = items.get(row.sale_item_id) ?? {};
-        const product = products.get(item.product_id) ?? null;
-        refundLines.push({
-          sale_item_id: row.sale_item_id,
-          product_name: item.product_name_snapshot ?? "",
-          stock_unit: product
-            ? smallestUnitLabel(product.unit, product.pack_units_json)
-            : "",
-          quantity_milliunits: qty,
-          amount_minor_units: amount,
-        });
-      }
+      const itemTotal = itemTotals.get(row.sale_item_id) ?? { quantity: 0, amount: 0 };
+      itemTotal.quantity += qty;
+      itemTotal.amount += amount;
+      itemTotals.set(row.sale_item_id, itemTotal);
+    }
+    const refundLines: any[] = [];
+    for (const [itemId, totalForItem] of itemTotals) {
+      if (totalForItem.quantity <= 0) continue;
+      const item = items.get(itemId) ?? {};
+      const product = products.get(item.product_id) ?? null;
+      refundLines.push({
+        sale_item_id: itemId,
+        product_name: item.product_name_snapshot ?? "",
+        stock_unit: product
+          ? smallestUnitLabel(product.unit, product.pack_units_json)
+          : "",
+        quantity_milliunits: totalForItem.quantity,
+        amount_minor_units: totalForItem.amount,
+      });
     }
     // One order of the parts for every device: cash, bank, loan.
     const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
-    parts.sort((a, b) => rank(a.method) - rank(b.method));
+    parts.sort((a, b) => rank(a.method) - rank(b.method) ||
+      str(a.bank_name).localeCompare(str(b.bank_name)));
     const customer = str(sale.customer_name).trim();
     refunds.push({
       id: first.id,

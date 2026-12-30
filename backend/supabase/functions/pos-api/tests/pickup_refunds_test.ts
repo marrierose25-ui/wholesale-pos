@@ -111,7 +111,7 @@ Deno.test("list_pickup_refunds groups the two rows of a both-ways refund", async
   assertEquals(body.ok, true);
   assertEquals(body.refunds.length, 1);
   const refund = body.refunds[0];
-  assertEquals(refund.id, "c1");
+  assertEquals(refund.id, "c2");
   assertEquals(refund.refund_minor_units, 500);
   assertEquals(refund.receipt_number, "R-1");
   assertEquals(refund.customer_name, "Abebe");
@@ -126,7 +126,7 @@ Deno.test("list_pickup_refunds groups the two rows of a both-ways refund", async
       product_name: "Rice",
       stock_unit: "kg",
       quantity_milliunits: 500,
-      amount_minor_units: 300,
+      amount_minor_units: 500,
     },
   ]);
 });

@@ -659,17 +659,13 @@ class PickupHistorySource implements HistorySource {
     _refunds.clear();
     final entries = <HistoryEntry>[];
     // Refunds are listed on the day they were made, not the day of the sale.
-    try {
-      for (final refund in await repository.listRefunds(
-        from: range.start,
-        to: range.end,
-      )) {
-        final entry = _refundEntry(refund);
-        _refunds[entry.id] = refund;
-        entries.add(entry);
-      }
-    } catch (_) {
-      // The history still shows sales and fakturs if refunds can not be read.
+    for (final refund in await repository.listRefunds(
+      from: range.start,
+      to: range.end,
+    )) {
+      final entry = _refundEntry(refund);
+      _refunds[entry.id] = refund;
+      entries.add(entry);
     }
     for (final sale in await repository.listDone(from: range.start)) {
       if (sale.saleDate.isBefore(range.start) ||

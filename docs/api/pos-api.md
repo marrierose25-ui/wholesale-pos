@@ -142,6 +142,7 @@ return `warning` naming the existing customer number and name.
 | `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
 | `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
+| `list_pickup_refunds` | POST | PICKUPS | Refund history grouped by refund, with payment parts and per-item totals |
 | `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, money back by `refund_method` CASH, BANK, BOTH (`refund_cash_minor` in cash, the rest by bank) or LOAN |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 

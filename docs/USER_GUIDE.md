@@ -63,6 +63,9 @@ and a faktur:
 The Register shows the refunds on their own lines. The sale shows them under
 Payments.
 
+In history, the **Refunds** filter shows each refund on the day it was made,
+with its payment parts and the refunded items' combined amounts.
+
 ## Faktur
 
 For big orders that are paid over time.

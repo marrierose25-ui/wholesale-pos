@@ -498,34 +498,49 @@ class SqflitePickupRepository implements PickupRepository {
     final result = <PickupRefund>[];
     for (final group in groups.values) {
       final first = group.first;
-      final parts = <PickupRefundPart>[];
-      final lines = <PickupRefundLine>[];
+      final partAmounts = <String, int>{};
+      final partDetails = <String, (String, String?)>{};
+      final itemAmounts = <String, int>{};
+      final itemQuantities = <String, int>{};
+      final itemDetails = <String, Map<String, Object?>>{};
       var total = 0;
       for (final row in group) {
         final amount = _int(row['refund_minor_units']);
         total += amount;
         if (amount > 0) {
-          parts.add(PickupRefundPart(
-            method: row['refund_method'] as String? ?? 'CASH',
-            bankName: row['bank_name'] as String?,
-            amountMinorUnits: amount,
-          ));
+          final method = row['refund_method'] as String? ?? 'CASH';
+          final bank = row['bank_name'] as String?;
+          final key = '$method|${bank ?? ''}';
+          partDetails[key] = (method, bank);
+          partAmounts.update(key, (value) => value + amount, ifAbsent: () => amount);
         }
         final qty = _int(row['quantity_milliunits']);
-        if (qty > 0) {
-          final productId = row['product_id'] as String?;
-          lines.add(PickupRefundLine(
-            saleItemId: row['sale_item_id'] as String,
+        final itemId = row['sale_item_id'] as String;
+        itemQuantities.update(itemId, (value) => value + qty, ifAbsent: () => qty);
+        itemAmounts.update(itemId, (value) => value + amount, ifAbsent: () => amount);
+        itemDetails[itemId] = row;
+      }
+      final parts = partAmounts.entries.map((entry) {
+        final detail = partDetails[entry.key]!;
+        return PickupRefundPart(method: detail.$1, bankName: detail.$2,
+            amountMinorUnits: entry.value);
+      }).toList();
+      final lines = <PickupRefundLine>[];
+      for (final itemId in itemQuantities.keys) {
+        final qty = itemQuantities[itemId]!;
+        if (qty <= 0) continue;
+        final row = itemDetails[itemId]!;
+        final productId = row['product_id'] as String?;
+        lines.add(PickupRefundLine(saleItemId: itemId,
             productName: row['product_name_snapshot'] as String? ?? '',
             stockUnit: productId == null ? '' : await _stockUnit(productId),
-            quantityMilliunits: qty,
-            amountMinorUnits: amount,
-          ));
-        }
+            quantityMilliunits: qty, amountMinorUnits: itemAmounts[itemId]!));
       }
       // One order of the parts for every device: cash, bank, loan.
       int rank(String m) => m == 'CASH' ? 0 : (m == 'BANK' ? 1 : 2);
-      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)));
+      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)) != 0
+          ? rank(a.method).compareTo(rank(b.method))
+          : (a.bankName ?? '').compareTo(b.bankName ?? ''));
       final customer = (first['customer_name'] as String?)?.trim();
       result.add(PickupRefund(
         id: first['id'] as String,
@@ -547,7 +562,8 @@ class SqflitePickupRepository implements PickupRepository {
     return result;
   }
 
-  /// [firstId] and [lines] tell the cloud which cancellations belong together:  /// they are accepted or refused as one.
+  /// [firstId] and [lines] tell the cloud which cancellations belong together:
+  /// they are accepted or refused as one.
   Future<void> _enqueuePickup(
     Transaction txn,
     String pickupId,

@@ -360,7 +360,7 @@ void main() {
       [('CASH', null, 100), ('BANK', 'CBE', 150)],
     );
     expect(both.lines.single.quantityMilliunits, 250);
-    expect(both.lines.single.amountMinorUnits, 100);
+    expect(both.lines.single.amountMinorUnits, 250);
     expect(both.actorName, 'owner');
     expect(both.receiptNumber, 'R-ref');
     expect(both.customerName, 'Walk-in Customer');
