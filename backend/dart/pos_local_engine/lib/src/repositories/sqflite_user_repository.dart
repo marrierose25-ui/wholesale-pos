@@ -1050,56 +1050,20 @@ class SqfliteUserRepository implements UserRepository {
       throw Exception('Deactivate the account before deleting it.');
     }
 
-    // Anything this account touched is a money record: the FK forbids
-    // dropping the row, and dropping it would blank the cashier on old sales.
-    // The count and the write share one transaction so a sale landing in between
-    // can never leave the delete pointing at a newly referenced row.
     await _db.transaction((txn) async {
-      final history = await txn.rawQuery(
-        '''
-      SELECT
-        (SELECT COUNT(*) FROM sales WHERE cashier_id = ?) +
-        (SELECT COUNT(*) FROM shifts WHERE cashier_id = ?) +
-        (SELECT COUNT(*) FROM cash_movements WHERE user_id = ?) +
-        (SELECT COUNT(*) FROM void_requests
-          WHERE requested_by = ? OR decided_by = ?) AS count
-      ''',
-        [
-          targetUserId,
-          targetUserId,
-          targetUserId,
-          targetUserId,
-          targetUserId,
-        ],
+      await txn.update(
+        'users',
+        _stamp({'deleted_at': DateTime.now().toIso8601String()}),
+        where: 'id = ?',
+        whereArgs: [targetUserId],
       );
-      final kept = (history.first['count'] as int) > 0;
-
-      if (kept) {
-        await txn.update(
-          'users',
-          _stamp({'deleted_at': DateTime.now().toIso8601String()}),
-          where: 'id = ?',
-          whereArgs: [targetUserId],
-        );
-        await _enqueueUser(txn, targetUserId);
-      } else {
-        // The row had no history here, so it is dropped outright. The cloud
-        // still gets the bin rather than a DELETE: this device can only prove
-        // the account is record-free in its own ledger, and the tenant's other
-        // registers may hold sales for it. A binned row hides from every
-        // browser list the same way a deleted one does.
-        final binned = Map<String, Object?>.from(targets.first)
-          ..['deleted_at'] = DateTime.now().toIso8601String();
-        await _enqueueUserRow(txn, targetUserId, binned);
-        await txn.delete('users', where: 'id = ?', whereArgs: [targetUserId]);
-      }
+      await _enqueueUser(txn, targetUserId);
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
         'user_id': actingUserId,
         'action': 'USER_DELETED',
         'details':
-            'Account "${target['username']}" was deleted'
-            '${kept ? ' (history retained)' : ''}.',
+            'Account "${target['username']}" was deleted.',
         'created_at': DateTime.now().toIso8601String(),
       });
     });
