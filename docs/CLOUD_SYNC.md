@@ -44,6 +44,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   over and logged, so one broken row can not stop a shop.
 - Rows younger than 15 seconds come once more on the next round, because a slow
   writer can still add an older one.
+- `sync` and the web backup of `pos-api` read with the same code:
+  `functions/_shared/pull_pages.ts`. Change it and deploy both.
 - **Clock.** The device compares its clock with every answer. More than an hour
   off shows a red line on every page; selling goes on.
 - Suppliers, purchase orders, the audit log and receipt counters stay on their

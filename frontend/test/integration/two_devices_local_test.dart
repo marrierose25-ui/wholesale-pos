@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:wholesale_pos_app/features/settings/web_backup.dart';
 
 import '../core/sync/offline_week_test.dart' show playOfflineWeek;
 import 'local_shop.dart';
@@ -13,6 +16,9 @@ import 'local_shop.dart';
 /// backend/supabase/tests/two_devices/run.sh; without that it is skipped.
 void main() {
   final info = Platform.environment['TWO_DEVICES'];
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The binding answers every request itself; here they go to the server.
+  HttpOverrides.global = null;
 
   test('what one device writes, the other one has', () async {
     final shop = jsonDecode(File(info!).readAsStringSync()) as Map;
@@ -91,9 +97,89 @@ void main() {
     line.sent = 0;
     await b.service.syncNow(forcePull: true);
     expect(line.sent, 1);
+
+    // The owner saves a backup in a browser; an empty device brings it back.
+    final api = CloudApiClient(
+      url: '$url/pos-api',
+      activationCode: shop['code'] as String,
+      deviceId: 'Browser',
+    );
+    final login = await api.call('login', {
+      'activation_code': shop['code'],
+      'username': 'owner',
+      'password': shop['password'],
+    });
+    api.token = login['token'] as String;
+    await a.sync();
+    final c = await _restored(await WebBackup(api).read(), a);
+    expect(await _numbers(c.db), await _numbers(a.db));
+    // No backup holds a password, or which login is the training one.
+    final noBackup = RegExp(r'^users\.(cloud_pw_|is_demo)');
+    expect([
+      for (final d in await shopDifferences(a, c))
+        if (!noBackup.hasMatch(d)) d,
+    ], isEmpty);
+    expect(await c.db.query('salesman_item_costs'), isNotEmpty);
+
+    // Once more while A goes on selling.
+    var selling = true;
+    final sales = () async {
+      for (var i = 0; selling && i < 40; i++) {
+        await _sell(a.db, 'busy-$i', 1);
+        await a.sync();
+      }
+    }();
+    final parts = await WebBackup(
+      api,
+      pause: const Duration(milliseconds: 50),
+    ).read().whenComplete(() => selling = false);
+    await sales;
+    final d = await _restored(parts, a);
+    final stock = await d.db.rawQuery('''
+      SELECT (SELECT COUNT(*) FROM sales WHERE id LIKE 'busy-%') AS sales,
+        (SELECT COUNT(*) FROM sale_payments WHERE sale_id LIKE 'busy-%') AS paid,
+        (SELECT COUNT(*) FROM stock_movements WHERE sale_id LIKE 'busy-%') AS moves
+    ''');
+    expect(stock.single['paid'], stock.single['sales']);
+    expect(stock.single['moves'], stock.single['sales']);
+    expect((await _numbers(d.db))['reconciles'], isTrue);
   },
       skip: info == null ? 'needs two_devices/run.sh' : false,
       timeout: const Timeout(Duration(minutes: 2)));
+}
+
+/// An empty device that brought back the file of a browser. Its owner has
+/// another id than the owner in the file.
+Future<LocalDevice> _restored(List<String> parts, LocalDevice like) async {
+  final text = parts.join();
+  for (final secret in ['pw_hash', 'pw_salt', 'license', 'activation', 'grant']) {
+    expect(text, isNot(contains(secret)));
+  }
+  final dir = await Directory.systemTemp.createTemp('web_backup_proof');
+  addTearDown(() => dir.delete(recursive: true));
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => dir.path,
+      );
+  final file = File('${dir.path}/web.json')..writeAsStringSync(text);
+  final db = await LocalDatabase.openAt('${dir.path}/shop.db');
+  addTearDown(db.close);
+  await db.insert('users', {
+    'id': 'someone-else',
+    'username': '0911999999',
+    'password_hash': 'x',
+    'salt': 'y',
+    'role': 'OWNER',
+    'created_at': DateTime.now().toIso8601String(),
+  });
+  await DataImporter.importFromJson(
+    db,
+    file.path,
+    requestingUserId: 'someone-else',
+  );
+  expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  return LocalDevice(db, like.service, like.outbox, like.grants);
 }
 
 /// What the screens show on [db].

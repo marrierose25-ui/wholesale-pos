@@ -235,11 +235,14 @@ name. **demo** is for practice; its sales do not count.
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password
   from the owner. A backup from a newer version of the app is refused.
+  On the web you can save a backup, not bring one back: a phone or PC does that,
+  with the same file. A backup saved on the web has no suppliers, no Warehouse
+  customer list and no settings of a device.
 - **Add items and customers** (owner): puts the items, stores, stock, customers
   and faktur cities of a backup file **into** the shop and sends them to all
   devices. Nothing is replaced, and what the shop has already (same item name,
   same customer name and phone) is skipped. Photos, users and sales are not
-  taken. Do it on one device only, not on the web.
+  taken. Do it on one device only.
 - **Google Drive backup** (owner): one file with the whole shop, updated every
   day. For the shop as it was some days ago, open Google Drive on a computer,
   right click on the file and choose **Manage versions**; Google keeps them for
@@ -262,5 +265,3 @@ writes one row for the whole file.
 | Activation is refused on a device that worked before | The owner deactivated it, and can bring it back in **My devices** on another device. |
 | "This database belongs to a newer version" | Install the newest app. Nothing is lost. |
 | A number looks different on another device | Press **↻** on both. |
-
-A restored device equals a device that got the shop by sync: suppliers, purchase orders, receipts, the Warehouse customer list and this device's own settings are not included.

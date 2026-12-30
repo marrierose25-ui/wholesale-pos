@@ -9,6 +9,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/backend/app_backend.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/save_text_file.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
 import 'add_from_backup.dart';
@@ -16,6 +17,7 @@ import 'banks_section.dart';
 import 'devices_screen.dart';
 import 'drive_backup_tile_web.dart' if (dart.library.io) 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
+import 'web_backup.dart';
 import 'local_data_ops_provider.dart';
 
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -49,6 +51,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isExporting = false;
+  int _rowsRead = 0;
   bool _isImporting = false;
   bool _isAdding = false;
   bool _rememberLogin = true;
@@ -219,8 +222,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!value) await widget.backend.session.clear();
   }
 
+  /// The browser downloads the file. It wants a press for that, and reading a
+  /// big shop takes longer than a press counts.
+  Future<void> _saveWebBackup() async {
+    setState(() {
+      _isExporting = true;
+      _rowsRead = 0;
+    });
+    try {
+      final parts = await WebBackup(widget.backend.cloudApi!).read(
+        onProgress: (rows) {
+          if (mounted) setState(() => _rowsRead = rows);
+        },
+      );
+      if (!mounted) return;
+      final save = await confirmAction(
+        context,
+        title: 'The backup is ready',
+        message:
+            'The file holds all sales and customers, so store it securely. '
+            'To bring it back, use a phone or PC.',
+        confirmLabel: 'Save',
+      );
+      if (!save) return;
+      final time = DateTime.now()
+          .toIso8601String()
+          .split('.')
+          .first
+          .replaceAll(':', '-');
+      await saveTextFile(parts, 'wholesale_pos_backup_$time.json');
+    } catch (e) {
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Backup not saved',
+        detail: friendlyError(e),
+      );
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
   Future<void> _exportData() async {
-    if (!_supportsLocalDataOps) return;
+    if (!_supportsLocalDataOps) return _saveWebBackup();
     setState(() => _isExporting = true);
     try {
       final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
@@ -374,7 +419,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    final api = widget.backend.cloudApi as CloudApiClient?;
+    final api = widget.backend.cloudApi;
     if (api == null) return;
     await Navigator.push<void>(
       context,
@@ -816,16 +861,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const Divider(height: 1, indent: 56),
               ],
-              if (_supportsLocalDataOps) ...[
               ListTile(
                 leading: Icon(
                   CupertinoIcons.square_arrow_down,
                   color: AppDesign.accent,
                 ),
                 title: const Text('Export Data (Backup)'),
-                subtitle: const Text(
-                  'Owner only. The file holds all sales and customers, so '
-                  'store it securely.',
+                subtitle: Text(
+                  _isExporting && !_supportsLocalDataOps
+                      ? 'Reading… $_rowsRead rows'
+                      : 'Owner only. The file holds all sales and customers, '
+                            'so store it securely.',
                 ),
                 trailing: _isExporting
                     ? const SizedBox(
@@ -836,8 +882,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : const Icon(CupertinoIcons.chevron_right),
                 onTap: _isExporting ? null : _exportData,
               ),
-                const Divider(height: 1, indent: 56),
-              ],
+              const Divider(height: 1, indent: 56),
               ListTile(
                 key: const Key('settings_add_from_file'),
                 leading: Icon(

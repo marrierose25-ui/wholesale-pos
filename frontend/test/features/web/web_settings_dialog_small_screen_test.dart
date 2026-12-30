@@ -4,7 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:wholesale_pos_app/core/backend/app_backend.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/backend/web_settings_screen.dart';
+import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
 
 // The browser/PWA Settings screen's Change Password window is three stacked
 // password fields. On the smallest phone with the keyboard open it must scroll
@@ -50,7 +50,7 @@ void main() {
                     .copyWith(textScaler: TextScaler.linear(textScale)),
                 child: child!,
               ),
-              home: WebSettingsScreen(
+              home: SettingsScreen(
                 backend: _FakeBackend(),
                 currentUser: owner,
                 onLogout: () {},
@@ -118,8 +118,6 @@ class _FakeBackend extends AppBackend {
   @override
   ShiftRepository get shifts => _StubShifts();
   @override
-
-  @override
   SessionStore get session => _session;
   @override
   String get deviceId => 'test-device';
@@ -130,7 +128,6 @@ class _FakeBackend extends AppBackend {
   Future<void> setSetting(String key, String value) async {
     _settings[key] = value;
   }
-
 }
 
 class _StubRepository implements ProductRepository {

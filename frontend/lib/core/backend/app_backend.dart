@@ -3,6 +3,9 @@ import 'package:flutter/widgets.dart';
 import 'package:pos_contracts/pos_contracts.dart' as pos_contracts;
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
+
+import 'settings_extras.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
 /// `Database`.
@@ -15,11 +18,9 @@ import 'package:pos_core/inventory.dart';
 ///
 /// The whole point is that the shared shell in `app_shell.dart` depends ONLY on
 /// this abstract type, so the browser compile graph never pulls in the
-/// `dart:io`-coupled pieces (`SettingsScreen`'s backup/restore + device
-/// management) — those live behind [settingsScreen] and [buildActivationGate],
+/// `dart:io`-coupled pieces — those live behind [settingsExtras] and
+/// [buildActivationGate],
 /// supplied per platform.
-import 'settings_extras.dart';
-
 abstract class AppBackend extends pos_contracts.AppBackend {
   /// Alias for the contract's settings key so shell call sites can keep using
   /// `AppBackend.themeSettingKey` (statics are not inherited).
@@ -81,7 +82,7 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   dynamic get driveBackup => null;
 
   /// Cloud API client for web (null on native).
-  dynamic get cloudApi => null;
+  CloudApiClient? get cloudApi => null;
 
   /// Settings sections that only a phone or PC has. The web has none.
   SettingsExtras? settingsExtras(User user, {required VoidCallback onLogout}) => null;
