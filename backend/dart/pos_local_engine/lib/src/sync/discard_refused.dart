@@ -4,7 +4,6 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
-import 'package:pos_core/pos_core.dart';
 
 import 'stock_projection.dart';
 import 'sync_pull_applier.dart';
