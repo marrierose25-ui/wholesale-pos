@@ -909,6 +909,19 @@ SELECT pg_temp.expect_true('sync: same cancel message twice is one row',
   (SELECT count(*) = 1 FROM public.bulk_order_cancels
     WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1'));
 
+-- A different device's rejected cancellation must not enter refund history.
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-refused',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-refused', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-refused', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: refused cancellation is absent from history',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-refused') LIKE 'REJECTED:%'
+  AND NOT EXISTS (SELECT 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-refused'));
+
 SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-deferred',
   jsonb_build_object('bulk_order_cancel', jsonb_build_object(
     'id', 'bo-cancel-deferred', 'order_id', 'not-here', 'line_id', 'bo-sl1',
