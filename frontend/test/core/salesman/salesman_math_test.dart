@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/salesman.dart';
 
 void main() {
+  test('book rows attach returns to their own sales', () {
+    final now = DateTime(2026, 12, 30).toIso8601String();
+    final book = SalesmanBook.fromRows({
+      'sales': [
+        for (final id in ['s1', 's2'])
+          {'id': id, 'item_id': 'i', 'customer_id': 'c', 'sale_no': 1,
+           'quantity_milliunits': 10000, 'unit_price_minor_units': 10000, 'created_at': now},
+      ],
+      'returns': [
+        {'id': 'r', 'sale_id': 's2', 'quantity_milliunits': 3000,
+         'cash_minor_units': 30000, 'bank_minor_units': 0, 'reason': 'Return',
+         'created_by': 'u', 'created_at': now},
+      ],
+    });
+    expect(book.sale('s1').returnedMilliunits, 0);
+    expect(book.sale('s2').returnedMilliunits, 3000);
+    expect(book.sale('s2').remaining, 100000);
+  });
+
   test('undone payments do not count or wait for approval', () {
     final now = DateTime(2026, 12, 30);
     for (final status in ['APPROVED', 'PENDING', 'REJECTED']) {
