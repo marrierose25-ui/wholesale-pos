@@ -1663,12 +1663,6 @@ class _BusyShop {
             ...p.packUnits.skip(1),
           ]
         : null;
-    // With a till offline the server refuses its sales of the old size; that
-    // case is a question for the owner, not part of this run.
-    if (packs != null) {
-      await _everybodySyncs();
-      t.signIn(t.user);
-    }
     try {
     await t.app.products.update(
       p.copyWith(
@@ -1685,7 +1679,6 @@ class _BusyShop {
       if (!e.message.contains('open stocktake')) rethrow;
       return null;
     }
-    if (packs != null) await _everybodySyncs();
     return p.id;
   }
 

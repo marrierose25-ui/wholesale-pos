@@ -1385,6 +1385,19 @@ DO $do$ BEGIN
         PERFORM public.pos_log_customer(p_customer, v_actor_id, v_audit_old,
           (SELECT to_jsonb(cu) FROM public.pos_customers cu
             WHERE cu.customer_id = p_customer AND cu.id = rec.entity_id));$new$);
+  -- A sale a till made before it heard of a carton size change is kept at the
+  -- size it was sold with. The web, which is always online, is still refused.
+  PERFORM public.pos_patch_function('public.pos_create_sale_unchecked(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text)',
+    $old$      IF v_factors IS NOT NULL
+         AND NOT (v_factor = ANY(v_factors)) THEN$old$,
+    $new$      IF v_factors IS NOT NULL
+         AND NOT (v_factor = ANY(v_factors))
+         AND NOT (v_factor > 0 AND COALESCE(
+           pg_catalog.current_setting('pos.synced_sale', true), '') = '1') THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        v_sale_result := public.pos_create_sale($old$,
+    $new$        PERFORM pg_catalog.set_config('pos.synced_sale', '1', true);
+        v_sale_result := public.pos_create_sale($new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 

@@ -124,6 +124,10 @@ a higher `undone_qty` never takes a give back.
 - **Average cost** is the server's. A device never sends it.
 - A void or a return brings goods back at the cost they left with.
 
+A sale a till made before it heard of a carton size change is kept at the size
+it was sold with; the web, which is always online, refuses a size the item no
+longer has.
+
 ## Faktur
 
 `bulk_order_cancels` records the lines of each refund group. A cancel row
