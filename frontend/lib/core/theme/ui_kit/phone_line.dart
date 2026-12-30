@@ -20,6 +20,9 @@ class PhoneLine extends StatefulWidget {
   /// [warning] is set).
   final String stock;
   final String? warning;
+
+  /// Red text on a line of its own, under the detail.
+  final String? note;
   final Color? color;
 
   /// Null when the product has only one unit.
@@ -39,6 +42,7 @@ class PhoneLine extends StatefulWidget {
     this.totalKey,
     this.stock = '',
     this.warning,
+    this.note,
     this.color,
     this.unit,
     this.qty,
@@ -146,6 +150,13 @@ class _PhoneLineState extends State<PhoneLine> {
     subColor: widget.warning == null
         ? null
         : widget.color ?? AppDesign.amountAmber,
+    chips: [
+      if (widget.note != null)
+        Text(
+          widget.note!,
+          style: AppDesign.body(color: AppDesign.amountRed, fontSize: 12.5),
+        ),
+    ],
     value: widget.total,
     valueKey: widget.totalKey,
     trailing: widget.trailing,

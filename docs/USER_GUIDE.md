@@ -68,7 +68,8 @@ For big orders that are paid over time.
    customer's **⋮** (Faktur > city): new fakturs of that customer then have it,
    until it is turned off there.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
-   not taken can be sent to **ቀሪ እቃ**.
+   not taken can be sent to **ቀሪ እቃ**. The faktur then says in red under each
+   item how many went there, like "4 sent to ቀሪ እቃ".
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
