@@ -163,6 +163,9 @@ void main() {
         reason:
             'the way back to the main pages from: '
             '${seen()}'
+            ' (window ${tester.view.physicalSize}, '
+            '${WidgetsBinding.instance.lifecycleState}, '
+            'presses blocked: ${TapGuard.blocked})'
             ' after ${trail.skip(max(0, trail.length - 12)).join(' > ')}',
       );
     }
