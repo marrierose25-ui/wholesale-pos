@@ -42,9 +42,12 @@ abstract class SyncOutboxRepository {
   /// next drain re-sends them (e.g. after the cause was fixed).
   Future<void> retryQuarantined(List<String> ids);
 
-  /// Operator action: permanently discards quarantined entries. This is the
-  /// ONLY way a quarantined row leaves the store — deliberate, never automatic.
-  Future<int> discardQuarantined(List<String> ids);
+  /// Whether refused entry [id] can be thrown away, with the question to ask
+  /// or the reason it cannot.
+  Future<DiscardPreview> previewDiscard(String id);
+
+  /// Throws refused entries away, taking back what they did. Owner only.
+  Future<int> discardQuarantined(List<String> ids, {required String userId});
 
   /// Removes already-synced rows, returning how many were deleted. Only ever
   /// deletes rows with a non-null synced_at; quarantined rows are untouched.
@@ -62,4 +65,13 @@ class SyncDeferralSummary {
   const SyncDeferralSummary({this.count = 0, this.topReason});
 
   static const SyncDeferralSummary none = SyncDeferralSummary();
+}
+
+/// The answer of [SyncOutboxRepository.previewDiscard].
+class DiscardPreview {
+  const DiscardPreview.allowed(this.message) : canDiscard = true;
+  const DiscardPreview.refused(this.message) : canDiscard = false;
+
+  final bool canDiscard;
+  final String message;
 }

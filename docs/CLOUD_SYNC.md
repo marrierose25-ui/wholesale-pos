@@ -32,6 +32,12 @@ the line "No internet. Numbers may be old or missing." stands over it.
   to the refused list in Settings > Cloud Sync, with the reason, to try again or
   throw away), anything else (stays and is sent again; a row that must wait is
   tried after 2, 4, 8 … at most 60 minutes).
+- **Throwing away** (owner only, `sync/discard_refused.dart`). The device ends
+  up like one that never made the change, or the entry stays. A new sale is
+  removed whole. An edit, hand-over, stock operation and the like were already
+  taken back when refused. A record (item, customer, store, worker) only if the
+  cloud has an older copy, remembered in `settings` as `sent:<type>:<id>`.
+  Everything else can not be thrown away.
 - **Pull.** Each table keeps its own place (`sync_cursor.<table>`), saved only
   after its page is written. Tables come parents first. A row whose parent has
   not arrived stops its page and is asked for again; after 20 tries it is passed

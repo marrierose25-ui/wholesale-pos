@@ -207,7 +207,11 @@ name. **demo** is for practice; its sales do not count.
 ## Settings
 
 - **Cloud Sync:** when it last ran and what still waits. A refused record is
-  listed with its reason; try it again or throw it away.
+  listed with its reason; try it again. The owner can also throw it away when
+  it can be taken back completely: a new sale then goes with its edits and
+  Warehouse lists, its goods return to stock and its money leaves the Register.
+  New fakturs, shifts, purchases, payments and Salesman records can not be
+  thrown away: fix the cause and press Retry.
 - **My devices** (owner): deactivate a lost phone here.
 - **Shop details** (owner): the name, phone, address, TIN and logo on prints.
 - **Banks** (owner): the banks you are paid through. Every bank payment and

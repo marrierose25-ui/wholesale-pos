@@ -521,8 +521,10 @@ class SyncService {
     );
   }
 
-  Future<int> discardQuarantined(List<String> ids) =>
-      _outbox.discardQuarantined(ids);
+  Future<DiscardPreview> previewDiscard(String id) => _outbox.previewDiscard(id);
+
+  Future<int> discardQuarantined(List<String> ids, {required String userId}) =>
+      _outbox.discardQuarantined(ids, userId: userId);
 
   Future<SyncDeferralSummary> _deferralSafely() async {
     try {

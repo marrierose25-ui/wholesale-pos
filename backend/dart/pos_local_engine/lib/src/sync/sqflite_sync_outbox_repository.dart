@@ -2,6 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../repositories/feature_gate.dart';
+import 'discard_refused.dart';
 import 'stock_projection.dart';
 import 'sync_pull_applier.dart';
 
@@ -140,6 +142,13 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
       });
     }
     final placeholders = List.filled(ids.length, '?').join(',');
+    // Remembered after the entry is pruned (see discard_refused.dart).
+    await _db.rawInsert(
+      "INSERT OR IGNORE INTO settings (key, value) "
+      "SELECT 'sent:' || entity_type || ':' || entity_id, '1' "
+      'FROM sync_outbox WHERE id IN ($placeholders)',
+      ids,
+    );
     await _db.update(
       'sync_outbox',
       {'synced_at': DateTime.now().toIso8601String()},
@@ -282,15 +291,38 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   }
 
   @override
-  Future<int> discardQuarantined(List<String> ids) async {
-    if (ids.isEmpty) return 0;
-    final placeholders = List.filled(ids.length, '?').join(',');
-    return _db.delete(
+  Future<DiscardPreview> previewDiscard(String id) async {
+    final rows = await _db.query(
       'sync_outbox',
-      where: "id IN ($placeholders) AND status = 'quarantined'",
-      whereArgs: ids,
+      where: "id = ? AND status = 'quarantined'",
+      whereArgs: [id],
     );
+    if (rows.isEmpty) return const DiscardPreview.refused('Already gone.');
+    return previewRefused(_db, rows.single);
   }
+
+  @override
+  Future<int> discardQuarantined(
+    List<String> ids, {
+    required String userId,
+  }) => _db.transaction((txn) async {
+    await requireOwner(txn, userId);
+    var thrown = 0;
+    for (final id in ids) {
+      // Read one at a time: a sale takes its own entries with it.
+      final rows = await txn.query(
+        'sync_outbox',
+        where: "id = ? AND status = 'quarantined'",
+        whereArgs: [id],
+      );
+      if (rows.isEmpty) continue;
+      final preview = await previewRefused(txn, rows.single);
+      if (!preview.canDiscard) throw Exception(preview.message);
+      await discardRefused(txn, rows.single, userId);
+      thrown++;
+    }
+    return thrown;
+  });
 
   /// Removes already-synced rows to keep the queue from growing forever.
   /// Only ever deletes rows with a non-null synced_at — quarantined business

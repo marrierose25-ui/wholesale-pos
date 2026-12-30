@@ -10,6 +10,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import '../repositories/sqflite_salesman_repository.dart';
 import '../repositories/sqflite_sale_repository.dart';
 import 'pending_owner_actions.dart';
+import 'discard_refused.dart';
 import 'stock_projection.dart';
 
 /// Where a page stopped because a child row's parent has not landed yet.
@@ -365,6 +366,7 @@ class SyncPullApplier {
         skipped = 0;
 
     await db.transaction((txn) async {
+      await _rememberOnCloud(txn, page);
       users = await _applyUsers(txn, page.changes['users'] ?? const []);
       // Master data lands before anything that points at it: a pulled
       // collection names a person, and a person the owner created in the
@@ -2311,6 +2313,36 @@ class SyncPullApplier {
           await txn.delete('picklist_items', where: 'id = ?', whereArgs: [id]);
         }
     }
+  }
+
+  /// What the cloud sent is on the cloud, which a refused change to it needs
+  /// to know (see discard_refused.dart).
+  Future<void> _rememberOnCloud(Transaction txn, SyncPullResult page) async {
+    final batch = txn.batch();
+    for (final MapEntry(key: table, value: type) in const {
+      'sales': SyncEntities.sale,
+      'products': SyncEntities.product,
+      'product_images': SyncEntities.productImage,
+      'product_categories': SyncEntities.productCategory,
+      'pos_customers': SyncEntities.posCustomer,
+      'stores': SyncEntities.store,
+      'store_inventory': SyncEntities.storeInventory,
+      'users': SyncEntities.user,
+      'shop_profile': SyncEntities.shopProfile,
+      'suppliers': SyncEntities.supplier,
+      'picklists': SyncEntities.picklist,
+      'bulk_customers': SyncEntities.bulkCustomer,
+      'bulk_customer_prices': SyncEntities.bulkCustomerPrice,
+      'faktur_cities': SyncEntities.fakturCity,
+    }.entries) {
+      for (final row in page.changes[table] ?? const []) {
+        batch.insert('settings', {
+          'key': onCloudKey(type, row['id'] ?? row['product_id']),
+          'value': '1',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await batch.commit(noResult: true);
   }
 
   /// The ledger has a guard against deleting; it is put back at once.
