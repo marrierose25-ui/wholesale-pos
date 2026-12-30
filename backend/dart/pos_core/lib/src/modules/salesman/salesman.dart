@@ -90,8 +90,8 @@ class SalesmanPayment {
   });
 
   /// Only these are money received.
-  bool get counts => status == null || status == 'APPROVED';
-  bool get isWaiting => status == 'PENDING';
+  bool get counts => undoneAt == null && (status == null || status == 'APPROVED');
+  bool get isWaiting => undoneAt == null && status == 'PENDING';
 
   factory SalesmanPayment.fromMap(Map<String, Object?> m) => SalesmanPayment(
     id: m['id'] as String? ?? '',

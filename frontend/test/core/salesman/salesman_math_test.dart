@@ -2,6 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/salesman.dart';
 
 void main() {
+  test('undone payments do not count or wait for approval', () {
+    final now = DateTime(2026, 12, 30);
+    for (final status in ['APPROVED', 'PENDING', 'REJECTED']) {
+      final payment = SalesmanPayment(saleId: 's', method: 'CASH',
+        amountMinorUnits: 60000, createdAt: now, status: status, undoneAt: now);
+      expect(payment.counts, isFalse);
+      expect(payment.isWaiting, isFalse);
+    }
+  });
+
   test('received totals deduct refunds by payment method', () {
     final now = DateTime(2026, 12, 30);
     final book = SalesmanBook(sales: [
