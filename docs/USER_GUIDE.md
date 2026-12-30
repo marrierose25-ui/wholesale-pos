@@ -233,6 +233,12 @@ name. **demo** is for practice; its sales do not count.
   about 30 days. Connect Drive on one device only: every device that is
   connected has its own file.
 
+The **Audit log** says who changed an item's name, code, selling price, discount
+or workers' price, who added, removed or brought back an item, and who added,
+changed or removed a customer, with the old and new value. A bought price change
+is a row of its own, shown only to people who may see costs. **Add from backup**
+writes one row for the whole file.
+
 ## When something is wrong
 
 | What you see | What to do |

@@ -45,4 +45,5 @@ export 'src/licensing/device_fingerprint.dart';
 export 'src/licensing/license_validator.dart';
 export 'src/utils/data_exporter.dart';
 export 'src/utils/data_importer.dart';
+export 'src/repositories/audit_changes.dart';
 export 'src/repositories/feature_gate.dart';

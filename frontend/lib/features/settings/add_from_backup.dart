@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/backend/app_backend.dart';
+import 'settings_screen.dart' show LocalDataOpsProvider;
 
 /// Adds the items, their stores and stock, the customers and the faktur cities
 /// of a backup file to this shop. Unlike a restore it replaces nothing, and
@@ -14,6 +15,27 @@ import '../../core/backend/app_backend.dart';
 /// What the shop has already is left as it is, so the same file can be used
 /// again after it stopped half way.
 Future<({int items, int customers})> addFromBackup(
+  AppBackend backend,
+  List<int> bytes, {
+  required int schemaVersion,
+  required String userId,
+}) {
+  Future<({int items, int customers})> add() => _add(
+    backend,
+    bytes,
+    schemaVersion: schemaVersion,
+    userId: userId,
+  );
+  // A till writes one audit row for the whole file.
+  return backend is LocalDataOpsProvider
+      ? (backend as LocalDataOpsProvider).localDataOps.importFromFile(
+          userId,
+          add,
+        )
+      : add();
+}
+
+Future<({int items, int customers})> _add(
   AppBackend backend,
   List<int> bytes, {
   required int schemaVersion,

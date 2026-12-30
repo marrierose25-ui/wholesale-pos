@@ -1271,6 +1271,121 @@ DO $do$ BEGIN
 
   ELSIF p_action = 'cancel_salesman_sale' THEN$new$);
 END $do$;
+-- Who changed prices, items and customers. The same words the device writes
+-- (audit_changes.dart). The same message twice changes nothing, so logs once.
+CREATE FUNCTION public.pos_audit_money(p text) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
+  SELECT COALESCE(to_char(p::numeric / 100, 'FM999,999,999,999,990.00'), 'none') $$;
+
+CREATE FUNCTION public.pos_audit_write(p_customer uuid, p_actor text, p_action text, p_details text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $$
+  INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details)
+  SELECT gen_random_uuid()::text, p_customer, p_actor, p_action, p_details
+  WHERE p_actor IS NOT NULL $$;
+
+CREATE FUNCTION public.pos_log_product(p_customer uuid, p_actor text, p_old jsonb, p_new jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_name text := p_new->>'name';
+  v_was bigint := COALESCE((p_old->>'bought_price_minor_units')::bigint, 0);
+  v_now bigint := COALESCE((p_new->>'bought_price_minor_units')::bigint, 0);
+  v_live_was boolean := COALESCE(p_old->>'is_active', '1') <> '0' AND p_old->>'deleted_at' IS NULL;
+  v_live boolean := COALESCE(p_new->>'is_active', '1') <> '0' AND p_new->>'deleted_at' IS NULL;
+  v_changes text;
+BEGIN
+  IF p_new IS NULL THEN RETURN; END IF;
+  IF p_old IS NULL THEN
+    PERFORM public.pos_audit_write(p_customer, p_actor, 'PRODUCT_CREATED',
+      v_name || ': added, selling price ' || public.pos_audit_money(p_new->>'selling_price_minor_units') || ' Br');
+  ELSE
+    SELECT string_agg(f.label || ' ' || CASE WHEN f.money
+        THEN public.pos_audit_money(p_old->>f.col) || ' to ' || public.pos_audit_money(p_new->>f.col) || ' Br'
+        ELSE COALESCE(NULLIF(btrim(p_old->>f.col), ''), 'none') || ' to ' || COALESCE(NULLIF(btrim(p_new->>f.col), ''), 'none')
+      END, ', ' ORDER BY f.n)
+    INTO v_changes
+    FROM (VALUES (1, 'name', 'name', false), (2, 'code', 'code', false),
+      (3, 'selling_price_minor_units', 'selling price', true),
+      (4, 'discount_price_minor_units', 'discount', true),
+      (5, 'workers_price_minor_units', 'workers'' price', true)) AS f(n, col, label, money)
+    WHERE p_old->>f.col IS DISTINCT FROM p_new->>f.col;
+    IF v_changes IS NOT NULL THEN
+      PERFORM public.pos_audit_write(p_customer, p_actor, 'PRODUCT_UPDATED', v_name || ': ' || v_changes);
+    END IF;
+    IF v_live <> v_live_was THEN
+      PERFORM public.pos_audit_write(p_customer, p_actor,
+        CASE WHEN v_live THEN 'PRODUCT_RESTORED' ELSE 'PRODUCT_DELETED' END,
+        v_name || CASE WHEN v_live THEN ': brought back' ELSE ': removed' END);
+    END IF;
+  END IF;
+  IF v_now <> v_was THEN
+    PERFORM public.pos_audit_write(p_customer, p_actor, 'PRODUCT_COST_CHANGED',
+      v_name || ': bought price ' || public.pos_audit_money(v_was::text) || ' to ' || public.pos_audit_money(v_now::text) || ' Br');
+  END IF;
+END $$;
+
+CREATE FUNCTION public.pos_log_customer(p_customer uuid, p_actor text, p_old jsonb, p_new jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_name text := p_new->>'name';
+  v_changes text;
+BEGIN
+  IF p_new IS NULL THEN RETURN; END IF;
+  IF p_old IS NULL THEN
+    PERFORM public.pos_audit_write(p_customer, p_actor, 'CUSTOMER_CREATED', v_name || ': added');
+  ELSIF p_old->>'deleted_at' IS NULL AND p_new->>'deleted_at' IS NOT NULL THEN
+    PERFORM public.pos_audit_write(p_customer, p_actor, 'CUSTOMER_DELETED', v_name || ': removed');
+  ELSE
+    SELECT string_agg(f.col || ' ' || COALESCE(NULLIF(btrim(p_old->>f.col), ''), 'none')
+        || ' to ' || COALESCE(NULLIF(btrim(p_new->>f.col), ''), 'none'), ', ' ORDER BY f.n)
+    INTO v_changes
+    FROM (VALUES (1, 'name'), (2, 'phone'), (3, 'notes')) AS f(n, col)
+    WHERE COALESCE(btrim(p_old->>f.col), '') IS DISTINCT FROM COALESCE(btrim(p_new->>f.col), '');
+    IF v_changes IS NOT NULL THEN
+      PERFORM public.pos_audit_write(p_customer, p_actor, 'CUSTOMER_UPDATED', v_name || ': ' || v_changes);
+    END IF;
+  END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION public.pos_audit_money(text), public.pos_audit_write(uuid,text,text,text),
+  public.pos_log_product(uuid,text,jsonb,jsonb), public.pos_log_customer(uuid,text,jsonb,jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_audit_money(text), public.pos_audit_write(uuid,text,text,text),
+  public.pos_log_product(uuid,text,jsonb,jsonb), public.pos_log_customer(uuid,text,jsonb,jsonb)
+  TO service_role;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$  v_actor_id       text;$old$,
+    $new$  v_actor_id       text;
+  v_audit_old      jsonb;$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        INSERT INTO public.pos_products (
+          id, customer_id, name, code, category, unit,$old$,
+    $new$        v_audit_old := (SELECT to_jsonb(p) FROM public.pos_products p
+          WHERE p.customer_id = p_customer AND p.id = rec.entity_id);
+        INSERT INTO public.pos_products (
+          id, customer_id, name, code, category, unit,$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        WHERE public.pos_products.updated_at IS NULL
+           OR public.pos_products.updated_at < EXCLUDED.updated_at;$old$,
+    $new$        WHERE public.pos_products.updated_at IS NULL
+           OR public.pos_products.updated_at < EXCLUDED.updated_at;
+        PERFORM public.pos_log_product(p_customer, v_actor_id, v_audit_old,
+          (SELECT to_jsonb(p) FROM public.pos_products p
+            WHERE p.customer_id = p_customer AND p.id = rec.entity_id));$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        INSERT INTO public.pos_customers
+          (customer_id, id, name, phone, notes, created_at, updated_at, deleted_at)$old$,
+    $new$        v_audit_old := (SELECT to_jsonb(cu) FROM public.pos_customers cu
+          WHERE cu.customer_id = p_customer AND cu.id = rec.entity_id);
+        INSERT INTO public.pos_customers
+          (customer_id, id, name, phone, notes, created_at, updated_at, deleted_at)$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$           OR EXCLUDED.updated_at > public.pos_customers.updated_at;$old$,
+    $new$           OR EXCLUDED.updated_at > public.pos_customers.updated_at;
+        PERFORM public.pos_log_customer(p_customer, v_actor_id, v_audit_old,
+          (SELECT to_jsonb(cu) FROM public.pos_customers cu
+            WHERE cu.customer_id = p_customer AND cu.id = rec.entity_id));$new$);
+END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 CREATE FUNCTION public.pos_undo_give_picklist_item(

@@ -48,6 +48,7 @@ _AuditCategory _categoryFor(String action) {
       action.startsWith('BULK_ORDER') ||
       action.startsWith('BULK_CUSTOMER') ||
       action.startsWith('FAKTUR_') ||
+      action.startsWith('CUSTOMER_') ||
       action.startsWith('PICKUP') ||
       action == 'VOIDED_SALE_PICKLIST_RETURN') {
     return _AuditCategory.sales;
@@ -56,6 +57,7 @@ _AuditCategory _categoryFor(String action) {
       action.startsWith('DIRECT_PURCHASE') ||
       action.startsWith('PURCHASE') ||
       action.startsWith('PRODUCT') ||
+      action.startsWith('IMPORT_') ||
       action.startsWith('PO_') ||
       action.startsWith('SUPPLIER_') ||
       action.startsWith('PICKLIST')) {
@@ -413,6 +415,8 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   if (a.startsWith('PICKUP') || a.startsWith('COLLECT')) {
     return ('ቀሪ እቃ', StatusTone.blue);
   }
+  if (a.startsWith('CUSTOMER_')) return ('CUSTOMER', StatusTone.blue);
+  if (a.startsWith('IMPORT_')) return ('STOCK', StatusTone.grey);
   if (a.startsWith('CASH_')) {
     final debit = a.contains('OUT') || a.contains('DEBIT') ||
         a.contains('WITHDRAW');

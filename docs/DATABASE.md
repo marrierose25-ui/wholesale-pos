@@ -57,6 +57,11 @@ next to it.
 | Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_returns`, `salesman_adjustments` | Apart from the shop's stock and reports; its cash goes into the drawer. A worker's payment is `PENDING` until the owner decides; `status` is empty on the owner's own, and the owner can undo one (`undone_at`). Goods that come back are `salesman_returns` rows; a cancel says how the money went back in `refund_*`. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
 | Sync | `sync_outbox` | See [CLOUD_SYNC.md](CLOUD_SYNC.md). |
 
+**Who changed it:** `pos_audit_logs` is not synced. A device writes its own rows
+(`audit_changes.dart`); the server writes its own when the change arrives by sync
+or from the web (`pos_log_product`, `pos_log_customer`, same words). They compare
+the row before and after, so the same message twice logs once.
+
 ## Drawer money
 
 One list of money moves makes every drawer number: the day list, the shift

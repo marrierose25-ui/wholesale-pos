@@ -105,6 +105,15 @@ void main() {
 
   test('adds what is missing, keeps the rest and queues it for the others', () async {
     expect(await add(), (items: 2, customers: 2));
+    // One row for the whole import, not one for each thing.
+    final log = await db.query(
+      'audit_logs',
+      where: "action LIKE 'IMPORT%' OR action LIKE 'PRODUCT%' OR action LIKE 'CUSTOMER%'",
+    );
+    printOnFailure('$log');
+    expect(log.single['action'], 'IMPORT_DONE');
+    expect(log.single['user_id'], 'u-owner');
+    expect(log.single['details'], 'Added 2 items and 2 customers from a file.');
 
     final products = {
       for (final p in await backend.products.getAllActive()) p.id: p,

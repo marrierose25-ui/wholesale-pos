@@ -210,11 +210,19 @@ class SqfliteReportingRepository implements ReportingRepository {
     int limit = 500,
   }) async {
     await requireFeature(_db, userId, feature: 'audit');
+    // A bought price is shown only to people who may see costs.
+    var costs = true;
+    try {
+      await requireFeature(_db, userId, feature: 'cost_profit');
+    } catch (_) {
+      costs = false;
+    }
     return _db.rawQuery(
       '''
       SELECT audit_logs.action, audit_logs.details, audit_logs.created_at, users.username
       FROM audit_logs
       LEFT JOIN users ON audit_logs.user_id = users.id
+      ${costs ? '' : "WHERE audit_logs.action <> 'PRODUCT_COST_CHANGED'"}
       ORDER BY audit_logs.created_at DESC
       LIMIT ?
       ''',

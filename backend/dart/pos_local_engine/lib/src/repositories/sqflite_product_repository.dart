@@ -10,6 +10,7 @@ import 'package:pos_core/inventory.dart';
 
 import 'sqflite_inventory_repository.dart';
 import 'stock_posting.dart';
+import 'audit_changes.dart';
 
 class SqfliteProductRepository implements ProductRepository {
   final Database _db;
@@ -24,6 +25,7 @@ class SqfliteProductRepository implements ProductRepository {
       await _ensureNameIsUnique(txn, product.name, excludeId: null);
       await ensureProductCategory(txn, product.category);
       await txn.insert('products', product.toMap());
+      await AuditChanges.product(txn, null, product.toMap());
       await _enqueue(txn, product.id);
     });
   }
@@ -35,6 +37,7 @@ class SqfliteProductRepository implements ProductRepository {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
       await ensureProductCategory(txn, product.category);
+      final before = await _row(txn, product.id);
       await _rescaleStockForUnitChainChange(txn, product, actorUserId);
       // avg_cost_mm is derived state owned by the posting paths and the
       // server — a catalogue edit must never restate it.
@@ -44,6 +47,14 @@ class SqfliteProductRepository implements ProductRepository {
         where: 'id = ?',
         whereArgs: [product.id],
       );
+      if (before != null) {
+        await AuditChanges.product(
+          txn,
+          before,
+          (await _row(txn, product.id))!,
+          userId: actorUserId,
+        );
+      }
       await _enqueue(txn, product.id);
     });
   }
@@ -276,30 +287,43 @@ class SqfliteProductRepository implements ProductRepository {
   }
 
   @override
-  Future<void> deactivate(String id) async {
-    await _db.transaction((txn) async {
-      await txn.update(
-        'products',
-        {'is_active': 0, 'updated_at': DateTime.now().toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-      await _enqueue(txn, id);
-    });
-  }
+  Future<void> deactivate(String id) =>
+      _setActive(id, false);
 
   @override
-  Future<void> reactivate(String id) async {
-    await _db.transaction((txn) async {
-      await txn.update(
-        'products',
-        {'is_active': 1, 'updated_at': DateTime.now().toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-      await _enqueue(txn, id);
-    });
-  }
+  Future<void> reactivate(String id) =>
+      _setActive(id, true);
+
+  Future<void> _setActive(String id, bool active) =>
+      _db.transaction((txn) async {
+        final before = await _row(txn, id);
+        await txn.update(
+          'products',
+          {
+            'is_active': active ? 1 : 0,
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (before != null) {
+          await AuditChanges.product(
+            txn,
+            before,
+            (await _row(txn, id))!,
+          );
+        }
+        await _enqueue(txn, id);
+      });
+
+  static Future<Map<String, Object?>?> _row(
+    DatabaseExecutor txn,
+    String id,
+  ) async => (await txn.query(
+    'products',
+    where: 'id = ?',
+    whereArgs: [id],
+  )).firstOrNull;
 
   @override
   Future<Product?> getById(String id) async {

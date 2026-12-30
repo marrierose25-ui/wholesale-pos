@@ -257,7 +257,7 @@ collect-later sale and lists made by hand stay free to change.
 | `report_item_profit` | POST | REPORTS **and** COST_PROFIT | Per-product quantity, revenue, cost and profit (sort, limit) |
 | `report_inventory_value` | POST | REPORTS **and** COST_PROFIT | Stock value at the average cost, with the missing-cost count |
 | `report_stock_losses` | POST | REPORTS **and** COST_PROFIT | Adjustment and stocktake write-offs; a transfer is never a loss |
-| `list_audit` | POST | AUDIT | Audit log with filters |
+| `list_audit` | POST | AUDIT | Audit log with filters; `PRODUCT_COST_CHANGED` rows only with cost_profit |
 
 ## Users Module
 

@@ -11,6 +11,7 @@ import 'sqflite_stock_operations_repository.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
+import 'audit_changes.dart';
 
 /// SQLite [InventoryRepository]: stores and per-store product stock.
 ///
@@ -783,6 +784,7 @@ class SqfliteInventoryRepository
 
       await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
+      await AuditChanges.product(txn, null, resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
       // same split as cash_movement_photos. imageData arrives as base64 and
@@ -921,6 +923,7 @@ class SqfliteInventoryRepository
 
       await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
+      await AuditChanges.product(txn, null, resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.
       if (resolved.imageData != null && resolved.imageData!.isNotEmpty) {
