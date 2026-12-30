@@ -4,13 +4,15 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'sqflite_shift_repository.dart';
 
 /// SQLite [SalesmanRepository]. Every write checks the user's
 /// rights and the rules inside its transaction and queues its outbox rows and
 /// audit line there too. The bought price never enters an audit text.
 class SqfliteSalesmanRepository implements SalesmanRepository {
   final Database _db;
-  SqfliteSalesmanRepository(this._db);
+  final SqfliteShiftRepository _shifts;
+  SqfliteSalesmanRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
   static const _giveRights = {
     'warehouse',
@@ -67,6 +69,10 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
             'SELECT p.*, u.username AS created_by_name '
             'FROM salesman_payments p LEFT JOIN users u ON u.id = p.created_by '
             'ORDER BY p.created_at',
+          ),
+          'returns': await txn.query(
+            'salesman_returns',
+            orderBy: 'created_at',
           ),
           'adjustments': await txn.query(
             'salesman_adjustments',
@@ -138,9 +144,15 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
       where: 'sale_id = ?',
       whereArgs: [id],
     );
+    final returned = await txn.query(
+      'salesman_returns',
+      where: 'sale_id = ?',
+      whereArgs: [id],
+    );
     return SalesmanSale.fromMap(
       rows.single,
       payments: [for (final p in paid) SalesmanPayment.fromMap(p)],
+      returns: [for (final r in returned) SalesmanReturn.fromMap(r)],
     );
   }
 
@@ -157,9 +169,12 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
             WHERE a.item_id = i.id), 0)
         - COALESCE((SELECT SUM(s.quantity_milliunits) FROM salesman_sales s
             WHERE s.item_id = i.id AND s.cancelled_at IS NULL AND s.id <> ?), 0)
+        + COALESCE((SELECT SUM(b.quantity_milliunits) FROM salesman_returns b
+            JOIN salesman_sales s ON s.id = b.sale_id
+            WHERE s.item_id = i.id AND s.cancelled_at IS NULL AND s.id <> ?), 0)
         AS n
       FROM salesman_items i WHERE i.id = ?''',
-      [exceptSaleId, itemId],
+      [exceptSaleId, exceptSaleId, itemId],
     );
     return (rows.single['n'] as num).toInt();
   }
@@ -510,16 +525,197 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     },
   );
 
+  /// The cash part of [total] for [way], as the server's pos_refund_cash:
+  /// null for a way that is not cash, bank or both.
+  static int? _refundCash(RefundWay way, int total) => switch (way.method) {
+    'CASH' => total,
+    'BANK' => 0,
+    'BOTH' => way.cashMinor.clamp(0, total),
+    _ => null,
+  };
+
+  /// The bank's name as pos_bank_name keeps it.
+  static String? _bankName(String? name) {
+    final trimmed = name?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed.substring(0, trimmed.length < 60 ? trimmed.length : 60);
+  }
+
+  /// What payments that count brought, the server's pos_salesman_owed part.
+  Future<int> _paidCounting(Transaction txn, String saleId) async {
+    final rows = await txn.rawQuery(
+      "SELECT COALESCE(SUM(amount_minor_units), 0) AS n FROM salesman_payments "
+      "WHERE sale_id = ? AND COALESCE(status, 'APPROVED') = 'APPROVED'",
+      [saleId],
+    );
+    return (rows.single['n'] as num).toInt();
+  }
+
   @override
-  Future<void> cancel(String saleId, {required String userId}) => _step(
-    saleId,
-    userId,
-    step: 'cancelled',
-    action: 'SALESMAN_SALE_CANCELLED',
-    verb: 'Cancelled',
-    check: (s) {
-      if (s.givenAt != null) throw Exception('The goods are already given.');
-    },
+  Future<void> cancel(
+    String saleId, {
+    RefundWay? refund,
+    required String userId,
+  }) => _db.transaction(
+    (txn) => _shifts.keepDrawer(txn, () async {
+      await _require(txn, userId, null);
+      final sale = await _sale(txn, saleId);
+      _refuseClosed(sale);
+      if (sale.givenAt != null) {
+        throw Exception('The goods are already given.');
+      }
+      final values = <String, Object?>{
+        'cancelled_at': _now(),
+        'cancelled_by': userId,
+        'updated_at': _now(),
+      };
+      if (refund != null) {
+        final paid = await _paidCounting(txn, saleId);
+        final cash = _refundCash(refund, paid);
+        if (cash == null) {
+          throw Exception('Choose how to give the money back.');
+        }
+        if (cash > 0) await _openShift(txn);
+        values['refund_cash_minor_units'] = cash;
+        values['refund_bank_minor_units'] = paid - cash;
+        values['refund_bank_name'] = paid > cash
+            ? _bankName(refund.bankName)
+            : null;
+      }
+      await txn.update(
+        'salesman_sales',
+        values,
+        where: 'id = ?',
+        whereArgs: [saleId],
+      );
+      await _queue(
+        txn,
+        SyncEntities.salesmanSale,
+        'salesman_sales',
+        saleId,
+        userId,
+      );
+      await _audit(
+        txn,
+        userId,
+        'SALESMAN_SALE_CANCELLED',
+        'Cancelled ${_label(sale)}: '
+        '${MoneyUtils.milliunitsToString(sale.quantityMilliunits)} ${sale.unit} of '
+        '${sale.itemName}.',
+      );
+    }),
+  );
+
+  @override
+  Future<void> undoPayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _db.transaction(
+    (txn) => _shifts.keepDrawer(txn, () async {
+      await _require(txn, userId, null);
+      final rows = await txn.query(
+        'salesman_payments',
+        where: 'id = ?',
+        whereArgs: [payment.id],
+      );
+      if (rows.isEmpty) {
+        throw Exception('That payment could not be found.');
+      }
+      final p = SalesmanPayment.fromMap(rows.single);
+      if (p.undoneAt != null || !(p.status == null || p.status == 'APPROVED')) {
+        throw Exception('Only a payment that counts can be undone.');
+      }
+      final sale = await _sale(txn, p.saleId);
+      // A return that already gave this money back needs it to stay.
+      final back = await txn.rawQuery(
+        'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS n '
+        'FROM salesman_returns WHERE sale_id = ?',
+        [p.saleId],
+      );
+      final others = await txn.rawQuery(
+        "SELECT COALESCE(SUM(amount_minor_units), 0) AS n FROM salesman_payments "
+        "WHERE sale_id = ? AND id <> ? AND COALESCE(status, 'APPROVED') = 'APPROVED'",
+        [p.saleId, p.id],
+      );
+      if ((back.single['n'] as num) > (others.single['n'] as num)) {
+        throw Exception('Money was already given back on this sale.');
+      }
+      await txn.update(
+        'salesman_payments',
+        {'status': 'REJECTED', 'undone_at': _now(), 'undone_by': userId},
+        where: 'id = ?',
+        whereArgs: [p.id],
+      );
+      await _queue(
+        txn,
+        SyncEntities.salesmanPayment,
+        'salesman_payments',
+        p.id,
+        userId,
+      );
+      await _audit(
+        txn,
+        userId,
+        'SALESMAN_PAYMENT_UNDONE',
+        'Undid ${MoneyUtils.formatBr(p.amountMinorUnits)} on ${_label(sale)}.',
+      );
+    }),
+  );
+
+  @override
+  Future<void> returnGoods(
+    String saleId, {
+    required int quantityMilliunits,
+    required String reason,
+    RefundWay? refund,
+    required String userId,
+  }) => _db.transaction(
+    (txn) => _shifts.keepDrawer(txn, () async {
+      await _require(txn, userId, null);
+      final sale = await _sale(txn, saleId);
+      _refuseClosed(sale);
+      sale.checkReturn(quantityMilliunits, reason);
+      final back = sale.refundForReturn(quantityMilliunits);
+      var cash = 0;
+      var bank = 0;
+      String? bankName;
+      if (back > 0) {
+        final way = refund == null ? null : _refundCash(refund, back);
+        if (way == null) {
+          throw Exception('Choose how to give the money back.');
+        }
+        cash = way;
+        bank = back - way;
+        bankName = bank > 0 ? _bankName(refund!.bankName) : null;
+        if (cash > 0) await _openShift(txn);
+      }
+      final id = const Uuid().v4();
+      await txn.insert('salesman_returns', {
+        'id': id,
+        'sale_id': saleId,
+        'quantity_milliunits': quantityMilliunits,
+        'cash_minor_units': cash,
+        'bank_minor_units': bank,
+        'bank_name': bankName,
+        'reason': reason.trim(),
+        'created_by': userId,
+        'created_at': _now(),
+      });
+      await _queue(
+        txn,
+        SyncEntities.salesmanReturn,
+        'salesman_returns',
+        id,
+        userId,
+      );
+      await _audit(
+        txn,
+        userId,
+        'SALESMAN_GOODS_RETURNED',
+        'Took back ${MoneyUtils.milliunitsToString(quantityMilliunits)} '
+        '${sale.unit} on ${_label(sale)}.'
+        '${back > 0 ? ' Gave back ${MoneyUtils.formatBr(back)}.' : ''}',
+      );
+    }),
   );
 
   @override

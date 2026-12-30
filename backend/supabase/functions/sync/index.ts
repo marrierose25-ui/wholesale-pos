@@ -239,6 +239,7 @@ export const PULL_TABLES: Record<
   salesman_customers: { from: "salesman_customers", select: "*" },
   salesman_sales: { from: "salesman_sales", select: "*" },
   salesman_payments: { from: "salesman_payments", select: "*" },
+  salesman_returns: { from: "salesman_returns", select: "*" },
   salesman_adjustments: { from: "salesman_adjustments", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
@@ -337,6 +338,7 @@ const ENTITY_ALIAS: Record<string, string> = {
   salesman_sale: "salesman_sale",
   salesman_payment: "salesman_payment",
   salesman_adjustment: "salesman_adjustment",
+  salesman_return: "salesman_return",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is

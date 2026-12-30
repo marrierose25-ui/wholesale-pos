@@ -391,8 +391,10 @@ milliunits. Errors use the normal `{ ok: false, error }` envelope.
 | `create_salesman_sale`, `release_salesman_sale` | `salesman` tick | the new sale's id |
 | `pay_salesman_sale` | `salesman` tick | An owner's payment counts at once. A worker's waits as `PENDING` |
 | `approve_salesman_payment`, `reject_salesman_payment` | owner only | Answers one waiting payment (`payment_id`); approved cash goes into the open drawer, the first answer stays |
+| `undo_salesman_payment` | owner only | Undoes a payment that counts (`payment_id`); its cash leaves the Register today |
+| `return_salesman_sale` | owner only | Goods of a given sale come back (`return_id`, `quantity_milliunits`, `reason`, `refund`); the money that is now too much goes back the way `refund` says |
 | `give_salesman_sale` | a warehouse tick | |
-| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid; `cancel_salesman_sale` takes a `refund` for how the paid money goes back |
 
 The exact fields are in `CloudSalesmanRepository`
 (`backend/dart/pos_cloud_engine`) and `pos_salesman_write`.

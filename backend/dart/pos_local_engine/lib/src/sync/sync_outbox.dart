@@ -82,6 +82,9 @@ class SyncOutbox {
     SyncEntities.salesmanAdjustment: _LedgerOwner('salesman_adjustments', [
       'created_by',
     ]),
+    SyncEntities.salesmanReturn: _LedgerOwner('salesman_returns', [
+      'created_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.

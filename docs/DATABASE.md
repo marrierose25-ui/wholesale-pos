@@ -26,9 +26,9 @@ next to it.
   a faktur, workers' pay and the drawer all come from their rows.
 - **Append-only tables:** `sale_pickups`, `bulk_order_takes` and
   `bulk_order_payments` and `bulk_order_cancels` have triggers that refuse a change or a delete;
-  `stock_movements`, `credit_repayments` and `salesman_adjustments` are only ever
-  added to by the code, and `salesman_payments` too, apart from the owner's
-  answer (`status`).
+  `stock_movements`, `credit_repayments`, `salesman_adjustments` and
+  `salesman_returns` are only ever added to by the code, and `salesman_payments`
+  too, apart from the owner's answer (`status`) and undo (`undone_at`).
 - **Stock can not go below zero.** A trigger refuses it.
 - Warehouse lines store requested and given quantities in the same scale.
   `qty_scale` is 1 for whole units and 1000 for thousandths. Existing lines
@@ -50,7 +50,7 @@ next to it.
 | Purchases | `direct_purchases`, `direct_purchase_lines`, `purchase_revisions`, `suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_receipt_lines` | No page makes suppliers or purchase orders. |
 | Workers | `workers_pay_entries` | What workers earned and were paid. |
 | Warehouse | `picklists`, `picklist_items`, `picklist_customers` | A sale makes its own list; ticking a line for later goods records the pickup. |
-| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments` | Apart from the shop's stock and reports; its cash goes into the drawer. A worker's payment is `PENDING` until the owner decides; `status` is empty on the owner's own. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
+| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_returns`, `salesman_adjustments` | Apart from the shop's stock and reports; its cash goes into the drawer. A worker's payment is `PENDING` until the owner decides; `status` is empty on the owner's own, and the owner can undo one (`undone_at`). Goods that come back are `salesman_returns` rows; a cancel says how the money went back in `refund_*`. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
 | Sync | `sync_outbox` | See [CLOUD_SYNC.md](CLOUD_SYNC.md). |
 
 ## Drawer money
@@ -67,7 +67,7 @@ summary, closing a shift and the check before workers' pay. On a device it is
 | `CANCEL` | the money went back | ቀሪ እቃ, `sale_pickups` with a refund |
 | `FAKTUR` | the money went back | `bulk_order_payments` of kind `REFUND` |
 | `REPAID` | the loan was paid | `credit_repayments` |
-| `SALESMAN` | the owner entered or approved it; out again on the day of a cancel | cash of `salesman_payments` with a `shift_id` |
+| `SALESMAN` | the owner entered or approved it; out again on the day of an undo, a cancel or a return | cash of `salesman_payments` with a `shift_id`, `salesman_sales.refund_cash_minor_units`, `salesman_returns.cash_minor_units` |
 | `DEPOSIT`, `OUT`, `WORKERS` | of the movement | `cash_movements` |
 
 Expected cash = opening + the cash of all of them. The bank part of a refund is

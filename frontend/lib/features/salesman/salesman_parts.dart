@@ -41,6 +41,11 @@ List<StatusChip> salesmanSaleChips(SalesmanSale s) => [
       ),
     if (s.waiting > 0)
       const StatusChip('Payment waiting', tone: StatusTone.amber),
+    if (s.returnedMilliunits > 0 && !s.isCancelled)
+      StatusChip(
+        '${formatQty(s.returnedMilliunits, s.unit)} returned',
+        tone: StatusTone.purple,
+      ),
   ],
 ];
 

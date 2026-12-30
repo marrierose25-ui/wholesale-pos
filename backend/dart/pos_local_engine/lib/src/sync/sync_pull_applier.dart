@@ -1629,6 +1629,7 @@ class SyncPullApplier {
     'salesman_customers': SyncEntities.salesmanCustomer,
     'salesman_sales': SyncEntities.salesmanSale,
     'salesman_payments': SyncEntities.salesmanPayment,
+    'salesman_returns': SyncEntities.salesmanReturn,
     'salesman_adjustments': SyncEntities.salesmanAdjustment,
   };
 
@@ -5138,6 +5139,7 @@ class CloudSyncPuller {
     'salesman_customers',
     'salesman_sales',
     'salesman_payments',
+    'salesman_returns',
     'salesman_adjustments',
   ];
 

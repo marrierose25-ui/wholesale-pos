@@ -4,6 +4,7 @@ import 'package:pos_core/salesman.dart';
 
 import '../../core/feedback/feedback.dart';
 import '../../core/payments/bank_picker.dart';
+import '../../core/payments/money_back.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
@@ -104,6 +105,38 @@ Future<bool> decideSalesmanPayment(
       failTitle: approve ? 'Payment not approved' : 'Payment not rejected',
     ) ==
     true;
+
+/// The owner's undo of a payment that counts. True when it was saved.
+Future<bool> undoSalesmanPayment(
+  BuildContext context, {
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required SalesmanPayment payment,
+  required String userId,
+}) async =>
+    await runAction<bool>(
+      context,
+      action: () async {
+        await repository.undoPayment(payment, userId: userId);
+        return true;
+      },
+      successTitle: 'Payment undone',
+      successDetail: (_) =>
+          '${sale.numberLabel} · ${formatMoney(payment.amountMinorUnits)}',
+      failTitle: 'Payment not undone',
+    ) ==
+    true;
+
+/// Goods of a given sale that come back. Owner only. True when saved.
+Future<bool> showSalesmanReturnDialog(
+  BuildContext context, {
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required String userId,
+}) => _show(
+  context,
+  _ReturnDialog(repository: repository, sale: sale, userId: userId),
+);
 
 Future<bool> showSalesmanPayDialog(
   BuildContext context, {
@@ -765,6 +798,131 @@ class _PayDialogState extends State<_PayDialog> {
             _paying > 0 &&
                 _after >= 0 &&
                 !(_money(_bank) > 0 && _bankChoice.missing)
+            ? _save
+            : null,
+      ),
+    );
+  }
+}
+
+class _ReturnDialog extends StatefulWidget {
+  final SalesmanRepository repository;
+  final SalesmanSale sale;
+  final String userId;
+
+  const _ReturnDialog({
+    required this.repository,
+    required this.sale,
+    required this.userId,
+  });
+
+  @override
+  State<_ReturnDialog> createState() => _ReturnDialogState();
+}
+
+class _ReturnDialogState extends State<_ReturnDialog> {
+  final _qty = TextEditingController();
+  final _reason = TextEditingController();
+  final _way = MoneyBackChoice();
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _reason.dispose();
+    _way.cash.dispose();
+    _way.bank.dispose();
+    super.dispose();
+  }
+
+  int get _qtyMilli => _milli(_qty);
+  int get _back => _qtyMilli > 0 ? widget.sale.refundForReturn(_qtyMilli) : 0;
+
+  String? get _problem {
+    if (_qtyMilli <= 0 || _qtyMilli > widget.sale.returnableMilliunits) {
+      return 'The customer has only '
+          '${formatQty(widget.sale.returnableMilliunits, widget.sale.unit)}.';
+    }
+    if (_reason.text.trim().isEmpty) return 'Write the reason.';
+    return null;
+  }
+
+  Future<void> _save() async {
+    final navigator = Navigator.of(context);
+    final sale = widget.sale;
+    final back = _back;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.returnGoods(
+          sale.id,
+          quantityMilliunits: _qtyMilli,
+          reason: _reason.text.trim(),
+          refund: back > 0 ? _way.way : null,
+          userId: widget.userId,
+        );
+        return true;
+      },
+      successTitle: 'Goods returned',
+      successDetail: (_) =>
+          '${formatQty(_qtyMilli, sale.unit)} of ${sale.numberLabel}',
+      failTitle: 'Return not saved',
+    );
+    if (done == true) navigator.pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    void changed(String _) => setState(() {});
+    final sale = widget.sale;
+    final back = _back;
+    final problem = _problem;
+    return KitDialog(
+      title: 'Return goods',
+      badge: StatusChip(sale.numberLabel, tone: StatusTone.blue),
+      body: [
+        SummaryRow('Still with the customer',
+            formatQty(sale.returnableMilliunits, sale.unit)),
+        _gap(),
+        _labelled(
+          'Quantity (${sale.unit})',
+          KitTextField(
+            fieldKey: const ValueKey('salesman_return_qty'),
+            controller: _qty,
+            numeric: true,
+            hint: '0',
+            onChanged: changed,
+          ),
+        ),
+        _gap(),
+        _labelled(
+          'Reason',
+          KitTextField(
+            fieldKey: const ValueKey('salesman_return_reason'),
+            controller: _reason,
+            hint: 'Damaged',
+            onChanged: changed,
+          ),
+        ),
+        if (back > 0) ...[
+          const KitDivider(),
+          SummaryRow('Money back', formatMoney(back), bold: true),
+          const SizedBox(height: 6),
+          MoneyBackPicker(
+            choice: _way,
+            total: back,
+            onChanged: () => setState(() {}),
+          ),
+        ],
+        if (problem != null)
+          _hint(problem, color: AppDesign.amountRed),
+      ],
+      actions: _buttons(
+        context,
+        label: 'Return goods',
+        onSave: problem == null &&
+                _qtyMilli > 0 &&
+                _reason.text.trim().isNotEmpty &&
+                (back == 0 || _way.ready(back))
             ? _save
             : null,
       ),

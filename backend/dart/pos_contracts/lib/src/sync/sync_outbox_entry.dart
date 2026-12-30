@@ -138,6 +138,10 @@ abstract final class SyncEntities {
   static const String salesmanPayment = 'salesman_payment';
   static const String salesmanAdjustment = 'salesman_adjustment';
 
+  /// Goods of a given Salesman sale that came back. Append-only like a
+  /// pickup: a correction is a new return, never an edit.
+  static const String salesmanReturn = 'salesman_return';
+
   /// Entities whose payload names its writer in `actor_id`.
   static const Set<String> actorStamped = {
     cashVoid,
@@ -153,6 +157,7 @@ abstract final class SyncEntities {
     salesmanSale,
     salesmanPayment,
     salesmanAdjustment,
+    salesmanReturn,
   };
 
   /// bulk orders. The order itself is mutable (owner edits, check,
@@ -253,6 +258,7 @@ abstract final class SyncEntities {
     salesmanSale: 'salesman_sale',
     salesmanPayment: 'salesman_payment',
     salesmanAdjustment: 'salesman_adjustment',
+    salesmanReturn: 'salesman_return',
   };
 }
 

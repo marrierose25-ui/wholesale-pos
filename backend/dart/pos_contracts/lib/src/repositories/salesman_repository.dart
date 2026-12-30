@@ -1,3 +1,4 @@
+import 'package:pos_core/sales.dart';
 import 'package:pos_core/salesman.dart';
 
 /// Salesman. Rights and rules are checked by the implementation:
@@ -42,7 +43,31 @@ abstract interface class SalesmanRepository {
 
   Future<void> release(String saleId, {required String userId});
   Future<void> give(String saleId, {required String userId});
-  Future<void> cancel(String saleId, {required String userId});
+
+  /// Owner only. [refund] says how the paid money goes back; without it an
+  /// older app's cancel, which gives each payment back the way it came.
+  Future<void> cancel(
+    String saleId, {
+    RefundWay? refund,
+    required String userId,
+  });
+
+  /// Owner only. A payment that counts is marked undone; its cash leaves the
+  /// Register on the day of the undo.
+  Future<void> undoPayment(
+    SalesmanPayment payment, {
+    required String userId,
+  });
+
+  /// Owner only. Goods that were given come back; [refund] says how the money
+  /// that is now too much goes back, asked for when there is any.
+  Future<void> returnGoods(
+    String saleId, {
+    required int quantityMilliunits,
+    required String reason,
+    RefundWay? refund,
+    required String userId,
+  });
 
   /// An owner's payment counts at once. Anyone else's waits for the owner.
   /// Cash goes into the drawer when it counts.

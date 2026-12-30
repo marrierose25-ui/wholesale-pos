@@ -1142,6 +1142,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "release_salesman_sale",
   "pay_salesman_sale",
   "cancel_salesman_sale",
+  "undo_salesman_payment",
+  "return_salesman_sale",
 ];
 
 Deno.test(

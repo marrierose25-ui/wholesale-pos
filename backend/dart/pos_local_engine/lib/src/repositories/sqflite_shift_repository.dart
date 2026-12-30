@@ -541,20 +541,42 @@ class SqfliteShiftRepository implements ShiftRepository {
       WHERE cr.id NOT LIKE 'refund:%' AND ${notDemoOperator('cr.created_by')}
       UNION ALL
       -- Bank money of Salesman stays out, like a payment from before cash went
-      -- into the drawer (no shift).
+      -- into the drawer (no shift). An undone payment keeps its day; the cash
+      -- leaves on the day of the undo. Same rows as pos_drawer_moves.
       SELECT sp.shift_id, COALESCE(sp.decided_at, sp.created_at), 'SALESMAN',
              sp.amount_minor_units, 0
       FROM salesman_payments sp
       WHERE sp.method = 'CASH' AND sp.shift_id IS NOT NULL
-        AND COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+        AND (COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+             OR sp.undone_at IS NOT NULL)
         AND ${notDemoOperator('sp.created_by')}
       UNION ALL
+      SELECT ${_shiftAt('sp.undone_at', 'sp.shift_id')}, sp.undone_at,
+             'SALESMAN', -sp.amount_minor_units, 0
+      FROM salesman_payments sp
+      WHERE sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND sp.undone_at IS NOT NULL
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      -- Cancelled by an older app, which does not say how the money went back.
       SELECT sp.shift_id, ss.cancelled_at, 'SALESMAN', -sp.amount_minor_units, 0
       FROM salesman_payments sp JOIN salesman_sales ss ON ss.id = sp.sale_id
-      WHERE ss.cancelled_at IS NOT NULL
+      WHERE ss.cancelled_at IS NOT NULL AND ss.refund_cash_minor_units IS NULL
         AND sp.method = 'CASH' AND sp.shift_id IS NOT NULL
         AND COALESCE(sp.status, 'APPROVED') = 'APPROVED'
         AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      SELECT ${_shiftAt('ss.cancelled_at', 'NULL')}, ss.cancelled_at,
+             'SALESMAN', -ss.refund_cash_minor_units, 0
+      FROM salesman_sales ss
+      WHERE ss.cancelled_at IS NOT NULL AND ss.refund_cash_minor_units > 0
+        AND ${notDemoOperator('ss.cancelled_by')}
+      UNION ALL
+      SELECT ${_shiftAt('sr.created_at', 'NULL')}, sr.created_at,
+             'SALESMAN', -sr.cash_minor_units, 0
+      FROM salesman_returns sr
+      WHERE sr.cash_minor_units > 0
+        AND ${notDemoOperator('sr.created_by')}
       UNION ALL
       SELECT cm.shift_id, cm.created_at,
              CASE WHEN cm.type = 'DEPOSIT' THEN 'DEPOSIT'

@@ -107,6 +107,8 @@ const OWNER_ONLY = new Set([
   "adjust_salesman_item",
   "edit_salesman_sale",
   "cancel_salesman_sale",
+  "undo_salesman_payment",
+  "return_salesman_sale",
   "approve_salesman_payment",
   "reject_salesman_payment",
 ]);

@@ -241,6 +241,45 @@ void main() {
     expect(after.numberLabel, 'S-00007');
   });
 
+  test('returns, undos and cancel refunds arrive', () async {
+    cloud.tables['salesman_returns'] = [
+      row('r1', {
+        'sale_id': 's1',
+        'quantity_milliunits': 5000,
+        'cash_minor_units': 100,
+        'bank_minor_units': 0,
+        'bank_name': null,
+        'reason': 'broken',
+        'created_by': 'owner',
+      }),
+    ];
+    cloud.tables['salesman_payments'] = [
+      row('p1', {
+        'sale_id': 's1',
+        'method': 'CASH',
+        'amount_minor_units': 500,
+        'status': 'REJECTED',
+        'undone_at': '2026-12-25T07:00:00Z',
+        'undone_by': 'owner',
+      }),
+    ];
+    cloud.tables['salesman_sales'] = [
+      {
+        ...sale('s1', given: '2026-12-25T06:00:00Z'),
+        'refund_cash_minor_units': 100,
+        'refund_bank_minor_units': 0,
+      },
+    ];
+    await sync();
+    await sync();
+    final s = (await repo.book(userId: 'owner')).sale('s1');
+    expect(s.returns.single.reason, 'broken');
+    expect(s.returns.single.quantityMilliunits, 5000);
+    expect(s.payments.single.undoneAt, isNotNull);
+    expect(s.payments.single.counts, isFalse);
+    expect(s.refundCashMinorUnits, 100);
+  });
+
   test('purchase edits and workers\' pay are asked for too', () {
     expect(
       CloudSyncPuller.tableOrder,

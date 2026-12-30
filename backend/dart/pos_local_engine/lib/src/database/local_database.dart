@@ -262,6 +262,7 @@ class LocalDatabase {
     'salesman_customers',
     'salesman_sales',
     'salesman_payments',
+    'salesman_returns',
     'salesman_adjustments',
   ];
 
@@ -435,6 +436,46 @@ class LocalDatabase {
       ''');
       await db.execute('CREATE INDEX IF NOT EXISTS bulk_order_cancels_order_id '
           'ON bulk_order_cancels(order_id)');
+      // Salesman: how a cancel gave the money back, payments that were undone,
+      // and goods that came back.
+      for (final (table, column, type) in const [
+        ('salesman_sales', 'refund_cash_minor_units',
+            'INTEGER CHECK (refund_cash_minor_units >= 0)'),
+        ('salesman_sales', 'refund_bank_minor_units',
+            'INTEGER CHECK (refund_bank_minor_units >= 0)'),
+        ('salesman_sales', 'refund_bank_name', 'TEXT'),
+        ('salesman_payments', 'undone_at', 'TEXT'),
+        ('salesman_payments', 'undone_by', 'TEXT'),
+      ]) {
+        final cols = await db.rawQuery('PRAGMA table_info($table)');
+        if (cols.any((c) => c['name'] == column)) continue;
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+      }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS salesman_returns (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL REFERENCES salesman_sales(id),
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          bank_name TEXT,
+          reason TEXT NOT NULL CHECK (trim(reason) <> ''),
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS salesman_returns_sale_id '
+          'ON salesman_returns(sale_id)');
+      // The older app could not store these columns or the table: fetch again.
+      await db.delete(
+        'settings',
+        where: 'key IN (?, ?, ?)',
+        whereArgs: [
+          CloudSyncPuller.cursorKeyFor('salesman_sales'),
+          CloudSyncPuller.cursorKeyFor('salesman_payments'),
+          CloudSyncPuller.cursorKeyFor('salesman_returns'),
+        ],
+      );
       await db.execute('''
         CREATE TRIGGER IF NOT EXISTS bulk_order_cancels_no_update
           BEFORE UPDATE ON bulk_order_cancels

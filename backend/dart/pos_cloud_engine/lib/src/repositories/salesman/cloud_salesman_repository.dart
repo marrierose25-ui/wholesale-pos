@@ -1,5 +1,7 @@
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/sales.dart';
 import 'package:pos_core/salesman.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../api/cloud_api_client.dart';
 
@@ -89,8 +91,38 @@ class CloudSalesmanRepository implements SalesmanRepository {
       _api.call('give_salesman_sale', {'id': saleId});
 
   @override
-  Future<void> cancel(String saleId, {required String userId}) =>
-      _api.call('cancel_salesman_sale', {'id': saleId});
+  Future<void> cancel(
+    String saleId, {
+    RefundWay? refund,
+    required String userId,
+  }) => _api.call('cancel_salesman_sale', {
+    'id': saleId,
+    'refund': ?refund?.toJson(),
+  });
+
+  @override
+  Future<void> undoPayment(
+    SalesmanPayment payment, {
+    required String userId,
+  }) => _api.call('undo_salesman_payment', {
+    'id': payment.saleId,
+    'payment_id': payment.id,
+  });
+
+  @override
+  Future<void> returnGoods(
+    String saleId, {
+    required int quantityMilliunits,
+    required String reason,
+    RefundWay? refund,
+    required String userId,
+  }) => _api.call('return_salesman_sale', {
+    'id': saleId,
+    'return_id': const Uuid().v4(),
+    'quantity_milliunits': quantityMilliunits,
+    'reason': reason,
+    'refund': ?refund?.toJson(),
+  });
 
   @override
   Future<void> pay(
