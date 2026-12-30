@@ -537,6 +537,86 @@ void main() {
     }),
   );
 
+  Future<String> paidSale() async {
+    final item = await repo.saveItem(
+      name: 'Sosi',
+      unit: 'carton',
+      boughtPriceMinorUnits: br(90),
+      sellingPriceMinorUnits: br(100),
+      quantityMilliunits: 400000,
+      userId: 'owner',
+    );
+    final sale = await repo.saveSale(
+      itemId: item,
+      customerName: 'Omer',
+      quantityMilliunits: 10000,
+      unitPriceMinorUnits: br(100),
+      userId: 'owner',
+    );
+    await repo.pay(
+      sale,
+      cashMinor: br(1000),
+      bankMinor: 0,
+      bankName: null,
+      userId: 'owner',
+    );
+    return sale;
+  }
+
+  testWidgets(
+    'a return of 3 from a given and paid sale gives 300 back',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sale = await paidSale();
+      await db.update('salesman_sales', {
+        'released_at': DateTime.now().toIso8601String(),
+        'given_at': DateTime.now().toIso8601String(),
+      });
+      await show(salesman(owner));
+      await tapText('History');
+      await tap(find.textContaining('Today'));
+      await tap(find.textContaining('Omer').first);
+      await tap(find.byTooltip('Sale options'));
+      await tapText('Return');
+      await type('salesman_return_qty', '3');
+      await type('salesman_return_reason', 'Damaged');
+      expect(find.text('Money back'), findsOneWidget);
+      expect(find.text(formatMoney(br(300))), findsWidgets);
+      await tap(find.byKey(const ValueKey('pickup_refund_CASH')));
+      await tap(find.text('Return goods').last);
+      await settle(60);
+      final after = (await repo.book(userId: 'owner')).sale(sale);
+      expect(after.returns.single.quantityMilliunits, 3000);
+      expect(after.moneyBack, br(300));
+      await page('returned');
+    }),
+  );
+
+  testWidgets(
+    'cancelling a paid sale asks how the money goes back',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sale = await paidSale();
+      await show(salesman(owner));
+      await tapText('Sosi');
+      await tapText('Omer');
+      await tap(find.byTooltip('Sale options'));
+      await tapText('Cancel sale');
+      expect(find.text('Money back'), findsOneWidget);
+      await tapText('Back');
+      final after = (await repo.book(userId: 'owner')).sale(sale);
+      expect(after.isCancelled, isFalse);
+      expect(after.paid, br(1000));
+      expect(after.moneyBack, 0);
+    }),
+  );
+
   testWidgets(
     'the menu follows the rights',
     (tester) => tester.runAsync(() async {
