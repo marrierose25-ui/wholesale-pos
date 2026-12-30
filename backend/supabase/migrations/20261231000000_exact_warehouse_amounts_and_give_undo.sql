@@ -778,6 +778,18 @@ DO $do$ BEGIN
   -- Header-discount shares across ALL of the sale's lines, in sale_item_id$new$);
 END $do$;
 DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_approve_void_inventory_base(uuid,text,text)', $old$  UPDATE public.sales
+  SET status = 'VOIDED'$old$, $new$  PERFORM 1 FROM public.sales WHERE customer_id = p_customer AND id = vr.sale_id FOR UPDATE;
+  PERFORM public.pos_reopen_used_stores(p_customer, jsonb_build_object('actor', p_user, 'stores', (
+    SELECT jsonb_agg(id) FROM (
+      SELECT stock_store_id AS id FROM public.sale_items WHERE customer_id = p_customer AND sale_id = vr.sale_id
+      UNION SELECT store_id FROM public.stock_movements WHERE customer_id = p_customer AND sale_id = vr.sale_id
+    ) used
+  )));
+  UPDATE public.sales
+  SET status = 'VOIDED'$new$);
+END $do$;
+DO $do$ BEGIN
   PERFORM public.pos_patch_function('public.pos_delete_store(uuid,text)', $old$  UPDATE public.store_inventory SET deleted_at = now(), updated_at = now()$old$, $new$  DECLARE v_wait bigint;
   BEGIN
     SELECT COUNT(DISTINCT customer_id) INTO v_wait FROM (
@@ -827,7 +839,9 @@ DO $do$ BEGIN
   PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)', $old$          UPDATE public.store_inventory
           SET deleted_at = now(), updated_at = now()
           WHERE customer_id = p_customer AND store_id = rec.entity_id AND deleted_at IS NULL;$old$, $new$          BEGIN
-            PERFORM public.pos_delete_store(p_customer, rec.entity_id);
+            IF EXISTS (SELECT 1 FROM public.stores WHERE customer_id = p_customer AND id = rec.entity_id) THEN
+              PERFORM public.pos_delete_store(p_customer, rec.entity_id);
+            END IF;
           EXCEPTION WHEN raise_exception THEN
             IF NOT EXISTS (SELECT 1 FROM public.sync_mirror o
               WHERE o.customer_id = p_customer AND o.device_id = rec.device_id
@@ -1063,3 +1077,6 @@ REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, a
 GRANT EXECUTE ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) TO service_role;
 REVOKE ALL ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text,text) TO service_role;
+
+REVOKE ALL ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) TO service_role;

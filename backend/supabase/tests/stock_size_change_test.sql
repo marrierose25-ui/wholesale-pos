@@ -96,6 +96,18 @@ BEGIN
         AND id = 'size-line') <> 12000 THEN
       RAISE EXCEPTION 'Edit changed the billed factor';
     END IF;
+    IF (SELECT avg_cost_mm FROM public.pos_products WHERE customer_id = t
+        AND id = 'size-product') <> 12000000 THEN
+      RAISE EXCEPTION 'Edit did not cost the returned stock at the new size';
+    END IF;
+    IF (SELECT m.unit_cost_mm FROM public.stock_movements m
+        JOIN public.stock_operations o
+          ON o.customer_id = m.customer_id AND o.id = m.operation_id
+        WHERE m.customer_id = t AND o.source_kind = 'SALE_EDIT'
+          AND m.kind = 'ADJUSTMENT_IN' AND m.product_id = 'size-product')
+        IS DISTINCT FROM 12000000 THEN
+      RAISE EXCEPTION 'Edit movement kept the old unit cost';
+    END IF;
     PERFORM public.pos_void_sale(t, 'size-owner', 'size-sale', 'Test edited void');
     IF (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t
         AND id = 'size-stock') <> 100000 THEN

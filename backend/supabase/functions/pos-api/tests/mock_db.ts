@@ -280,10 +280,18 @@ class MockQuery implements PromiseLike<QueryResult> {
       // The live service never answers more than 1000 rows at once.
       const rows = matched.slice(0, 1000);
       const columns = this.columns?.split(",").map((c) => c.trim());
-      const project = this.db.projectColumns && columns && !columns.includes("*");
-      return { data: rows.map((r) => project
-        ? Object.fromEntries(columns!.filter((c) => c in r).map((c) => [c, r[c]]))
-        : { ...r }), error: null };
+      const project = this.db.projectColumns && columns &&
+        !columns.includes("*");
+      return {
+        data: rows.map((r) =>
+          project
+            ? Object.fromEntries(
+              columns!.filter((c) => c in r).map((c) => [c, r[c]]),
+            )
+            : { ...r }
+        ),
+        error: null,
+      };
     } catch (e) {
       return { data: null, error: { message: errorMessage(e) } };
     }

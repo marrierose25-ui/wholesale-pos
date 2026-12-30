@@ -529,6 +529,32 @@ void main() {
       expect(await onHand(), before + 100000);
     });
 
+    test('edit after a carton size change costs returned stock at the new size',
+        () async {
+      await db.update('store_inventory', {'on_hand_milliunits': 120000},
+          where: 'product_id = ?', whereArgs: ['carton-prod']);
+      await db.update('products', {'avg_cost_mm': 1000000},
+          where: 'id = ?', whereArgs: ['carton-prod']);
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.editSale(const SaleEdit(saleId: 'sale-1', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'carton-prod', unitIndex: 0, quantityMilliunits: 7000,
+            unitPriceMinorUnits: 1200)], newPayments: SalePaymentSplit(cash: 8400, bank: 0, loan: 0)),
+        userId: 'user-1');
+      expect(await onHand(), before + 30000);
+      final product = (await db.query('products',
+          where: 'id = ?', whereArgs: ['carton-prod'])).single;
+      expect(product['avg_cost_mm'], 1200000);
+      final movements = await db.query('stock_movements',
+          where: "kind = 'ADJUSTMENT_IN' AND product_id = ?",
+          whereArgs: ['carton-prod']);
+      expect(movements, hasLength(1));
+      expect(movements.single['unit_cost_mm'], 1200000);
+      expect(movements.single['quantity_milliunits'], 30000);
+    });
+
     test('cancel then void returns the current size without doubling stock', () async {
       final now = DateTime.now().toIso8601String();
       await db.insert('pos_customers', {'id': 'customer', 'name': 'Customer', 'created_at': now});

@@ -475,6 +475,7 @@ class SalesmanBook {
   int get notPaidMinor => _live.fold(0, (sum, s) => sum + s.stillOwed);
   int get notPaidCount => _live.where((s) => !s.isPaid).length;
   int received(String method) => sales.fold(0, (sum, sale) {
+    if (sale.isCancelled && sale.moneyBack == 0) return sum;
     final refunded = method == 'CASH'
         ? sale.refundCashMinorUnits + sale.returns.fold<int>(0, (n, r) => n + r.cashMinorUnits)
         : method == 'BANK'

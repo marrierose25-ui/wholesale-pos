@@ -70,3 +70,6 @@ backend/supabase/schemas/
 
 # The implementation agent's own notes.
 .workbuddy-ai/memory/
+
+# Local psql shim for the SQL test suites.
+.pgbin/

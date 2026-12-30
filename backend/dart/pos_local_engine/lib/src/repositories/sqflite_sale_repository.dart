@@ -106,13 +106,18 @@ class SqfliteSaleRepository implements SaleRepository {
         final oldBaseByProduct = <String, int>{};
         final storeByProduct = <String, String>{};
         final snapshotCostByProduct = <String, int?>{};
+        final stockCostByProduct = <String, int?>{};
         for (final item in oldItems) {
           final productId = item['product_id'] as String;
           final stored = (item['unit_factor_milliunits'] as num?)?.toInt() ?? 1000;
+          final current = await currentSaleUnitFactor(txn, item);
           final qty = CostMath.stockQty(oldQty(
             item['billing_quantity_milliunits'],
             item['unit_factor_milliunits'],
-          ), stored, await currentSaleUnitFactor(txn, item));
+          ), stored, current);
+          final lineCost = (item['unit_cost_mm'] as num?)?.toInt();
+          stockCostByProduct.putIfAbsent(productId, () => lineCost == null
+              ? null : CostMath.scaleByRatio(lineCost, stored, current));
           oldBaseByProduct[productId] = (oldBaseByProduct[productId] ?? 0) + qty;
           final storeId = item['stock_store_id'] as String?;
           if (storeId != null) storeByProduct.putIfAbsent(productId, () => storeId);
@@ -346,7 +351,7 @@ class SqfliteSaleRepository implements SaleRepository {
             }
           } else {
             final restored = -delta;
-            final snapshotCost = snapshotCostByProduct[productId];
+            final snapshotCost = stockCostByProduct[productId];
             if (snapshotCost != null) {
               final onHandRows = await txn.rawQuery(
                 'SELECT COALESCE(SUM(on_hand_milliunits), 0) AS total '
@@ -396,7 +401,7 @@ class SqfliteSaleRepository implements SaleRepository {
             'store_id': storeId,
             'product_id': productId,
             'quantity_milliunits': delta.abs(),
-            'unit_cost_mm': delta > 0 ? null : snapshotCostByProduct[productId],
+            'unit_cost_mm': delta > 0 ? null : stockCostByProduct[productId],
             'occurred_at': sale['created_at'],
             'created_at': iso,
             'created_by': userId,
