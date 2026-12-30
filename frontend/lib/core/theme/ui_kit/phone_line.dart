@@ -83,6 +83,9 @@ class PhoneLine extends StatefulWidget {
 
   /// What is missing or wrong.
   final String? warning;
+
+  /// Red text on a line of its own, under the detail.
+  final String? note;
   final Color? color;
 
   /// The units to pick from; set until one is picked.
@@ -106,6 +109,7 @@ class PhoneLine extends StatefulWidget {
     this.detail = '',
     this.stock = '',
     this.warning,
+    this.note,
     this.color,
     this.choices = const [],
     this.onChoose,
@@ -183,6 +187,8 @@ class _PhoneLineState extends State<PhoneLine> {
                       ),
                       if (line.detail.isNotEmpty)
                         note(line.detail, AppDesign.textSecondary),
+                      if (line.note != null)
+                        note(line.note!, AppDesign.amountRed),
                       if (_active &&
                           line.stock.isNotEmpty &&
                           line.stock != line.warning)

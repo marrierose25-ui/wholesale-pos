@@ -19,6 +19,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import 'faktur_give_history.dart';
 
 /// Launches the swap checkout for [order]: the owner confirms the refund on
 /// the pickups screen, then this callback opens the sale form in swap mode
@@ -39,7 +40,9 @@ String _q(int milli) => MoneyUtils.milliunitsToString(milli);
 /// Tap pushes the detail: the lines with "Hand over now" steppers starting at 0, the history card and the actions. "Done"
 /// lists sales with nothing waiting in the last 30 days (read-only detail).
 class PickupsScreen extends StatefulWidget {
-  final PickupRepository repository;
+  /// Null lists only fakturs: the page inside Faktur, also for people who may
+  /// not read sales left for pickup.
+  final PickupRepository? repository;
   final BulkOrderRepository? bulkOrders;
   final PosInventoryRepository? posInventory;
   final User currentUser;
@@ -110,21 +113,24 @@ class PickupsScreenState extends State<PickupsScreen>
 
   Future<void> _load() async {
     setState(() => _loading = _waiting.isEmpty && _fakturs.isEmpty);
-    try {
-      final orders = await widget.repository.listWaiting();
-      if (!mounted) return;
-      setState(() {
-        _waiting = orders;
-        _loading = false;
-        _error = null;
-      });
-      _tellCount();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = friendlyError(e);
-      });
+    final pickups = widget.repository;
+    if (pickups != null) {
+      try {
+        final orders = await pickups.listWaiting();
+        if (!mounted) return;
+        setState(() {
+          _waiting = orders;
+          _loading = false;
+          _error = null;
+        });
+        _tellCount();
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = friendlyError(e);
+        });
+      }
     }
     final bulk = _bulk;
     if (bulk == null) return;
@@ -158,13 +164,22 @@ class PickupsScreenState extends State<PickupsScreen>
         _phones = phones;
         _stores = stores;
         _fakturError = null;
+        if (pickups == null) {
+          _loading = false;
+          _error = null;
+        }
       });
       _tellCount();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _fakturs = const [];
-        _fakturError = friendlyError(e);
+        if (pickups == null) {
+          _loading = false;
+          _error = friendlyError(e);
+        } else {
+          _fakturError = friendlyError(e);
+        }
       });
     }
   }
@@ -218,7 +233,7 @@ class PickupsScreenState extends State<PickupsScreen>
         MaterialPageRoute<void>(
           builder: (_) => _DonePickupDetail(
             order: o,
-            repository: widget.repository,
+            repository: widget.repository!,
             currentUser: widget.currentUser,
           ),
         ),
@@ -228,7 +243,7 @@ class PickupsScreenState extends State<PickupsScreen>
         MaterialPageRoute<void>(
           builder: (_) => PickupDetailScreen(
             order: o,
-            repository: widget.repository,
+            repository: widget.repository!,
             currentUser: widget.currentUser,
             swapLauncher: widget.swapLauncher,
             onChanged: widget.onDataChanged,
@@ -470,7 +485,11 @@ HistoryEntry _doneEntry(WaitingPickupOrder o) {
       for (final l in o.lines)
         HistoryLine(
           label: l.productName,
-          qtyText: '${l.qtyText(l.collectedMilliunits)} collected',
+          qtyText: l.cancelledMilliunits > 0
+              ? '${l.qtyText(l.orderedMilliunits)} · '
+                    '${_q(l.collectedMilliunits)} collected · '
+                    '${_q(l.cancelledMilliunits)} refunded'
+              : '${l.qtyText(l.collectedMilliunits)} collected',
         ),
     ],
     chips: [const StatusChipData('Done', tone: StatusTone.green)],
@@ -484,15 +503,6 @@ HistoryEntry _doneEntry(WaitingPickupOrder o) {
     day: DateTime(time.year, time.month, time.day),
   );
 }
-
-bool _pickupTake(BulkOrder order, BulkOrderTake take) =>
-    take.isTake &&
-    order.takes.any(
-      (later) =>
-          later.isLater &&
-          later.lineId == take.lineId &&
-          !take.createdAt.isBefore(later.createdAt),
-    );
 
 String _refundMethodText(PickupRefund r) {
   String one(PickupRefundPart p) => switch (p.method) {
@@ -645,16 +655,20 @@ class _RefundDetailScreen extends StatelessWidget {
 }
 
 class PickupHistorySource implements HistorySource {
-  final PickupRepository repository;
+  /// Null keeps only fakturs, as in [PickupsScreen].
+  final PickupRepository? repository;
   final BulkOrderRepository? bulkOrders;
   final User? currentUser;
   final Map<String, WaitingPickupOrder> _sales = {};
   final Map<String, PickupRefund> _refunds = {};
+  final Map<String, BulkOrder> _fakturs = {};
 
   PickupHistorySource(this.repository, {this.bulkOrders, this.currentUser});
 
   @override
-  List<HistoryFilter> get filters => [
+  List<HistoryFilter> get filters => repository == null
+      ? const []
+      : [
         if (bulkOrders != null) ...const [
           HistoryFilter('normal', 'Normal'),
           HistoryFilter('faktur', 'Faktur'),
@@ -666,25 +680,20 @@ class PickupHistorySource implements HistorySource {
   Future<List<HistoryEntry>> load(DateRange range) async {
     _sales.clear();
     _refunds.clear();
+    _fakturs.clear();
     final entries = <HistoryEntry>[];
     // Refunds are listed on the day they were made, not the day of the sale.
-    for (final refund in await repository.listRefunds(
-      from: range.start,
-      to: range.end,
-    )) {
+    for (final refund in [
+      ...?await repository?.listRefunds(from: range.start, to: range.end),
+      ...?await repository?.listFakturRefunds(from: range.start, to: range.end),
+    ]) {
       final entry = _refundEntry(refund);
       _refunds[entry.id] = refund;
       entries.add(entry);
     }
-    for (final refund in await repository.listFakturRefunds(
-      from: range.start,
-      to: range.end,
-    )) {
-      final entry = _refundEntry(refund);
-      _refunds[entry.id] = refund;
-      entries.add(entry);
-    }
-    for (final sale in await repository.listDone(from: range.start)) {
+    for (final sale
+        in await repository?.listDone(from: range.start) ??
+            const <WaitingPickupOrder>[]) {
       if (sale.saleDate.isBefore(range.start) ||
           !sale.saleDate.isBefore(range.end)) {
         continue;
@@ -700,55 +709,9 @@ class PickupHistorySource implements HistorySource {
     final bulk = bulkOrders;
     if (bulk == null) return entries;
     for (final order in await bulk.list()) {
-      final days = <DateTime, List<BulkOrderTake>>{};
-      for (final take in order.takes) {
-        if (!_pickupTake(order, take) ||
-            take.createdAt.isBefore(range.start) ||
-            !take.createdAt.isBefore(range.end)) {
-          continue;
-        }
-        final t = toAddisAbabaTime(take.createdAt);
-        days.putIfAbsent(DateTime(t.year, t.month, t.day), () => []).add(take);
-      }
-      for (final day in days.entries) {
-        final qty = <String, int>{};
-        for (final t in day.value) {
-          qty.update(
-            t.lineId,
-            (n) => n + t.quantityMilliunits,
-            ifAbsent: () => t.quantityMilliunits,
-          );
-        }
-        final name = (order.customerName ?? '').trim().isEmpty
-            ? order.numberLabel
-            : order.customerName!.trim();
-        entries.add(
-          HistoryEntry(
-            id: 'faktur_${order.id}_${day.key.toIso8601String()}',
-            partyName: name,
-            partyInitial: name.characters.first.toUpperCase(),
-            partySub: '',
-            docNo: order.numberLabel,
-            day: day.key,
-            time: toAddisAbabaTime(day.value.last.createdAt),
-            lines: [
-              for (final l in order.lines)
-                if (qty.containsKey(l.id))
-                  HistoryLine(
-                    label: l.productNameSnapshot,
-                    qtyText: '${_q(qty[l.id]!)} ${l.unitLabel ?? ''}'.trim(),
-                  ),
-            ],
-            chips: const [StatusChipData('Faktur', tone: StatusTone.purple)],
-            filterKeys: const {'faktur'},
-            searchText: [
-              name,
-              order.numberLabel,
-              for (final l in order.lines)
-                if (qty.containsKey(l.id)) l.productNameSnapshot,
-            ].join(' ').toLowerCase(),
-          ),
-        );
+      for (final entry in fakturGiveEntries(order, range, pickup: true)) {
+        _fakturs[entry.id] = order;
+        entries.add(entry);
       }
     }
     return entries;
@@ -773,30 +736,10 @@ class PickupHistorySource implements HistorySource {
         builder: (_) => sale != null
             ? _DonePickupDetail(
                 order: sale,
-                repository: repository,
+                repository: repository!,
                 currentUser: currentUser,
               )
-            : HistoryPreviewScaffold(
-                title: entry.docNo,
-                chips: entry.chips,
-                details: [
-                  HistoryDetail('Customer', entry.partyName),
-                  HistoryDetail('Date', formatHistoryDay(entry.day)),
-                ],
-                tabs: [
-                  HistoryTab(
-                    'Items',
-                    (_) => KitCard(
-                      child: Column(
-                        children: [
-                          for (final line in entry.lines)
-                            SummaryRow(line.label, line.qtyText),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            : FakturGiveDetail(order: _fakturs[entry.id]!, entry: entry),
       ),
     );
   }
@@ -844,6 +787,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       if (!l.isDeleted && BulkOrderMath.isLeftForPickup(l, _order.takes)) l,
   ];
   int _left(BulkOrderLine l) => BulkOrderMath.leftForPickup(l, _order.takes);
+  int _given(BulkOrderLine l) => BulkOrderMath.taken(l, _order.takes);
 
   /// What is left, at the price it was sold for.
   String _sold(BulkOrderLine l) =>
@@ -1165,7 +1109,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       final name = (t.createdByName ?? '').trim();
       history.add((
         time: t.createdAt,
-        text: '● ${_pickupTake(_order, t) ? 'Handed over' : 'Given by warehouse'}: '
+        text: '● ${isPickupTake(_order, t) ? 'Handed over' : 'Given by warehouse'}: '
             '${lineText(t)} ${formatAddisDateTime(t.createdAt)}'
             '${name.isEmpty ? '' : ' · $name'}',
       ));
@@ -1243,9 +1187,12 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
             const SizedBox(height: 14),
             LinesTable(
               rowCount: _lines.length,
+              phoneBreakpoint: 780,
               columns: const [
                 LinesTableColumn('Item', flex: 4),
-                LinesTableColumn('Left', width: 100, align: TextAlign.right),
+                LinesTableColumn('Bought', width: 90, align: TextAlign.right),
+                LinesTableColumn('Given', width: 90, align: TextAlign.right),
+                LinesTableColumn('Left', width: 90, align: TextAlign.right),
                 LinesTableColumn(
                   'Sold price',
                   width: 130,
@@ -1260,7 +1207,17 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
               cells: (i) {
                 final l = _lines[i];
                 return [
-                  _named(l, LineItemCell(l.productNameSnapshot)),
+                  _named(
+                    l,
+                    LineItemCell(
+                      l.productNameSnapshot,
+                      sub: l.cancelledMilliunits > 0
+                          ? '${_qty(l, l.cancelledMilliunits)} refunded'
+                          : null,
+                    ),
+                  ),
+                  LineAmountCell(_qty(l, l.quantityMilliunits), bold: false),
+                  LineAmountCell(_qty(l, _given(l)), bold: false),
                   LineAmountCell(_qty(l, _left(l))),
                   LineAmountCell(_sold(l)),
                   if (_canGive) stepper(l) else const SizedBox.shrink(),
@@ -1275,8 +1232,14 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                       l,
                       LineItemCell(
                         '${i + 1}. ${l.productNameSnapshot}',
-                        sub:
-                            'Left ${_qty(l, _left(l))} · Sold price ${_sold(l)}',
+                        sub: [
+                          'Bought ${_qty(l, l.quantityMilliunits)}',
+                          'Given ${_qty(l, _given(l))}',
+                          if (l.cancelledMilliunits > 0)
+                            'Refunded ${_qty(l, l.cancelledMilliunits)}',
+                          'Left ${_qty(l, _left(l))}',
+                          'Sold price ${_sold(l)}',
+                        ].join(' · '),
                       ),
                     ),
                     if (_canGive) stepper(l),

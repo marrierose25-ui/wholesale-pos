@@ -1353,7 +1353,21 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  String _itemSub(_LineEdit e) {
+  /// "4 sent to ቀሪ እቃ", or null when nothing of the line was sent there.
+  String? _sentToPickup(_LineEdit e) {
+    final original = e.original;
+    var sent = 0;
+    for (final t in _order?.takes ?? const <BulkOrderTake>[]) {
+      if (t.isLater && t.lineId == original?.id) sent += t.quantityMilliunits;
+    }
+    return sent == 0
+        ? null
+        : '${MoneyUtils.milliunitsToString(sent)} sent to ቀሪ እቃ';
+  }
+
+  /// [withSent] false leaves the ቀሪ እቃ amount out, for a row that shows it
+  /// on its own line.
+  String _itemSub(_LineEdit e, {bool withSent = true}) {
     final order = _order;
     final original = e.original;
     final parts = <String>[];
@@ -1361,8 +1375,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (order != null && original != null) {
       final taken = BulkOrderMath.taken(original, order.takes);
       final live = BulkOrderMath.activeQty(original);
-      if (BulkOrderMath.isLeftForPickup(original, order.takes)) {
-        parts.add('Sent to ቀሪ እቃ');
+      final sent = _sentToPickup(e);
+      if (sent != null) {
+        if (withSent) parts.add(sent);
       } else if (taken >= live && live > 0) {
         parts.add('Given ✓');
       } else {
@@ -1646,7 +1661,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           LineItemCell(
             e.name,
             sub: _itemSub(e),
-            subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+            subColor: _lineOverStock(e) || _sentToPickup(e) != null
+                ? AppDesign.amountRed
+                : null,
           ),
           _unitCell(e, rowEditable),
           _qtyCell(e, rowEditable, i),
@@ -1670,7 +1687,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   child: LineItemCell(
                     '${i + 1}. ${e.name}',
                     sub: _itemSub(e),
-                    subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+                    subColor: _lineOverStock(e) || _sentToPickup(e) != null
+                        ? AppDesign.amountRed
+                        : null,
                   ),
                 ),
                 LineAmountCell(
@@ -1714,11 +1733,13 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final over = _lineOverStock(e);
     final saved = _order != null && e.original != null;
     final info = _itemSub(e);
+    final sent = _sentToPickup(e);
     return PhoneLine(
       key: ObjectKey(e),
       number: i + 1,
       name: e.name,
-      detail: saved ? info : '',
+      detail: saved ? _itemSub(e, withSent: false) : '',
+      note: sent,
       stock: saved || noUnit ? '' : info,
       warning: saved
           ? null

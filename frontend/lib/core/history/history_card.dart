@@ -135,7 +135,6 @@ class HistoryCard extends StatelessWidget {
           ],
         ),
       if (extra > 0) _more(extra),
-      ..._rest(),
       ..._progress(),
       if (entry.chips.isNotEmpty || entry.totalMinor != null)
         Padding(
@@ -246,36 +245,6 @@ class HistoryCard extends StatelessWidget {
   );
 
   /// What went to ቀሪ እቃ, with where each stands.
-  List<Widget> _rest() => [
-    if (entry.restLines.isNotEmpty) ...[
-      const SizedBox(height: 8),
-      Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-        decoration: BoxDecoration(
-          color: AppDesign.headerTint,
-          borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'ቀሪ እቃ',
-              style: AppDesign.body(color: AppDesign.textMuted, fontSize: 12),
-            ),
-            for (final line in entry.restLines)
-              Row(
-                children: [
-                  Expanded(child: _LineRow(line: line, showAmount: false)),
-                  const SizedBox(width: 10),
-                  StatusChip.fromData(line.status!),
-                ],
-              ),
-          ],
-        ),
-      ),
-    ],
-  ];
-
   List<Widget> _progress() => [
     if (entry.progress != null) ...[
       const SizedBox(height: 10),
@@ -434,8 +403,7 @@ class HistoryCard extends StatelessWidget {
                     showAmount: entry.lines.any((l) => l.amountMinor != null),
                   ),
                 if (extra > 0) _more(extra),
-                ..._rest(),
-                ..._progress(),
+                          ..._progress(),
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,

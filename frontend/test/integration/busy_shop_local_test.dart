@@ -291,18 +291,6 @@ class _BusyShop {
     }
   }
 
-  /// Every till connected and up to date.
-  Future<void> _everybodySyncs() async {
-    for (final t in tills) {
-      t.offline = false;
-      t.line.bad = false;
-      if (t.native == null) continue;
-      t.signIn(t.user);
-      await t.native!.db.update('sync_outbox', {'next_attempt_at': null});
-      await t.native!.service.syncNow(forcePull: true);
-    }
-  }
-
   /// What the app does not show to these two (the browser refuses it).
   static const _noPage = {
     'seller-1': {

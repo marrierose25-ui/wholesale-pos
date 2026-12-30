@@ -80,8 +80,9 @@ For big orders that are paid over time.
    customer's **⋮** (Faktur > city): new fakturs of that customer then have it,
    until it is turned off there.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
-   not taken can be sent to **ቀሪ እቃ**. Undo any goods already given before
-   removing the release.
+   not taken can be sent to **ቀሪ እቃ**. The faktur then says in red under each
+   item how many went there, like "4 sent to ቀሪ እቃ". Undo any goods already
+   given before removing the release.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
@@ -91,8 +92,10 @@ For big orders that are paid over time.
 6. A payment typed wrong: the owner presses the arrow next to it on the faktur,
    also in history, and it is owed again. The Register does not change.
 
-In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
-that had goods left, and what became of them: Waiting, Given or Refunded.
+In every faktur **⋮ > History**, the **ቀሪ እቃ** button shows the same cards as
+Warehouse's ቀሪ እቃ history: one for each day goods were given or refunded.
+Open one to see how much of every item was bought, given, refunded and is left.
+Goods that still wait are on the **ቀሪ እቃ** list, not in history.
 
 If the unpaid rest goes on a new faktur, the owner closes the old one with
 **⋮ > Rest moved to a new faktur** and types the rest as የፊት ቀሪ on the new one.
@@ -107,6 +110,7 @@ amounts can be given in parts until the list is complete.
   **ቀሪ እቃ**.
 - **ቀሪ እቃ** lists goods that are paid but not taken, of sales and fakturs
   together, each faktur on its own card. Search finds a name, number or item.
+  A faktur says of each item how much was **Bought**, **Given** and is **Left**.
   **Sold price** is the price of all that is left. Hand them over, send them
   to a warehouse, refund them or swap them. **Refund** gives the money back and
   puts the goods in stock again. Every amount starts at 0: type what comes back,
@@ -114,6 +118,14 @@ amounts can be given in parts until the list is complete.
   On a faktur the full value of the goods goes back, or nothing with **No money
   back**, and its sale gets smaller. Cash comes out of the Register, although a
   payment marked on a faktur never goes into it.
+- **Faktur** has the same **ቀሪ እቃ** list beside **Fakturs**, with only fakturs
+  in it. It is one list: what is given or refunded on one page is gone from the
+  other, and goes to **ቀሪ እቃ history** in both (**⋮ > History**). A person with
+  only the **Faktur** tick opens it without Warehouse, and can refund there but
+  not hand over; handing over needs **ቀሪ እቃ** or **Faktur: give goods**.
+- **Warehouse history** and **ቀሪ እቃ history** say of every faktur item how much
+  was bought, given and refunded. Open a card to see what is left too, and under
+  **By time** each time goods were given.
 - The other lists show what must be given. Tick what leaves. To change an amount
   press **⋮ > Edit the sale**: the stock, the money
   and the list change together.
