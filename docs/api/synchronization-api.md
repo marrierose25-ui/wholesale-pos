@@ -1,7 +1,12 @@
 # Synchronization API
 
 Faktur refund groups include `bulk_order_cancels` rows identifying the
-cancelled lines. These rows are append-only.
+cancelled lines. These rows are append-only. Their `refund_method` is empty,
+not null, when no money went back, on every device.
+
+Warehouse takes and give undos travel in the same groups as before. Items and
+customers that arrive through the sync are written to the audit log by the
+server, with the signed-in user as the actor.
 
 Picklist item rows carry `qty_scale` alongside `requested_qty` and
 `taken_qty`. The scale is 1 for whole units and 1000 for thousandths.
