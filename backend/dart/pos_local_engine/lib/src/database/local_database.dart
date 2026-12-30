@@ -5,7 +5,7 @@ import 'package:sqflite_common/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:uuid/uuid.dart';
 
-import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_contracts/pos_contracts.dart' show kLocalSchemaVersion;
 
 import '../sync/sync_outbox.dart';
 import '../sync/sync_pull_applier.dart';
@@ -45,7 +45,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 3;
+  static const int schemaVersion = kLocalSchemaVersion;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 

@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/backend/app_backend.dart';
+import '../../core/utils/unzip.dart';
 import 'local_data_ops_provider.dart' show LocalDataOpsProvider;
 
 /// Adds the items, their stores and stock, the customers and the faktur cities
@@ -43,14 +43,24 @@ Future<({int items, int customers})> _add(
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
   try {
-    final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-    final data =
-        jsonDecode(utf8.decode(zipped ? gzip.decode(bytes) : bytes)) as Map;
-    // An older file has every table this reads.
-    final version = data['version'] as int;
-    if (version < 1 || version > schemaVersion) throw const FormatException();
+    List<int> raw = bytes;
+    if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+      raw = await gunzip(bytes);
+    }
+    final data = jsonDecode(utf8.decode(raw)) as Map;
+    final kind = data['kind'];
+    if (kind == 'cloud') {
+      final format = data['format'];
+      if (format != 1) throw const FormatException();
+    } else {
+      final version = data['version'] as int;
+      if (version < 1 || version > schemaVersion) throw const FormatException();
+    }
+    final tables = (kind == 'cloud')
+        ? (data['tables'] as Map? ?? const {})
+        : data;
     table = (name) => [
-      for (final row in data[name] as List)
+      for (final row in (tables[name] as List? ?? const []))
         if ((row as Map)['deleted_at'] == null) row.cast<String, dynamic>(),
     ];
     for (final name in const [
