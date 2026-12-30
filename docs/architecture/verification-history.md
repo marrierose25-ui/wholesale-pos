@@ -8,12 +8,12 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos`; `dart analyze` in all four packages | no issues |
-| Flutter suite | `flutter test` | 1,886 passed, 3 skipped, 1 failed (`banks_section_test.dart` at 1280 wide, fails the same way before Part 1); one test added afterwards passed, `test/core/sync` 258 passed |
+| Flutter suite | `flutter test` | 1,894 passed, 3 skipped, 0 failed, with pull request 19 joined |
 | Dart packages | `dart test` | pos_core 97, pos_contracts 1 passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, 202 passed, 0 failed |
-| Server database | `run_sql_suites.sh` | 42 of 42 passed |
+| Server database | `run_sql_suites.sh` | 43 of 43 passed |
 | Two devices and break-in | `tests/two_devices/run.sh` | passed |
-| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | seeds 7, 1, 2, 3, 5: 0 problems; carton size changes only while every device is synced |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | seeds 1, 3, 63 here and 63, 71, 73 in CI: 0 problems; carton sizes now change while devices are offline |
 | Web build | `flutter build web --release -t lib/main_web.dart` | built |
 | Not run | browser number tests (no browser), Windows build (not a Windows computer), `graphify update` (not installed) | |
 
