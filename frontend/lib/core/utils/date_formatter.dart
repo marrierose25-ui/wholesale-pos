@@ -43,6 +43,22 @@ const List<String> _shortMonths = [
 String formatDayShortCore(DateTime day) =>
     '${day.day} ${_shortMonths[day.month - 1]} ${day.year}';
 
+/// 'Dec 21' on the Addis Ababa clock.
+String formatMonthDayOf(DateTime dt) {
+  final t = toAddisAbabaTime(dt);
+  return '${_shortMonths[t.month - 1]} ${t.day}';
+}
+
+/// 'Dec 21' from a 'YYYY-MM-DD' database day.
+String formatMonthDay(String iso) {
+  final parts = iso.split('-');
+  if (parts.length < 3) return iso;
+  final month = int.tryParse(parts[1]);
+  final day = int.tryParse(parts[2]);
+  if (month == null || day == null || month < 1 || month > 12) return iso;
+  return '${_shortMonths[month - 1]} $day';
+}
+
 /// '17 Dec' — day and short month, no year (custom period labels).
 String formatDayMonthShort(DateTime day) =>
     '${day.day} ${_shortMonths[day.month - 1]}';

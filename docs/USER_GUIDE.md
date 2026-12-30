@@ -144,6 +144,8 @@ then shows which.
   The Register refuses any cash out or cash refund that would take it below
   zero: do Cash in first, or use the bank. A Register that is already below
   zero can still be put right with Cash in.
+- Editing or voiding a sale from an earlier day does not change the day that
+  was already closed: the difference counts on the day you make the change.
 - **Workers' pay:** what the workers earned on purchases and fakturs, and paying
   it (owner).
 - **Register history:** one card per day. Tap a day for its sales and cash, or

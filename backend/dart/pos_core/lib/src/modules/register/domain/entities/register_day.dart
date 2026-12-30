@@ -31,6 +31,9 @@ class RegisterDay {
   /// Cash paid on Salesman sales, less what went back for cancelled ones.
   final int salesmanCash;
 
+  /// The day of the sale edited or voided on this day, e.g. "Dec 21".
+  final String? editedSaleFrom;
+
   const RegisterDay({
     required this.day,
     required this.drawerStart,
@@ -50,6 +53,7 @@ class RegisterDay {
     this.bankRefunds = 0,
     this.workersPaid = 0,
     this.salesmanCash = 0,
+    this.editedSaleFrom,
   });
 
   /// Cash that came in on this day (for the one-line drawer check).
@@ -97,6 +101,7 @@ class RegisterDay {
     'bank_refunds': bankRefunds,
     'workers_paid': workersPaid,
     'salesman_cash': salesmanCash,
+    'edited_sale_from': editedSaleFrom,
   };
 
   factory RegisterDay.fromMap(Map<String, dynamic> map) => RegisterDay(
@@ -118,5 +123,6 @@ class RegisterDay {
     bankRefunds: (map['bank_refunds'] as num?)?.toInt() ?? 0,
     workersPaid: (map['workers_paid'] as num?)?.toInt() ?? 0,
     salesmanCash: (map['salesman_cash'] as num?)?.toInt() ?? 0,
+    editedSaleFrom: map['edited_sale_from'] as String?,
   );
 }

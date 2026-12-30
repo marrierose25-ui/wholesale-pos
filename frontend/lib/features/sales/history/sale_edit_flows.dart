@@ -7,6 +7,7 @@ import '../../../core/payments/bank_picker.dart';
 import '../../../core/payments/money_back.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
+import '../../../core/utils/date_formatter.dart';
 import 'sale_history_source.dart';
 
 /// The current tender split of [sale] (cash / bank / credit).
@@ -228,6 +229,13 @@ Future<bool> showEditPaymentsDialog(
               onPressed: problem != null
                   ? null
                   : () async {
+                      if (!await _confirmOldDayEdit(
+                        dialogContext,
+                        sale,
+                        (total - sale.totalMinorUnits).abs(),
+                      )) {
+                        return;
+                      }
                       final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
@@ -463,7 +471,14 @@ Future<bool> showReturnItemsDialog(
                       !choice.ready(refund)
                   ? null
                   : () async {
-                      final ok = await runAction<bool>(
+                      if (!await _confirmOldDayEdit(
+        dialogContext,
+        sale,
+        refund.abs(),
+      )) {
+        return;
+      }
+      final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
                           await deps.sales.editSale(
@@ -512,6 +527,31 @@ MoneyBackChoice _wayItWasPaid(Sale sale, int refund) {
         : 'BOTH',
     cashMinor: bank == 0 ? 0 : refund - bank,
     bankName: bank == 0 ? null : _bankOf(sale),
+  );
+}
+
+/// An edit of a sale from an earlier day does not change the day that was
+/// already closed; only the difference counts today.
+Future<bool> _confirmOldDayEdit(
+  BuildContext context,
+  Sale sale,
+  int difference,
+) async {
+  final now = DateTime.now();
+  final nowDay = DateTime(now.year, now.month, now.day);
+  final saleDay = DateTime(
+    sale.createdAt.year,
+    sale.createdAt.month,
+    sale.createdAt.day,
+  );
+  if (!saleDay.isBefore(nowDay)) return true;
+  return confirmAction(
+    context,
+    title: 'Edit of an older sale',
+    message: 'This sale is from ${formatMonthDayOf(sale.createdAt)}. '
+        'That day stays as it was closed. The difference of '
+        '${MoneyUtils.formatBr(difference)} counts today.',
+    confirmLabel: 'Save edit',
   );
 }
 

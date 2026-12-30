@@ -724,7 +724,9 @@ class RegisterScreenState extends State<RegisterScreen>
             SummaryRow('ቀሪ እቃ and faktur refunds', money(-day.cashRefunds)),
           if (day.cashPaymentChanges != 0)
             SummaryRow(
-              'Cash changes from edits',
+              day.editedSaleFrom == null
+                  ? 'Cash changes from edits'
+                  : 'Edit of a sale from ${formatMonthDay(day.editedSaleFrom!)}',
               money(day.cashPaymentChanges),
             ),
           const KitDivider(),

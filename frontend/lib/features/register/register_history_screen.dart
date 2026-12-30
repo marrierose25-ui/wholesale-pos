@@ -10,6 +10,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/plural.dart';
+import '../../core/utils/date_formatter.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_kit.dart';
 
@@ -605,7 +606,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   label: 'Drawer end',
                   value: formatMoney(d.drawerEnd),
                   caption: d.cashPaymentChanges != 0
-                      ? 'Sale edits ${formatMoney(d.cashPaymentChanges)}'
+                      ? '${d.editedSaleFrom == null ? 'Sale edits' : 'Edit of a sale from ${formatMonthDay(d.editedSaleFrom!)}'} ${formatMoney(d.cashPaymentChanges)}'
                       : null,
                   tone: StatusTone.blue,
                 ),

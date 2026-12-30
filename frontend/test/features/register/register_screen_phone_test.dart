@@ -104,6 +104,13 @@ void main() {
     final shift = await SqfliteShiftRepository(db).ensureActiveShift(ownerId);
     await SqfliteShiftRepository(db).addCashMovement(
       shift.id,
+      'DEPOSIT',
+      50000, // Cash in first so the drawer can cover the withdrawal
+      'Cash in',
+      userId: ownerId,
+    );
+    await SqfliteShiftRepository(db).addCashMovement(
+      shift.id,
       'WITHDRAWAL',
       20000, // Br 200 in minor units
       'Shop rent',
@@ -113,6 +120,6 @@ void main() {
     final snapshot = await SqfliteShiftRepository(db)
         .getRegisterSnapshot(DateRange.today());
     expect(snapshot['today_withdrawals'], 20000);
-    expect(snapshot['balance'], -20000); // withdrawal drains the drawer
+    expect(snapshot['balance'], 30000); // withdrawal drains the drawer
   });
 }
