@@ -71,6 +71,14 @@ BEGIN
     RAISE EXCEPTION 'day 2 did not get edit and void: %', d2;
   END IF;
   RAISE NOTICE 'PASS later edit and cash void stay on their own day';
+  -- With the void gone, day 2 holds only the edit and names the sale's day.
+  DELETE FROM public.cash_movements WHERE id = 'cm1';
+  SELECT elem INTO d2 FROM jsonb_array_elements(
+    public.pos_register_days(t, '2026-12-21'::date, '2026-12-22'::date)) elem
+    WHERE elem->>'day' = '2026-12-22';
+  IF d2->>'edited_sale_from' IS DISTINCT FROM '2026-12-21' THEN
+    RAISE EXCEPTION 'a day with only an edit names no sale day: %', d2;
+  END IF;
 END $$;
 
 ROLLBACK;
