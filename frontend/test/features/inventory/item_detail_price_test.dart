@@ -8,6 +8,7 @@ import 'package:pos_core/reporting.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/auth/features.dart';
 import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 
 /// Minimal fakes: `noSuchMethod` satisfies the unused contract members so
@@ -57,6 +58,20 @@ class _FakeDirectPurchases implements DirectPurchaseRepository {
   @override
   Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId) async =>
       const [];
+}
+
+class _DeleteProducts implements ProductRepository {
+  String? deleted;
+
+  @override
+  Future<void> deactivate(String id) async => deleted = id;
+
+  @override
+  Future<Product?> getById(String id) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
 }
 
 class _FakeStockOps implements StockOperationsRepository {
@@ -151,6 +166,52 @@ Widget _screen({
 }
 
 void main() {
+  testWidgets('Deleting an item shows stock in each store', (tester) async {
+    final product = _product();
+    final products = _DeleteProducts();
+    await tester.pumpWidget(MaterialApp(
+      home: ItemDetailScreen(
+        product: product,
+        repository: _FakeInventory([
+          InventoryItem(product: product, stocks: const [
+            StoreStock(storeId: 's1', storeName: 'Main', onHandMilliunits: 12000, reorderMilliunits: 0),
+            StoreStock(storeId: 's2', storeName: 'Shop', onHandMilliunits: 3000, reorderMilliunits: 0),
+          ]),
+        ], [_store()]),
+        productRepository: products,
+        currentUser: _user(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MoreMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Main 12 kg, Shop 3 kg. Delete anyway?'), findsOneWidget);
+    await tester.tap(find.text('Delete anyway'));
+    await tester.pumpAndSettle();
+    expect(products.deleted, product.id);
+  });
+
+  testWidgets('Deleting an item without stock uses the normal confirmation', (tester) async {
+    final product = _product();
+    await tester.pumpWidget(MaterialApp(
+      home: ItemDetailScreen(
+        product: product,
+        repository: _FakeInventory([_item(product, onHandMilliunits: 0)], [_store()]),
+        productRepository: _DeleteProducts(),
+        currentUser: _user(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MoreMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete item'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('hidden from inventory and sales'), findsOneWidget);
+    expect(find.text('Delete anyway'), findsNothing);
+  });
+
   // avgCostMm 8,000,000 = 80.00 minor per smallest unit (kg here).
   // Selling 999.00 -> margin (99900-8000)/99900 = 92.0%.
   // Stock: 5000 milliunits = 5 kg -> value 5 * 80.00 = 400.00.
