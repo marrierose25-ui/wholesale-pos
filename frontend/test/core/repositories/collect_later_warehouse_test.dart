@@ -407,6 +407,35 @@ void main() {
     expect(cash.createdAt.isAfter(cash.saleDate.subtract(const Duration(seconds: 1))), isTrue);
   });
 
+  test('items refunded together are one part, and two banks are two parts', () async {
+    await saveSale(id: 'two', storeId: 'counter', qtyBilling: 5, takeNowBilling: 0);
+    Future<void> row(String id, int amount, String method, String? bank, DateTime at) =>
+        db.insert('sale_pickups', {
+          'id': id, 'sale_id': 'two', 'sale_item_id': 'item-two',
+          'kind': 'CANCEL', 'quantity_milliunits': amount,
+          'refund_minor_units': amount, 'refund_method': method,
+          'bank_name': bank, 'created_by': 'owner-1',
+          'created_at': at.toIso8601String(),
+        });
+    final now = DateTime.now();
+    final later = now.add(const Duration(seconds: 1));
+    await row('a', 200, 'CASH', null, now);
+    await row('b', 300, 'CASH', null, now);
+    await row('c', 200, 'BANK', 'CBE', later);
+    await row('d', 300, 'BANK', 'Awash', later);
+    final list = await pickups.listRefunds(
+      from: now.subtract(const Duration(days: 1)),
+      to: now.add(const Duration(days: 1)),
+    );
+    expect(
+      [for (final r in list) [for (final p in r.parts) '${p.method} ${p.bankName} ${p.amountMinorUnits}']],
+      [
+        unorderedEquals(['BANK CBE 200', 'BANK Awash 300']),
+        ['CASH null 500'],
+      ],
+    );
+  });
+
   test('half a carton is sent in kg, and a refund ends the list', () async {
     await db.update('products', {
       'unit': 'carton',

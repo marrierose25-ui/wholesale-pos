@@ -159,6 +159,87 @@ void main() {
     expect(await drawer(), 0);
   });
 
+  test('an edit, a swap, a void request and a Cash in void are refused too', () async {
+    await bankSale(id: 'cs', cash: 10000);
+    await bankSale(id: 'cl', bank: 10000, collectLater: true);
+    await bankSale(id: 'cv', cash: 10000);
+    await addCashIn(5000);
+    await sales.requestVoid('cv', 'owner', 'wrong');
+    // A cash out made without internet empties the drawer.
+    await db.insert('cash_movements', {
+      'id': 'sync-out', 'shift_id': 'sh-1', 'user_id': 'owner',
+      'type': 'WITHDRAWAL', 'amount_minor_units': await drawer(),
+      'reason': 'Offline', 'created_at': iso,
+    });
+    Future<List<Object>> state() async => [
+      await drawer(),
+      (await db.query('store_inventory')).single['on_hand_milliunits']!,
+      await db.query('sales', columns: ['id', 'status', 'total_minor_units']),
+      (await db.query('sale_pickups')).length,
+    ];
+    final before = await state();
+    final request = (await db.query('void_requests')).single['id'] as String;
+    final cashIn = (await db.query('cash_movements', where: "type = 'DEPOSIT'"))
+        .single['id'] as String;
+    final smaller = Sale(
+      id: 'new', receiptNumber: 'R-new', cashierId: 'owner', deviceId: 'd-1',
+      shiftId: 'sh-1', customerId: 'c-1', customerName: 'Abebe',
+      collectLater: true, subtotalMinorUnits: 5000, discountMinorUnits: 0,
+      totalMinorUnits: 5000, paymentMethod: 'CASH', amountPaidMinorUnits: 5000,
+      changeMinorUnits: 0, createdAt: now,
+      items: [SaleItem(
+        id: 'i-new', saleId: 'new', productId: 'p-1', stockStoreId: 'st-1',
+        productNameSnapshot: 'Sugar', unitPriceSnapshotMinorUnits: 10000,
+        quantityText: '0.5', billingQuantityMilliunits: 500,
+        lineTotalMinorUnits: 5000, takeNowBillingMilliunits: 0,
+      )],
+    );
+    for (final action in <Future<void> Function()>[
+      () => sales.editSale(const SaleEdit(
+        saleId: 'cs', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'p-1', unitIndex: 0,
+            quantityMilliunits: 500, unitPriceMinorUnits: 10000)],
+        newPayments: SalePaymentSplit(cash: 5000, bank: 0, loan: 0),
+      ), userId: 'owner'),
+      () => pickups.swap(saleId: 'cl', cancelMilliunits: {'i-cl': 1000},
+          newSale: smaller, userId: 'owner'),
+      () => sales.approveVoidRequest(request, 'owner'),
+      () => shifts.requestCashMovementVoid(cashIn, 'wrong', userId: 'owner'),
+    ]) {
+      await expectLater(action(),
+          throwsA(predicate((e) => '$e'.contains('It holds 0 Br.'))));
+      expect(await state(), before);
+    }
+  });
+
+  test('saving a faktur that gives a refund needs the cash', () async {
+    BulkOrder order(int qty) => BulkOrder(
+      id: 'bo-1', customerId: 'c-1', storeId: 'st-1', createdBy: 'owner',
+      createdAt: now, updatedAt: now,
+      lines: [BulkOrderLine(
+        id: 'bl-1', orderId: 'bo-1', lineNo: 1, productId: 'p-1',
+        productNameSnapshot: 'Sugar', unitFactorMilliunits: 1000,
+        quantityMilliunits: qty, listPriceMinorUnits: 20000,
+        unitPriceMinorUnits: 20000, workersPriceMinorUnits: 0,
+        createdAt: now, updatedAt: now,
+      )],
+    );
+    await bulk.save(order: order(2000), userId: 'owner');
+    await bulk.payFaktur(orderId: 'bo-1', cashMinor: (await bulk.get('bo-1')).balance,
+        bankMinor: 0, full: false, userId: 'owner');
+    await db.insert('cash_movements', {
+      'id': 'sync-out', 'shift_id': 'sh-1', 'user_id': 'owner',
+      'type': 'WITHDRAWAL', 'amount_minor_units': await drawer(),
+      'reason': 'Offline', 'created_at': iso,
+    });
+    await expectLater(
+      bulk.save(order: order(500), userId: 'owner', refundMethod: 'CASH'),
+      throwsA(predicate((e) => '$e'.contains('It holds 0 Br.'))),
+    );
+    expect((await db.query('bulk_order_lines')).single['quantity_milliunits'], 2000);
+    expect((await db.query('bulk_order_payments', where: "kind = 'REFUND'")), isEmpty);
+  });
+
   test("workers' pay over the drawer is refused with the same message", () async {
     await db.insert('workers_pay_entries', {
       'id': 'wp:p-1', 'kind': 'PURCHASE', 'source_id': 'dp-1',

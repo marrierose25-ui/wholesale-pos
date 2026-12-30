@@ -98,6 +98,16 @@ void main() {
     });
   }
 
+  test('a day with only an edit says the sale it was edited from', () async {
+    await seed(
+      day1: '2026-12-21', day2: '2026-12-22',
+      editAt: '2026-12-22T10:00:00', voidAt: '2026-12-22T11:00:00',
+    );
+    await db.update('cash_movements', {'void_status': null, 'voided_at': null});
+    final d2 = (await days()).firstWhere((d) => d.day == DateTime(2026, 12, 22));
+    expect(d2.editedSaleFrom, '2026-12-21');
+  });
+
   test('edit at 23:30 and at 00:30 Addis time land on the right day', () async {
     for (final (editAt, voidAt, expectedDay) in [
       ('2026-12-21T23:30:00', '2026-12-21T23:31:00', '2026-12-21'),
