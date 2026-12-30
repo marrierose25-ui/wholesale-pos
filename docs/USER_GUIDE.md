@@ -79,8 +79,10 @@ For big orders that are paid over time.
 6. A payment typed wrong: the owner presses the arrow next to it on the faktur,
    also in history, and it is owed again. The Register does not change.
 
-In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
-that had goods left, and what became of them: Waiting, Given or Refunded.
+In every faktur **⋮ > History**, the **ቀሪ እቃ** button shows the same cards as
+Warehouse's ቀሪ እቃ history: one for each day goods were given or refunded.
+Open one to see how much of every item was bought, given, refunded and is left.
+Goods that still wait are on the **ቀሪ እቃ** list, not in history.
 
 If the unpaid rest goes on a new faktur, the owner closes the old one with
 **⋮ > Rest moved to a new faktur** and types the rest as የፊት ቀሪ on the new one.

@@ -84,8 +84,6 @@ class HistoryCard extends StatelessWidget {
           if (entry.lines.isNotEmpty)
             '${shown.join(', ')}${extra > 0 ? ' +$extra more' : ''}',
           if (entry.progressLabel != null) entry.progressLabel!,
-          for (final l in entry.restLines)
-            'ቀሪ እቃ: ${l.label} ${l.qtyText}, ${l.status!.text}',
           if (entry.voidNote != null) entry.voidNote!,
         ].join('\n'),
         struck: entry.partyStruck,
@@ -226,40 +224,6 @@ class HistoryCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (entry.restLines.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-                    decoration: BoxDecoration(
-                      color: AppDesign.headerTint,
-                      borderRadius: BorderRadius.circular(
-                        AppDesign.fieldRadius,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'ቀሪ እቃ',
-                          style: AppDesign.body(
-                            color: AppDesign.textMuted,
-                            fontSize: 12,
-                          ),
-                        ),
-                        for (final line in entry.restLines)
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _LineRow(line: line, showAmount: false),
-                              ),
-                              const SizedBox(width: 10),
-                              StatusChip.fromData(line.status!),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
                 if (entry.progress != null) ...[
                   const SizedBox(height: 10),
                   ClipRRect(

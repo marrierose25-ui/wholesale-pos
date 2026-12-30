@@ -54,6 +54,7 @@ List<HistoryEntry> fakturGiveEntries(
   BulkOrder order,
   DateRange range, {
   required bool pickup,
+  String chip = 'Faktur',
 }) {
   // Per day: when it last changed, and the quantity given of each line.
   final days = <DateTime, ({DateTime last, Map<String, int> given})>{};
@@ -113,13 +114,13 @@ List<HistoryEntry> fakturGiveEntries(
               qtyText: _cardQty(order, l, given[l.id]!),
             ),
         ],
-        chips: const [StatusChipData('Faktur', tone: StatusTone.purple)],
+        chips: [StatusChipData(chip, tone: StatusTone.purple)],
         searchText: [
           name,
           order.numberLabel,
           for (final l in lines) l.productNameSnapshot,
         ].join(' ').toLowerCase(),
-        filterKeys: const {'faktur'},
+        filterKeys: {'faktur', if (pickup) 'rest'},
       ),
     );
   }

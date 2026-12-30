@@ -13,6 +13,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import '../pickups/faktur_give_history.dart';
 import '../pickups/pickups_screen.dart';
 import 'bulk_order_editor_screen.dart';
 
@@ -1523,25 +1524,57 @@ class _ArchivedFakturSource implements HistorySource {
   final PosInventoryRepository? inventory;
   final String? customerId;
   final Set<String>? customerIds;
+  final _pickups = <String, BulkOrder>{};
   _ArchivedFakturSource(this.repository, this.user, this.credit, this.inventory,
       [this.customerId, this.customerIds]);
   @override
   List<HistoryFilter> get filters => const [HistoryFilter('rest', 'ቀሪ እቃ')];
   @override
-  Future<List<HistoryEntry>> load(DateRange range) async => [
-    for (final o in await repository.list())
+  Future<List<HistoryEntry>> load(DateRange range) async {
+    _pickups.clear();
+    final entries = <HistoryEntry>[];
+    for (final o in await repository.list()) {
+      if ((customerId != null && o.customerId != customerId) ||
+          (customerIds != null && !customerIds!.contains(o.customerId))) {
+        continue;
+      }
       if ((o.archivedAt != null || o.isCancelled) &&
-          (customerId == null || o.customerId == customerId) &&
-          (customerIds == null || customerIds!.contains(o.customerId)) &&
-          !o.createdAt.isBefore(range.start) && o.createdAt.isBefore(range.end))
-        BulkOrderHistorySource.entryFor(o, null),
-  ];
+          !o.createdAt.isBefore(range.start) &&
+          o.createdAt.isBefore(range.end)) {
+        entries.add(BulkOrderHistorySource.entryFor(o, null));
+      }
+      // The same cards as in Warehouse's ቀሪ እቃ history.
+      for (final entry in fakturGiveEntries(
+        o,
+        range,
+        pickup: true,
+        chip: 'ቀሪ እቃ',
+      )) {
+        _pickups[entry.id] = o;
+        entries.add(entry);
+      }
+    }
+    return entries;
+  }
+
   @override
   HistorySummary summarize(List<HistoryEntry> visible) => HistorySummary([
-    HistorySummaryItem('Fakturs', '${visible.length}'),
+    HistorySummaryItem(
+      'Fakturs',
+      '${visible.where((e) => !_pickups.containsKey(e.id)).length}',
+    ),
   ]);
   @override
   Future<void> open(BuildContext context, HistoryEntry entry) async {
+    final pickup = _pickups[entry.id];
+    if (pickup != null) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => FakturGiveDetail(order: pickup, entry: entry),
+        ),
+      );
+      return;
+    }
     final o = await repository.get(entry.id);
     if (!context.mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => BulkOrderEditorScreen(
@@ -1729,36 +1762,6 @@ Future<bool?> showFakturPayDialog({
 /// Owner price list for one bulk-order customer.
 /// History entry builder for bulk orders (shared with the customer page).
 class BulkOrderHistorySource {
-  /// What of [line] went to ቀሪ እቃ, and what became of it.
-  static List<HistoryLine> _restLines(
-    BulkOrderLine line,
-    List<BulkOrderTake> takes,
-  ) {
-    final sent = takes.where((t) => t.isLater && t.lineId == line.id);
-    if (sent.isEmpty) return const [];
-    final waiting = BulkOrderMath.leftForPickup(line, takes);
-    final sentAt = sent.first.createdAt;
-    final given = [
-      for (final t in takes)
-        if (t.lineId == line.id && !t.isLater && !t.createdAt.isBefore(sentAt))
-          t.isTake ? t.quantityMilliunits : -t.quantityMilliunits,
-    ].fold(0, (sum, q) => sum + q);
-    final refunded = sent.first.quantityMilliunits - given - waiting;
-    HistoryLine row(int qty, StatusChipData status) => HistoryLine(
-      label: line.productNameSnapshot,
-      qtyText: '${MoneyUtils.milliunitsToString(qty)} ${line.unitLabel ?? ''}'
-          .trim(),
-      status: status,
-    );
-    return [
-      if (waiting > 0)
-        row(waiting, const StatusChipData('Waiting', tone: StatusTone.amber)),
-      if (given > 0)
-        row(given, const StatusChipData('Given', tone: StatusTone.green)),
-      if (refunded > 0) row(refunded, const StatusChipData('Refunded')),
-    ];
-  }
-
   static HistoryEntry entryFor(
     BulkOrder o,
     PosCustomer? customer, {
@@ -1778,14 +1781,12 @@ class BulkOrderHistorySource {
         )
         .length;
     final step = o.step;
-    final rest = [for (final l in live) ..._restLines(l, o.takes)];
     final balance = remaining?[o.id] ?? o.balance;
     final keys = <String>{
       if (o.isOpen && balance > 0) 'to_pay',
       if (step == BulkOrderStep.released) 'taking',
       if (step == BulkOrderStep.finished) 'finished',
       if (step == BulkOrderStep.cancelled) 'cancelled',
-      if (rest.isNotEmpty) 'rest',
     };
     final paidSoFar = o.totals.paid;
     final moneyChip = balance == 0
@@ -1837,7 +1838,6 @@ class BulkOrderHistorySource {
             amountMinor: BulkOrderMath.lineItemsTotal(l),
           ),
       ],
-      restLines: rest,
       chips: chips,
       totalMinor: totals.ownTotal,
       totalTone: o.isCancelled

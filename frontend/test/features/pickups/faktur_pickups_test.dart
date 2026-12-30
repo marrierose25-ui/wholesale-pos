@@ -549,7 +549,7 @@ void main() {
     });
   });
 
-  testWidgets('faktur history shows its ቀሪ እቃ as Waiting, then as Given', (
+  testWidgets('faktur history shows its ቀሪ እቃ like Warehouse history, with the detail', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -591,9 +591,8 @@ void main() {
         tester.getRect(find.text('ቀሪ እቃ').first).bottom,
         lessThanOrEqualTo(tester.getRect(find.byType(TextField).first).top),
       );
-      expect(find.text('20 bag'), findsOneWidget);
-      expect(find.text('Waiting'), findsOneWidget);
-      expect(find.text('Given'), findsNothing);
+      // Goods that still wait are on the ቀሪ እቃ list, not in history.
+      expect(find.text('No matching entries'), findsOneWidget);
 
       await bulk.take(lineId: 'line', quantityMilliunits: 15000, userId: 'owner');
       await bulk.cancelLines(
@@ -603,11 +602,18 @@ void main() {
         userId: 'owner',
       );
       await showHistory();
-      expect(find.text('Waiting'), findsNothing);
-      expect(find.text('15 bag'), findsOneWidget);
-      expect(find.text('Given'), findsOneWidget);
+      expect(
+        find.textContaining('15 given · 5 refunded'),
+        findsOneWidget,
+      );
+      expect(find.text('Finished'), findsNothing);
+      await tester.tap(find.textContaining('15 given · 5 refunded'));
+      await frames(tester);
+      for (final column in ['Bought', 'Given', 'Refunded', 'Left']) {
+        expect(find.text(column), findsOneWidget);
+      }
       expect(find.text('5 bag'), findsOneWidget);
-      expect(find.text('Refunded'), findsOneWidget);
+      expect(find.text('By time'), findsOneWidget);
     });
   });
 
