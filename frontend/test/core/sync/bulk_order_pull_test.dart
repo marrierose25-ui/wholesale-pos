@@ -95,6 +95,23 @@ void main() {
     'deleted_at': null,
   };
 
+  test('a release taken back here returns when another phone gave goods', () async {
+    Future<Object?> released() async =>
+        (await db.query('bulk_orders')).single['released_at'];
+    Future<void> server(String? releasedAt, String updatedAt) =>
+        SyncPullApplier(db).apply(SyncPullResult(changes: {
+          'bulk_orders': [
+            {...orderRow(), 'released_at': releasedAt, 'updated_at': updatedAt},
+          ],
+          'bulk_order_lines': [lineRow()],
+        }));
+    await server(null, '2026-12-11T09:00:00+00:00');
+    expect(await released(), isNull);
+    // The other phone gave goods, so the server keeps the release.
+    await server('2026-12-11T09:05:00+00:00', '2026-12-12T09:00:00+00:00');
+    expect(await released(), isNotNull);
+  });
+
   test('a line of a refused faktur change goes away again', () async {
     final added = {...lineRow(), 'id': 'line-2', 'line_no': 2};
     await SyncPullApplier(db).apply(

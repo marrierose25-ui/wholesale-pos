@@ -199,6 +199,57 @@ void main() {
     PathProviderPlatform.instance = _FakePathProvider(temp.path);
     final path = await DataExporter.exportToJson(db, requestingUserId: 'owner-1');
     expect(File(path).readAsStringSync(), contains('bulk_order_cancels'));
+    final before = await db.query('bulk_order_cancels');
+    final other = await LocalDatabase.openAt('${temp.path}/other.db');
+    addTearDown(other.close);
+    await other.insert('users', (await db.query('users')).single);
+    await DataImporter.importFromJson(other, path, requestingUserId: 'owner-1');
+    expect(await other.query('bulk_order_cancels'), before);
+  });
+
+  test('a faktur refund made here arrives on another device', () async {
+    await later();
+    await bulk.cancelLines(
+      orderId: 'bo-1',
+      quantitiesMilliunits: {'line-1': 1000},
+      refundMethod: 'CASH',
+      userId: 'owner-1',
+    );
+    final temp = await Directory.systemTemp.createTemp('pos_faktur_pull');
+    addTearDown(() => temp.delete(recursive: true));
+    final other = await LocalDatabase.openAt('${temp.path}/other.db');
+    addTearDown(other.close);
+    for (final table in ['users', 'stores', 'products', 'pos_customers']) {
+      for (final row in await db.query(table)) {
+        await other.insert(table, row, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    // Rows as the server sends them: customer_id is the shop.
+    Future<List<Map<String, dynamic>>> sent(String table) async =>
+        [for (final row in await db.query(table)) {...row}];
+    await SyncPullApplier(other).apply(SyncPullResult(changes: {
+      'bulk_orders': [
+        for (final row in await sent('bulk_orders'))
+          {...row, 'customer_id': 'shop', 'pos_customer_id': row['customer_id']},
+      ],
+      for (final table in [
+        'bulk_order_lines', 'bulk_order_payments', 'bulk_order_cancels',
+      ])
+        table: await sent(table),
+    }));
+    Future<Object> seen(Database d) async => [
+      for (final r in await SqflitePickupRepository(d).listFakturRefunds(
+        from: now.subtract(const Duration(days: 1)),
+        to: now.add(const Duration(days: 1)),
+      ))
+        (
+          r.refundMinorUnits,
+          [for (final l in r.lines) '${l.productName} ${l.quantityMilliunits}'].join(),
+          [for (final part in r.parts) '${part.method} ${part.amountMinorUnits}'].join(),
+        ).toString(),
+    ];
+    expect(await seen(other), await seen(db));
+    expect(await seen(other), hasLength(1));
   });
 }
 

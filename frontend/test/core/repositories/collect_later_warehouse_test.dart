@@ -436,6 +436,30 @@ void main() {
     );
   });
 
+  test('an edit and a refund bring a deleted store back', () async {
+    await saveSale(id: 'del', storeId: 'counter', qtyBilling: 3, takeNowBilling: 0);
+    Future<void> delete() => db.update(
+        'stores', {'deleted_at': DateTime.now().toIso8601String()},
+        where: "id = 'counter'");
+    Future<Object?> deleted() async =>
+        (await db.query('stores', where: "id = 'counter'")).single['deleted_at'];
+    await delete();
+    await sales.editSale(const SaleEdit(
+      saleId: 'del', expectedRevision: 0, kind: 'ITEMS',
+      newLines: [SaleEditLine(productId: 'prod-1', unitIndex: 0,
+          quantityMilliunits: 2000, unitPriceMinorUnits: 1000)],
+      newPayments: SalePaymentSplit(cash: 2000, bank: 0, loan: 0),
+    ), userId: 'owner-1');
+    expect(await deleted(), isNull);
+    await delete();
+    final item = (await db.query('sale_items', where: "sale_id = 'del'")).single['id'] as String;
+    await pickups.cancelRemainder(
+      saleId: 'del', cancelMilliunits: {item: 1000},
+      refundMethod: 'BANK', userId: 'owner-1',
+    );
+    expect(await deleted(), isNull);
+  });
+
   test('half a carton is sent in kg, and a refund ends the list', () async {
     await db.update('products', {
       'unit': 'carton',
