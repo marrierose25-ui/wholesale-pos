@@ -3,6 +3,19 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
+## Part 2, the rest (Settings on the web, backup progress, missing tests) — 2026-12-30
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --no-pub --fatal-infos` in `frontend/` | no issues |
+| Flutter suite, part 1 | `flutter test --no-pub test/core` | 1,056 passed, 7 failed under four parallel runs; the failing backup and database files rerun alone: `test/core/backup` + `test/core/database` 37 passed, 0 failed |
+| Flutter suite, part 2 | `flutter test --no-pub` features a–p | 194 passed, 0 failed |
+| Flutter suite, part 3 | `flutter test --no-pub` features r–z and single files | 618 passed, 0 failed |
+| Flutter suite, part 4 | `flutter test --no-pub` the rest (live and two-devices skipped) | 38 passed, 1 skipped, 0 failed |
+| Chrome number tests | `flutter test --no-pub --platform chrome` on unzip, quantity box and money edges | not run: Chrome stalled on the CanvasKit fetch in this environment (3-minute timeout) |
+| Edge Functions | `deno fmt --check` (72 files), `deno check` pos-api/sync/licensing, `deno test` | clean; **210 passed, 0 failed** |
+| Web build | `flutter build web --release -t lib/main_web.dart` | built |
+
 ## Part 1 (undo give, thrown away records, warnings, audit log) — 2026-12-30
 
 | Check | Command | Result |

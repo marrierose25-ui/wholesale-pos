@@ -46,10 +46,12 @@ year.
   revoked_at}] }`. Full fingerprints are never returned; deactivation is
   keyed by the registration `id`. `deactivated_devices` has one entry per
   revoked fingerprint that has no active registration.
-- `deactivate_device` → `{ registration_id, device_fingerprint? }`. The
-  server refuses self-deactivation (409) and returns 404 for ids outside
-  the caller's tenant. Every deactivation is written to `license_audit`
-  and `pos_audit_logs`.
+- `deactivate_device` → `{ registration_id, device_fingerprint?, license? }`.
+  The device fields are optional: an owner's browser sends only
+  `registration_id` with its signed-in session, so it may deactivate a
+  device without a license. The server refuses self-deactivation (409) and
+  returns 404 for ids outside the caller's tenant. Every deactivation is
+  written to `license_audit` and `pos_audit_logs`.
 - `reactivate_device` → `{ registration_id }`. The only way a deactivated
   device gets back in: 404 for unknown or foreign ids,
   409 if the device is already active, 403 if the shop licence itself is
