@@ -525,6 +525,55 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     },
   );
 
+  @override
+  Future<void> undoGive(String saleId, {required String userId}) =>
+      _db.transaction((txn) async {
+        await _require(txn, userId, null);
+        final sale = await _sale(txn, saleId);
+        _refuseClosed(sale);
+        if (sale.givenAt == null) {
+          throw Exception('The goods are not given yet.');
+        }
+        final returned = await txn.query(
+          'salesman_returns',
+          columns: ['id'],
+          where: 'sale_id = ?',
+          whereArgs: [saleId],
+          limit: 1,
+        );
+        if (returned.isNotEmpty) {
+          throw Exception('Some of these goods came back already.');
+        }
+        final now = _now();
+        await txn.update(
+          'salesman_sales',
+          {
+            'given_at': null,
+            'given_by': null,
+            'give_undone_at': now,
+            'give_undone_by': userId,
+            'updated_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [saleId],
+        );
+        await _queue(
+          txn,
+          SyncEntities.salesmanSale,
+          'salesman_sales',
+          saleId,
+          userId,
+        );
+        await _audit(
+          txn,
+          userId,
+          'SALESMAN_GIVE_UNDONE',
+          'Undid giving ${_label(sale)}: '
+          '${MoneyUtils.milliunitsToString(sale.quantityMilliunits)} '
+          '${sale.unit} of ${sale.itemName}.',
+        );
+      });
+
   /// The cash part of [total] for [way], as the server's pos_refund_cash:
   /// null for a way that is not cash, bank or both.
   static int? _refundCash(RefundWay way, int total) => switch (way.method) {

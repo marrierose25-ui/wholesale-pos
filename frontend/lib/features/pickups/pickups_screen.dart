@@ -2138,6 +2138,8 @@ class PickupHistoryCard extends StatelessWidget {
                           ? (row.note != null && row.note!.startsWith('SWAP:')
                                 ? AppDesign.amountAmber
                                 : AppDesign.amountRed)
+                          : row.kind == 'UNDO_PICKUP'
+                          ? AppDesign.amountAmber
                           : AppDesign.amountGreen,
                       shape: BoxShape.circle,
                     ),
@@ -2148,7 +2150,7 @@ class PickupHistoryCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${row.kind == 'CANCEL' ? (row.note != null && row.note!.startsWith('SWAP:') ? 'Swapped' : 'Cancelled') : 'Handed over'} '
+                          '${row.kind == 'CANCEL' ? (row.note != null && row.note!.startsWith('SWAP:') ? 'Swapped' : 'Cancelled') : row.kind == 'UNDO_PICKUP' ? 'Undone' : 'Handed over'} '
                           '${nameOf(row.saleItemId)} '
                           // The bank part of a refund that was paid both ways
                           // is a row without goods.

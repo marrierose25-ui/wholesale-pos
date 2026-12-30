@@ -1516,7 +1516,7 @@ class SyncPullApplier {
       if (saleId == null ||
           saleItemId == null ||
           createdBy == null ||
-          (kind != 'PICKUP' && kind != 'CANCEL')) {
+          (kind != 'PICKUP' && kind != 'UNDO_PICKUP' && kind != 'CANCEL')) {
         skipped++;
         continue;
       }

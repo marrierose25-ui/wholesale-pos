@@ -275,12 +275,28 @@ void main() {
       );
       // The same columns as a new database has.
       final fresh = await LocalDatabase.openInMemory();
-      for (final t in ['salesman_payments', 'bulk_customers']) {
-        Future<List<Object?>> columns(Database d) async => [
+      for (final t in [
+        'salesman_payments',
+        'salesman_sales',
+        'bulk_customers',
+        'sale_pickups',
+        'picklist_items',
+      ]) {
+        Future<Set<Object?>> columns(Database d) async => {
           for (final c in await d.rawQuery('PRAGMA table_info($t)'))
             (c['name'], c['type'], c['notnull'], c['dflt_value']),
-        ];
+        };
         expect(await columns(db), await columns(fresh), reason: t);
+        // The indexes and triggers of a rebuilt table are easy to lose.
+        Future<Set<Object?>> parts(Database d) async => {
+          for (final r in await d.rawQuery(
+            "SELECT name FROM sqlite_master WHERE tbl_name = ? "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+            [t],
+          ))
+            r['name'],
+        };
+        expect(await parts(db), await parts(fresh), reason: t);
       }
       await fresh.close();
       await db.close();

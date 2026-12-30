@@ -252,6 +252,38 @@ void main() {
     expect(op.single['source_id'], sentItem.id);
   });
 
+  test('undo give moves the goods back to the warehouse', () async {
+    await saveSale(
+      id: 'undo-sale',
+      storeId: 'counter',
+      qtyBilling: 10,
+      takeNowBilling: 6000,
+    );
+    await pickups.sendToWarehouse(
+      saleId: 'undo-sale',
+      quantitiesMilliunits: {'item-undo-sale': 4000},
+      warehouseStoreId: 'wh',
+      userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    final counter = await onHand('counter');
+    final warehouse = await onHand('wh');
+    await picklists.updateItemQuantities(list.id, [
+      item.copyWith(takenQty: item.requestedQty),
+    ]);
+    expect(await onHand('wh'), warehouse - 4000);
+    await picklists.undoGive(
+      list.id,
+      item.id,
+      item.requestedQty,
+      userId: 'owner-1',
+    );
+    expect(await onHand('counter'), counter);
+    expect(await onHand('wh'), warehouse);
+    expect((await picklists.getPicklists()).single.status, 'PENDING');
+  });
+
   test('deleting a sent list before tick frees the quantity again', () async {
     await saveSale(
       id: 'del-sale',

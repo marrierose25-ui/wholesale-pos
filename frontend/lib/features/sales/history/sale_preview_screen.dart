@@ -523,7 +523,8 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     final cancelled = <String, int>{};
     for (final r in rows) {
       final map = r.kind == 'CANCEL' ? cancelled : collected;
-      map[r.saleItemId] = (map[r.saleItemId] ?? 0) + r.quantityMilliunits;
+      map[r.saleItemId] = (map[r.saleItemId] ?? 0) +
+          (r.kind == 'UNDO_PICKUP' ? -r.quantityMilliunits : r.quantityMilliunits);
     }
     return _listCard([
       for (final item in _sale.items)

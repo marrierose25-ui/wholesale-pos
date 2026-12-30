@@ -319,4 +319,72 @@ SELECT pg_temp.expect_true('fully collected sale leaves the waiting board',
     WHERE o->>'sale_id' = 'rf-sale'),
   'no waiting line left');
 
+-- Undo giving: 3000 was handed over by hand and 2000 from the list.
+CREATE FUNCTION pg_temp.undo_give(p_user text, p_qty int) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.pos_undo_give_picklist_item(
+    'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', p_user, pi.picklist_id, pi.id, p_qty)
+  FROM public.picklist_items pi
+  WHERE pi.customer_id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1' AND pi.sale_item_id = 'rf-line'
+$$;
+CREATE FUNCTION pg_temp.undo_hand(p_user text, p_qty bigint) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.pos_undo_pickup(
+    'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', p_user, 'rf-sale', 'rf-line', p_qty)
+$$;
+CREATE FUNCTION pg_temp.used() RETURNS bigint LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.pos_pickup_used('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'rf-line');
+END $$;
+CREATE FUNCTION pg_temp.sync_undo(p_user text, p_id text, p_qty bigint) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  t uuid := 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+  g text := public.pos_actor_grant_hash(gen_random_uuid()::text);
+BEGIN
+  INSERT INTO public.actor_grants (grant_hash, customer_id, user_id, device_fingerprint, expires_at)
+  VALUES (g, t, p_user, 'undo-device', now() + interval '1 hour');
+  INSERT INTO public.sync_mirror (customer_id, entity_type, entity_id, operation, device_id,
+    payload, actor_grant_hash, actor_grant_hashes, apply_status, received_at)
+  VALUES (t, 'sale_pickup', p_id, 'UPSERT', 'undo-device', jsonb_build_object(
+    'actor_id', p_user, 'sale_pickup', jsonb_build_object('id', p_id, 'sale_id', 'rf-sale',
+      'sale_item_id', 'rf-line', 'kind', 'UNDO_PICKUP', 'quantity_milliunits', p_qty,
+      'created_by', p_user, 'created_at', now())), g, jsonb_build_object(p_user, g),
+    'PENDING', clock_timestamp());
+  PERFORM public.pos_sync_apply(t, 500, 'undo-device');
+  RETURN (SELECT concat_ws(' ', apply_status, apply_error) FROM public.sync_mirror
+    WHERE customer_id = t AND entity_type = 'sale_pickup' AND entity_id = p_id);
+END $$;
+
+SELECT pg_temp.expect_error('only the owner undoes a give',
+  $q$SELECT pg_temp.undo_give('rf-pick', 1)$q$, 'Only the owner');
+SELECT pg_temp.expect_error('only the owner undoes a hand-over',
+  $q$SELECT pg_temp.undo_hand('rf-pick', 1000)$q$, 'Only the owner');
+SELECT pg_temp.expect_error('no more than was given',
+  $q$SELECT pg_temp.undo_give('rf-owner', 3)$q$, 'Only 2 can be undone');
+SELECT pg_temp.expect_error('list goods are undone on the list',
+  $q$SELECT pg_temp.undo_hand('rf-owner', 3001)$q$, '2 were given from the Warehouse list');
+SELECT pg_temp.expect_true('undoing one opens the list and moves one back',
+  pg_temp.undo_give('rf-owner', 1)->>'status' = 'PARTIAL' AND pg_temp.used() = 4000
+  AND pg_temp.stock('rf-wh') = 2000 AND pg_temp.stock('rf-store') = 1000,
+  pg_temp.used() || ' warehouse ' || pg_temp.stock('rf-wh'));
+SELECT pg_temp.expect_true('undoing the rest is as before the first give',
+  pg_temp.undo_give('rf-owner', 1)->>'status' = 'PENDING' AND pg_temp.used() = 3000
+  AND pg_temp.stock('rf-wh') = 3000 AND pg_temp.stock('rf-store') = 0,
+  pg_temp.used() || ' warehouse ' || pg_temp.stock('rf-wh'));
+SELECT pg_temp.expect_true('and it can be given again',
+  pg_temp.give('rf-owner', 2)->>'status' = 'COMPLETED' AND pg_temp.used() = 5000
+  AND pg_temp.stock('rf-wh') = 1000 AND pg_temp.stock('rf-store') = 2000,
+  pg_temp.used() || ' warehouse ' || pg_temp.stock('rf-wh'));
+SELECT pg_temp.expect_true('a hand-over is undone without moving stock',
+  pg_temp.undo_hand('rf-owner', 1000) IS NOT NULL AND pg_temp.used() = 4000
+  AND pg_temp.stock('rf-wh') = 1000 AND pg_temp.stock('rf-store') = 2000, pg_temp.used()::text);
+SELECT pg_temp.expect_true('a worker cannot send an undo',
+  pg_temp.sync_undo('rf-pick', 'undo-1', 1000) LIKE '%Only the owner can do this.' AND pg_temp.used() = 4000, '');
+SELECT pg_temp.expect_true('an owner''s device can',
+  pg_temp.sync_undo('rf-owner', 'undo-2', 1500) = 'APPLIED' AND pg_temp.used() = 2500, pg_temp.used()::text);
+SELECT pg_temp.expect_true('but not more than was handed over',
+  pg_temp.sync_undo('rf-owner', 'undo-3', 2501) LIKE '%Undo exceeds%' AND pg_temp.used() = 2500, '');
+SELECT pg_temp.expect_true('both undos are in the audit log',
+  (SELECT count(*) FROM public.pos_audit_logs WHERE customer_id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
+    AND action IN ('PICKLIST_GIVE_UNDONE', 'PICKUP_UNDONE')) = 3, '');
+
 COMMIT;

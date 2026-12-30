@@ -1148,10 +1148,7 @@ DO $do$ BEGIN
       WHERE si.customer_id = p_customer AND si.id = v_line->>'sale_item_id'), 0) THEN
       RAISE EXCEPTION 'These goods are not waiting any more.';
     END IF;$old$,
-    $new$    IF v_line->>'kind' = 'UNDO_PICKUP' THEN
-      IF NOT EXISTS (SELECT 1 FROM public.pos_users WHERE customer_id = p_customer AND id = p_actor AND role = 'OWNER' AND is_active = 1) THEN
-        RAISE EXCEPTION 'Owner access required.';
-      END IF;
+    $new$    IF upper(v_line->>'kind') = 'UNDO_PICKUP' THEN
       IF (v_line->>'quantity_milliunits')::bigint > COALESCE((
         SELECT COALESCE(SUM(CASE k.kind WHEN 'PICKUP' THEN k.quantity_milliunits WHEN 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE 0 END), 0)
         FROM public.sale_pickups k
@@ -1165,6 +1162,21 @@ DO $do$ BEGIN
       WHERE si.customer_id = p_customer AND si.id = v_line->>'sale_item_id'), 0) THEN
       RAISE EXCEPTION 'These goods are not waiting any more.';
     END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        PERFORM public.pos_pickup_sync_check(p_customer, rec.entity_id, rec.payload);$old$,
+    $new$        IF upper(sp->>'kind') = 'UNDO_PICKUP' THEN
+          PERFORM public.pos_salesman_require_owner(p_customer, v_actor_id);
+        END IF;
+        PERFORM public.pos_pickup_sync_check(p_customer, rec.entity_id, rec.payload);$new$);
+  PERFORM public.pos_patch_function('public.pos_take_picklist_pickup_item(uuid,text,text,text,integer)',
+    $old$  SELECT COALESCE(SUM(pk.quantity_milliunits)
+                  FILTER (WHERE pk.kind = 'PICKUP'), 0)
+       + COALESCE(SUM(pk.quantity_milliunits)
+                  FILTER (WHERE pk.kind = 'CANCEL'), 0)
+    INTO v_used
+  FROM public.sale_pickups pk
+  WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item.sale_item_id;$old$,
+    $new$  v_used := public.pos_pickup_used(p_customer, v_item.sale_item_id);$new$);
   PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
     $old$    SELECT COALESCE(SUM(pk.quantity_milliunits), 0) INTO v_used
       FROM public.sale_pickups pk
@@ -1205,7 +1217,9 @@ DO $do$ BEGIN
     END IF;
     v_step := 'undo_give';
   ELSIF r->>'given_at' IS NOT NULL AND s.given_at IS NULL
-     AND (r->>'give_undone_at' IS NULL OR (r->>'given_at')::timestamptz > (r->>'give_undone_at')::timestamptz) THEN
+     AND COALESCE((r->>'given_at')::timestamptz > GREATEST(
+       (r->>'give_undone_at')::timestamptz, s.give_undone_at), true) THEN
+    -- A device that did not know of the undo still sends the old "given".
     v_step := 'give';
   END IF;$new$);
   PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
@@ -1218,12 +1232,15 @@ DO $do$ BEGIN
     PERFORM public.pos_salesman_log_sale(
       p_customer, p_actor, 'SALESMAN_SALE_GIVEN', 'Gave', p_id);$old$,
     $new$  ELSIF v_step = 'undo_give' THEN
-    n.given_at := NULL;
-    n.given_by := NULL;
-    n.give_undone_at := (r->>'give_undone_at')::timestamptz;
-    n.give_undone_by := p_actor;
+    -- Undone and given again without internet arrives as one row.
+    n.given_at := CASE WHEN (r->>'given_at')::timestamptz > (r->>'give_undone_at')::timestamptz
+      THEN (r->>'given_at')::timestamptz END;
+    n.given_by := CASE WHEN n.given_at IS NOT NULL THEN p_actor END;
     PERFORM public.pos_salesman_log_sale(
-      p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Give undone', p_id);
+      p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Undid giving', p_id);
+    UPDATE public.salesman_sales SET give_undone_by = p_actor,
+      give_undone_at = (r->>'give_undone_at')::timestamptz
+    WHERE customer_id = p_customer AND id = p_id;
   ELSIF v_step = 'give' THEN
     PERFORM public.pos_require_any_feature(p_customer, p_actor,
       ARRAY['warehouse', 'warehouse_fill', 'bulk_orders_take']);
@@ -1232,72 +1249,121 @@ DO $do$ BEGIN
     n.given_by := p_actor;
     PERFORM public.pos_salesman_log_sale(
       p_customer, p_actor, 'SALESMAN_SALE_GIVEN', 'Gave', p_id);$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$    IF s.given_at IS NULL THEN RETURN 'DEFERRED: the goods are not given yet.'; END IF;$old$,
+    $new$    IF s.give_undone_at IS NOT NULL AND s.given_at IS NULL THEN
+      RETURN 'REFUSED: The goods are not given yet.';
+    END IF;
+    IF s.given_at IS NULL THEN RETURN 'DEFERRED: the goods are not given yet.'; END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_write(uuid,text,text,jsonb)',
+    $old$  ELSIF p_action = 'cancel_salesman_sale' THEN$old$,
+    $new$  ELSIF p_action = 'undo_give_salesman_sale' THEN
+    IF s.given_at IS NULL THEN RAISE EXCEPTION 'The goods are not given yet.'; END IF;
+    IF EXISTS (SELECT 1 FROM public.salesman_returns
+        WHERE customer_id = p_customer AND sale_id = v_id) THEN
+      RAISE EXCEPTION 'Some of these goods came back already.';
+    END IF;
+    UPDATE public.salesman_sales SET given_at = NULL, given_by = NULL,
+      give_undone_at = now(), give_undone_by = p_actor, updated_at = now()
+    WHERE customer_id = p_customer AND id = v_id;
+    PERFORM public.pos_salesman_log_sale(
+      p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Undid giving', v_id);
+
+  ELSIF p_action = 'cancel_salesman_sale' THEN$new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
-CREATE OR REPLACE FUNCTION public.pos_undo_give_picklist_item(
-  p_customer uuid,
-  p_actor text,
-  p_picklist_id text,
-  p_item_id text,
-  p_qty integer
+CREATE FUNCTION public.pos_undo_give_picklist_item(
+  p_customer uuid, p_actor text, p_picklist_id text, p_item_id text, p_qty integer
 ) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE
-  v_item public.picklist_items%ROWTYPE;
-  v_new_taken integer;
-  v_new_undone integer;
+  v_header record;
+  v_item   public.picklist_items%ROWTYPE;
+  v_line   record;
+  v_taken  integer;
+  v_back   bigint;
   v_status text;
+  v_op     text;
 BEGIN
+  PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
   IF COALESCE(p_qty, 0) <= 0 THEN
-    RAISE EXCEPTION 'Enter a quantity above zero.' USING ERRCODE = 'P0001';
+    RAISE EXCEPTION 'Enter a quantity above zero.';
   END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+  SELECT p.*, s.status AS sale_status INTO v_header FROM public.picklists p
+  LEFT JOIN public.sales s ON s.customer_id = p.customer_id AND s.id = p.sale_id
+  WHERE p.customer_id = p_customer AND p.id = p_picklist_id AND p.deleted_at IS NULL
+  FOR UPDATE OF p;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Picklist not found.'; END IF;
+  IF v_header.sale_status = 'VOIDED' THEN RAISE EXCEPTION 'This sale is voided.'; END IF;
   SELECT * INTO v_item FROM public.picklist_items
   WHERE customer_id = p_customer AND id = p_item_id AND picklist_id = p_picklist_id
-    AND deleted_at IS NULL
-  FOR UPDATE;
-  IF v_item.id IS NULL THEN
-    RAISE EXCEPTION 'Picklist item not found.' USING ERRCODE = 'P0002';
-  END IF;
+    AND deleted_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Item not found.'; END IF;
   IF p_qty > v_item.taken_qty THEN
-    RAISE EXCEPTION 'Only % can be undone.', v_item.taken_qty USING ERRCODE = 'P0001';
+    RAISE EXCEPTION 'Only % can be undone.',
+      trim_scale(v_item.taken_qty::numeric / v_item.qty_scale);
   END IF;
-  v_new_taken := v_item.taken_qty - p_qty;
-  v_new_undone := COALESCE(v_item.undone_qty, 0) + p_qty;
-  UPDATE public.picklist_items
-  SET taken_qty = v_new_taken,
-      undone_qty = v_new_undone,
-      updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+  v_taken := v_item.taken_qty - p_qty;
+
+  -- ቀሪ እቃ: the hand-over and the move between the stores go back too, with
+  -- the same parts that pos_give_picklist_items wrote.
+  SELECT si.* INTO v_line FROM public.sale_items si
+  JOIN public.sales sa ON sa.customer_id = si.customer_id AND sa.id = si.sale_id
+  WHERE si.customer_id = p_customer AND si.id = v_item.sale_item_id AND sa.collect_later;
+  IF FOUND AND COALESCE(v_item.pickup_milliunits, 0) > 0 AND v_item.requested_qty > 0 THEN
+    v_back := v_item.pickup_milliunits * LEAST(v_item.taken_qty, v_item.requested_qty)
+                / v_item.requested_qty
+            - v_item.pickup_milliunits * LEAST(v_taken, v_item.requested_qty)
+                / v_item.requested_qty;
+    IF v_back > 0 THEN
+      IF v_item.pickup_store_id <> v_line.stock_store_id THEN
+        v_op := gen_random_uuid()::text;
+        PERFORM public.pos_apply_stock_operation(p_customer, v_op, jsonb_build_object(
+          'stock_operation', jsonb_build_object(
+            'kind', 'TRANSFER', 'status', 'POSTED',
+            'store_id', v_line.stock_store_id, 'to_store_id', v_item.pickup_store_id,
+            'notes', 'PICKUP_TO_WAREHOUSE', 'source_kind', 'PICKUP_TO_WAREHOUSE',
+            'source_id', v_item.id, 'created_by', p_actor,
+            'created_at', now(), 'posted_at', now()),
+          'stock_movements', jsonb_build_array(
+            jsonb_build_object('id', v_op || ':0', 'operation_id', v_op,
+              'kind', 'TRANSFER_OUT', 'store_id', v_line.stock_store_id,
+              'product_id', v_line.product_id, 'quantity_milliunits', v_back,
+              'occurred_at', now(), 'created_at', now()),
+            jsonb_build_object('id', v_op || ':1', 'operation_id', v_op,
+              'kind', 'TRANSFER_IN', 'store_id', v_item.pickup_store_id,
+              'product_id', v_line.product_id, 'quantity_milliunits', v_back,
+              'occurred_at', now(), 'created_at', now()))), p_actor);
+      END IF;
+      INSERT INTO public.sale_pickups (customer_id, id, sale_id, sale_item_id, kind,
+        quantity_milliunits, refund_minor_units, created_by, created_at, received_at)
+      VALUES (p_customer, gen_random_uuid()::text, v_line.sale_id, v_line.id, 'UNDO_PICKUP',
+        v_back, 0, p_actor, now(), now());
+    END IF;
+  END IF;
+
+  UPDATE public.picklist_items SET taken_qty = v_taken, undone_qty = undone_qty + p_qty,
+    updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
   WHERE customer_id = p_customer AND id = v_item.id;
   SELECT CASE
     WHEN bool_and(taken_qty >= requested_qty) THEN 'COMPLETED'
-    WHEN bool_or(taken_qty > 0) THEN 'IN_PROGRESS'
-    ELSE 'PENDING'
-  END INTO v_status
+    WHEN bool_and(taken_qty <= 0) THEN 'PENDING'
+    ELSE 'PARTIAL' END INTO v_status
   FROM public.picklist_items
   WHERE customer_id = p_customer AND picklist_id = p_picklist_id AND deleted_at IS NULL;
-  UPDATE public.picklists
-  SET status = COALESCE(v_status, 'PENDING'),
-      updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+  UPDATE public.picklists SET status = v_status,
+    updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
   WHERE customer_id = p_customer AND id = p_picklist_id;
-  INSERT INTO public.audit_logs (customer_id, id, actor_user_id, action, entity_type, entity_id, details, created_at)
-  VALUES (
-    p_customer,
-    gen_random_uuid()::text,
-    p_actor,
-    'PICKLIST_GIVE_UNDONE',
-    'picklist_item',
-    v_item.id,
-    format('Undid giving %s of %s (picklist %s).', p_qty, v_item.product_name, p_picklist_id),
-    now()
-  );
-  RETURN jsonb_build_object(
-    'id', v_item.id,
-    'picklist_id', p_picklist_id,
-    'taken_qty', v_new_taken,
-    'undone_qty', v_new_undone,
-    'status', COALESCE(v_status, 'PENDING')
-  );
+  INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details)
+  VALUES (gen_random_uuid()::text, p_customer, p_actor, 'PICKLIST_GIVE_UNDONE',
+    format('Undid giving %s %s of %s to %s.',
+      trim_scale(p_qty::numeric / v_item.qty_scale), COALESCE(v_item.unit, ''),
+      v_item.product_name, v_header.customer_name));
+  RETURN jsonb_build_object('id', v_item.id, 'picklist_id', p_picklist_id,
+    'taken_qty', v_taken, 'undone_qty', v_item.undone_qty + p_qty, 'status', v_status);
 END;
 $$;
 
@@ -1313,7 +1379,7 @@ GRANT EXECUTE ON FUNCTION public.pos_undo_give_picklist_item(uuid,text,text,text
 REVOKE ALL ON FUNCTION public.pos_pickup_used(uuid,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_pickup_used(uuid,text) TO service_role;
 
-CREATE OR REPLACE FUNCTION public.pos_undo_pickup(
+CREATE FUNCTION public.pos_undo_pickup(
   p_customer uuid,
   p_actor text,
   p_sale_id text,
@@ -1329,6 +1395,9 @@ DECLARE
   v_hand bigint;
   v_id text := gen_random_uuid()::text;
 BEGIN
+  PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
   IF COALESCE(p_qty, 0) <= 0 THEN
     RAISE EXCEPTION 'Enter a quantity above zero.' USING ERRCODE = 'P0001';
   END IF;
@@ -1367,49 +1436,12 @@ BEGIN
   ) VALUES (
     p_customer, v_id, p_sale_id, p_sale_item_id, 'UNDO_PICKUP', p_qty, p_actor, now(), now()
   );
-  INSERT INTO public.audit_logs (customer_id, id, actor_user_id, action, entity_type, entity_id, details, created_at)
-  VALUES (
-    p_customer, gen_random_uuid()::text, p_actor, 'PICKUP_UNDONE', 'sale_pickup', v_id,
-    format('Undid pickup of %s for %s.', trim_scale(p_qty::numeric / 1000), v_item.product_name_snapshot), now()
-  );
+  INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details)
+  VALUES (gen_random_uuid()::text, p_customer, p_actor, 'PICKUP_UNDONE',
+    format('Undid handing over %s of %s to %s.', trim_scale(p_qty::numeric / 1000),
+      v_item.product_name_snapshot, COALESCE(v_sale.customer_name, 'the customer')));
   RETURN jsonb_build_object('id', v_id, 'quantity_milliunits', p_qty);
 END;
 $$;
 REVOKE ALL ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) TO service_role;
-
-CREATE OR REPLACE FUNCTION public.pos_undo_give_salesman_sale(
-  p_customer uuid,
-  p_actor text,
-  p_sale_id text
-) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE
-  v_sale public.salesman_sales%ROWTYPE;
-  v_now timestamptz := now();
-BEGIN
-  SELECT * INTO v_sale FROM public.salesman_sales
-  WHERE customer_id = p_customer AND id = p_sale_id FOR UPDATE;
-  IF v_sale.id IS NULL THEN
-    RAISE EXCEPTION 'Sale not found.' USING ERRCODE = 'P0002';
-  END IF;
-  IF v_sale.given_at IS NULL THEN
-    RAISE EXCEPTION 'These goods are not given yet.' USING ERRCODE = 'P0001';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.salesman_returns WHERE customer_id = p_customer AND sale_id = p_sale_id) THEN
-    RAISE EXCEPTION 'Some of these goods came back already.' USING ERRCODE = 'P0001';
-  END IF;
-  UPDATE public.salesman_sales
-  SET given_at = NULL,
-      given_by = NULL,
-      give_undone_at = v_now,
-      give_undone_by = p_actor,
-      updated_at = GREATEST(v_now, updated_at + interval '1 microsecond')
-  WHERE customer_id = p_customer AND id = p_sale_id;
-  PERFORM public.pos_salesman_log_sale(
-    p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Give undone', p_sale_id);
-  RETURN jsonb_build_object('id', p_sale_id, 'give_undone_at', v_now);
-END;
-$$;
-REVOKE ALL ON FUNCTION public.pos_undo_give_salesman_sale(uuid,text,text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.pos_undo_give_salesman_sale(uuid,text,text) TO service_role;

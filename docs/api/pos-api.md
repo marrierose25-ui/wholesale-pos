@@ -145,6 +145,7 @@ return `warning` naming the existing customer number and name.
 | `list_pickup_refunds` | POST | PICKUPS | Refund history grouped by refund, with payment parts and per-item totals |
 | `list_faktur_refunds` | POST | PICKUPS | Refunds of a faktur's ቀሪ እቃ lines, grouped by refund, with payment parts and picked-up lines |
 | `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, money back by `refund_method` CASH, BANK, BOTH (`refund_cash_minor` in cash, the rest by bank) or LOAN |
+| `undo_pickup` | POST | OWNER_ONLY | Undo goods handed over from ቀሪ እቃ (`sale_item_id`, `quantity_milliunits`); goods given from a Warehouse list are undone there |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
 All pickup actions are thin wrappers over `SECURITY DEFINER` functions
@@ -160,7 +161,8 @@ same transaction. `send_pickup_to_warehouse` returns `{picklist_id}` and
 only accepts a live store with `auto_picklist` and `pos_direct_deduction`.
 Giving a collect-later picklist line through `update_picklist_items` calls
 `pos_give_picklist_items`, which records the exact `PICKUP` and
-posts the warehouse-to-counter `TRANSFER` when the stores differ. The OWNER
+posts the warehouse-to-counter `TRANSFER` when the stores differ. `undo_give_picklist_item` (owner only) does the same
+backwards with an `UNDO_PICKUP` row. The OWNER
 check runs inside the RPC as well as at the gateway.
 
 ## Bulk Orders Module (Faktur)
@@ -394,6 +396,7 @@ milliunits. Errors use the normal `{ ok: false, error }` envelope.
 | `undo_salesman_payment` | owner only | Undoes a payment that counts (`payment_id`); its cash leaves the Register today |
 | `return_salesman_sale` | owner only | Goods of a given sale come back (`return_id`, `quantity_milliunits`, `reason`, `refund`); the money that is now too much goes back the way `refund` says |
 | `give_salesman_sale` | a warehouse tick | |
+| `undo_give_salesman_sale` | owner only | The goods wait in the Warehouse again (`id`), the money stays; refused once goods came back |
 | `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid; `cancel_salesman_sale` takes a `refund` for how the paid money goes back |
 
 The exact fields are in `CloudSalesmanRepository`

@@ -149,6 +149,31 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
     );
   }
 
+  Future<void> _undoGive() async {
+    final sale = _sale;
+    final qty = formatQty(sale.quantityMilliunits, sale.unit);
+    final ok = await confirmAction(
+      context,
+      title: 'Undo giving $qty?',
+      message: '${sale.itemName} waits in the Warehouse again. The money stays.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await _after(
+      runAction<bool>(
+        context,
+        action: () async {
+          await widget.repository.undoGive(sale.id, userId: _user);
+          return true;
+        },
+        successTitle: 'Give undone',
+        successDetail: (_) => '${sale.itemName} $qty',
+        failTitle: 'Not undone',
+      ).then((done) => done == true),
+    );
+  }
+
   Future<void> _return() => _after(
     showSalesmanReturnDialog(
       context,
@@ -230,6 +255,8 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
               if (phone && edit) MoreMenuItem(label: 'Edit', onTap: _edit),
               if (ret)
                 MoreMenuItem(label: 'Return', onTap: _return),
+              if (ret && sale.returns.isEmpty)
+                MoreMenuItem(label: 'Undo give', onTap: _undoGive),
               if (phone && edit)
                 MoreMenuItem(
                   label: 'Cancel sale',

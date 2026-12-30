@@ -300,69 +300,56 @@ class SqflitePicklistRepository implements PicklistRepository {
       throw Exception('Enter a quantity above zero.');
     }
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'owner');
+      await requireOwner(txn, userId);
+      final lists = await txn.rawQuery(
+        'SELECT p.customer_name, s.status AS sale_status FROM picklists p '
+        'LEFT JOIN sales s ON s.id = p.sale_id '
+        'WHERE p.id = ? AND p.deleted_at IS NULL',
+        [picklistId],
+      );
+      if (lists.isEmpty) throw Exception('Picklist not found.');
+      if (lists.single['sale_status'] == 'VOIDED') {
+        throw Exception('This sale is voided.');
+      }
       final rows = await txn.query(
         'picklist_items',
         where: 'id = ? AND picklist_id = ? AND deleted_at IS NULL',
         whereArgs: [itemId, picklistId],
-        limit: 1,
       );
-      if (rows.isEmpty) {
-        throw Exception('Picklist item not found.');
+      if (rows.isEmpty) throw Exception('Item not found.');
+      final item = PicklistItem.fromMap(rows.single);
+      if (quantity > item.takenQty) {
+        throw Exception('Only ${item.formatQty(item.takenQty)} can be undone.');
       }
-      final row = rows.first;
-      final takenQty = (row['taken_qty'] as int?) ?? 0;
-      if (quantity > takenQty) {
-        throw Exception('Only $takenQty can be undone.');
-      }
-      final newTaken = takenQty - quantity;
-      final newUndone = ((row['undone_qty'] as int?) ?? 0) + quantity;
+      final newTaken = item.takenQty - quantity;
+      await _recordTakeDelta(
+        txn,
+        picklistId: picklistId,
+        itemRow: rows.single,
+        oldTaken: item.takenQty,
+        newTaken: newTaken,
+        userId: userId,
+        undo: true,
+      );
       final nowText = DateTime.now().toIso8601String();
       await txn.update(
         'picklist_items',
         {
           'taken_qty': newTaken,
-          'undone_qty': newUndone,
+          'undone_qty': (rows.single['undone_qty'] as int) + quantity,
           'updated_at': nowText,
         },
         where: 'id = ?',
         whereArgs: [itemId],
       );
       await _enqueueItem(txn, itemId);
-
-      final allItems = await txn.query(
-        'picklist_items',
-        columns: ['requested_qty', 'taken_qty'],
-        where: 'picklist_id = ? AND deleted_at IS NULL',
-        whereArgs: [picklistId],
-      );
-      var allDone = allItems.isNotEmpty;
-      var anyGiven = false;
-      for (final item in allItems) {
-        final req = (item['requested_qty'] as int?) ?? 0;
-        final tak = (item['taken_qty'] as int?) ?? 0;
-        if (tak > 0) anyGiven = true;
-        if (tak < req) allDone = false;
-      }
-      final newStatus = allDone
-          ? Picklist.statusCompleted
-          : (anyGiven ? Picklist.statusPartial : Picklist.statusPending);
-      await txn.update(
-        'picklists',
-        {'status': newStatus, 'updated_at': nowText},
-        where: 'id = ?',
-        whereArgs: [picklistId],
-      );
-      await _enqueuePicklist(txn, picklistId);
-
+      await _rederiveHeader(txn, picklistId, nowText);
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
-        'actor_user_id': userId,
+        'user_id': userId,
         'action': 'PICKLIST_GIVE_UNDONE',
-        'entity_type': 'picklist_item',
-        'entity_id': itemId,
-        'details':
-            'Undid giving $quantity of ${row['product_name']} (picklist $picklistId).',
+        'details': 'Undid giving ${item.formatQty(quantity)} ${item.unit ?? ''} '
+            'of ${item.productName} to ${lists.single['customer_name']}.',
         'created_at': nowText,
       });
     });
@@ -474,6 +461,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     required String pickupStoreId,
     required String createdBy,
     required int qtyMilli,
+    bool undo = false,
   }) async {
     final stockStoreId = line['stock_store_id'] as String?;
     if (stockStoreId == null ||
@@ -481,21 +469,24 @@ class SqflitePicklistRepository implements PicklistRepository {
         pickupStoreId == stockStoreId) {
       return;
     }
+    final (fromStore, toStore) = undo
+        ? (stockStoreId, pickupStoreId)
+        : (pickupStoreId, stockStoreId);
     final productId = line['product_id'] as String;
     final now = DateTime.now();
     final operationId = const Uuid().v4();
     final source = await _posting.stockRowOrCreate(
       txn,
-      pickupStoreId,
+      fromStore,
       productId,
     );
-    final dest = await _posting.stockRowOrCreate(txn, stockStoreId, productId);
+    final dest = await _posting.stockRowOrCreate(txn, toStore, productId);
     await txn.insert('stock_operations', {
       'id': operationId,
       'kind': 'TRANSFER',
       'status': 'POSTED',
-      'store_id': pickupStoreId,
-      'to_store_id': stockStoreId,
+      'store_id': fromStore,
+      'to_store_id': toStore,
       'notes': 'PICKUP_TO_WAREHOUSE',
       'created_by': createdBy,
       'created_at': now.toIso8601String(),
@@ -539,7 +530,8 @@ class SqflitePicklistRepository implements PicklistRepository {
 
   /// Records the PICKUP quantity implied by a change in [taken_qty] on an
   /// auto-picklist line that carries a pickup quantity. A negative delta is
-  /// refused: collected goods cannot be un-collected, only cancelled.
+  /// refused, unless the owner undoes a give: then the hand-over and the move
+  /// between the stores go back.
   Future<void> _recordTakeDelta(
     DatabaseExecutor txn, {
     required String picklistId,
@@ -547,6 +539,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     required int oldTaken,
     required int newTaken,
     String? userId,
+    bool undo = false,
   }) async {
     final saleItemId = itemRow['sale_item_id'] as String?;
     final pickupTotal = (itemRow['pickup_milliunits'] as num?)?.toInt() ?? 0;
@@ -579,7 +572,8 @@ class SqflitePicklistRepository implements PicklistRepository {
     if (requested <= 0) return;
     int part(int t) =>
         t >= requested ? pickupTotal : pickupTotal * t ~/ requested;
-    final deltaMilli = part(newTaken) - part(oldTaken);
+    final deltaMilli =
+        (part(newTaken) - part(oldTaken)) * (undo ? -1 : 1);
     if (deltaMilli < 0) {
       throw Exception(
         'This quantity was already given; record a cancellation in ቀሪ እቃ instead.',
@@ -600,7 +594,7 @@ class SqflitePicklistRepository implements PicklistRepository {
       'id': pickupId,
       'sale_id': line['sale_id'],
       'sale_item_id': saleItemId,
-      'kind': 'PICKUP',
+      'kind': undo ? 'UNDO_PICKUP' : 'PICKUP',
       'quantity_milliunits': deltaMilli,
       'created_by': givenBy,
       'created_at': DateTime.now().toIso8601String(),
@@ -628,6 +622,7 @@ class SqflitePicklistRepository implements PicklistRepository {
         pickupStoreId: pickupStoreId,
         createdBy: givenBy,
         qtyMilli: deltaMilli,
+        undo: undo,
       );
     }
   }

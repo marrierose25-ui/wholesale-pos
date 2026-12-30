@@ -445,7 +445,11 @@ class LocalDatabase {
         )
       ''');
       await db.execute('PRAGMA legacy_alter_table = ON');
-      await db.execute('INSERT INTO sale_pickups_new SELECT * FROM sale_pickups');
+      const pickupColumns = 'id, sale_id, sale_item_id, kind, '
+          'quantity_milliunits, refund_minor_units, refund_method, bank_name, '
+          'shift_id, created_by, created_at, note';
+      await db.execute('INSERT INTO sale_pickups_new ($pickupColumns) '
+          'SELECT $pickupColumns FROM sale_pickups');
       await db.execute('DROP TABLE sale_pickups');
       await db.execute('ALTER TABLE sale_pickups_new RENAME TO sale_pickups');
       await db.execute('PRAGMA legacy_alter_table = OFF');
@@ -453,6 +457,16 @@ class LocalDatabase {
           'CREATE INDEX sale_pickups_sale_id ON sale_pickups(sale_id, created_at)');
       await db.execute(
           'CREATE INDEX sale_pickups_sale_item_id ON sale_pickups(sale_item_id, kind)');
+      // The triggers went with the old table.
+      for (final change in const ['update', 'delete']) {
+        await db.execute('''
+          CREATE TRIGGER sale_pickups_no_$change
+            BEFORE ${change.toUpperCase()} ON sale_pickups
+            BEGIN
+              SELECT RAISE(ABORT, 'sale_pickups is append-only');
+            END
+        ''');
+      }
       await db.execute('''
         UPDATE picklist_items SET qty_scale = 1000
         WHERE requested_qty = COALESCE(

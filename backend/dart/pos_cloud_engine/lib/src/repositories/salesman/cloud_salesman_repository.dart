@@ -91,6 +91,10 @@ class CloudSalesmanRepository implements SalesmanRepository {
       _api.call('give_salesman_sale', {'id': saleId});
 
   @override
+  Future<void> undoGive(String saleId, {required String userId}) =>
+      _api.call('undo_give_salesman_sale', {'id': saleId});
+
+  @override
   Future<void> cancel(
     String saleId, {
     RefundWay? refund,

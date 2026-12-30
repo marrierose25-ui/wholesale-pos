@@ -384,6 +384,37 @@ BEGIN
   PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_payment', r || '{"id":"p2"}');
   PERFORM pg_temp.eq('in and out', pg_temp.drawer(o), '-100000/-100000/0');
 
+  -- Undo giving. The money stays, an old device's "given" does not count, and
+  -- it can be given again. Goods that came back already stop it.
+  PERFORM pg_temp.eq('undo after a return', pg_temp.push(o, 'A', 'owner', 'salesman_sale',
+    pg_temp.sale('s1', 'i1', 'c1', 5000, now()) || jsonb_build_object('give_undone_at', now() + interval '1 second')),
+    'REJECTED Some of these goods came back already.');
+  r := pg_temp.sale('s8', 'i1', 'c1', 1000, now() - interval '1 hour')
+    || jsonb_build_object('released_at', now() - interval '50 minutes', 'given_at', now() - interval '40 minutes');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', r);
+  PERFORM pg_temp.eq('a worker undoes nothing', pg_temp.push(o, 'A', 'seller', 'salesman_sale',
+    r || jsonb_build_object('given_at', null, 'give_undone_at', now() - interval '30 minutes')), 'APPLIED');
+  PERFORM pg_temp.eq('still given', (SELECT given_at IS NOT NULL FROM public.salesman_sales
+    WHERE customer_id = o AND id = 's8'), true);
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale',
+    r || jsonb_build_object('given_at', null, 'give_undone_at', now() - interval '30 minutes', 'updated_at', now() - interval '30 minutes'));
+  PERFORM pg_temp.eq('not given', (SELECT given_at IS NULL AND give_undone_by = 'owner'
+    FROM public.salesman_sales WHERE customer_id = o AND id = 's8'), true);
+  PERFORM pg_temp.push(o, 'B', 'owner', 'salesman_sale', r || jsonb_build_object('updated_at', now()));
+  PERFORM pg_temp.eq('the old given does not count', (SELECT given_at IS NULL
+    FROM public.salesman_sales WHERE customer_id = o AND id = 's8'), true);
+  PERFORM pg_temp.eq('given on the web', pg_temp.web(o, 'owner', 'give_salesman_sale', '{"id":"s8"}'), 's8');
+  PERFORM pg_temp.eq('undone on the web', pg_temp.web(o, 'owner', 'undo_give_salesman_sale', '{"id":"s8"}'), 's8');
+  PERFORM pg_temp.eq('twice', pg_temp.web(o, 'owner', 'undo_give_salesman_sale', '{"id":"s8"}'), 'The goods are not given yet.');
+  PERFORM pg_temp.eq('a seller', pg_temp.web(o, 'seller', 'undo_give_salesman_sale', '{"id":"s8"}'), 'Only the owner can do this.');
+  PERFORM pg_temp.eq('a return', pg_temp.web(o, 'owner', 'undo_give_salesman_sale', '{"id":"s1"}'), 'Some of these goods came back already.');
+  -- Undone and given again without internet arrives as one row.
+  PERFORM pg_temp.web(o, 'owner', 'give_salesman_sale', '{"id":"s8"}');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', r || jsonb_build_object('updated_at', now() + interval '3 minutes',
+    'give_undone_at', now() + interval '1 minute', 'given_at', now() + interval '2 minutes'));
+  PERFORM pg_temp.eq('given again', (SELECT given_at = now() + interval '2 minutes' AND give_undone_at = now() + interval '1 minute'
+    FROM public.salesman_sales WHERE customer_id = o AND id = 's8'), true);
+
   -- Cancelled with 600 Br back on A. The later undo on B must not take it again.
   r := pg_temp.sale('s9', 'i1', 'c1', 1000, now() - interval '1 hour');
   PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', r);

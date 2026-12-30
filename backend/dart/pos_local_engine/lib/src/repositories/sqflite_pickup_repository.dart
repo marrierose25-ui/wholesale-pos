@@ -1367,10 +1367,10 @@ class SqflitePickupRepository implements PickupRepository {
       throw Exception('Enter a quantity above zero.');
     }
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'owner');
+      await requireOwner(txn, userId);
       final saleRows = await txn.query(
         'sales',
-        columns: ['status'],
+        columns: ['status', 'customer_name'],
         where: 'id = ?',
         whereArgs: [saleId],
         limit: 1,
@@ -1378,6 +1378,13 @@ class SqflitePickupRepository implements PickupRepository {
       if (saleRows.isEmpty) {
         throw Exception('Sale not found.');
       }
+      final itemRows = await txn.query(
+        'sale_items',
+        columns: ['product_name_snapshot'],
+        where: 'id = ? AND sale_id = ?',
+        whereArgs: [saleItemId, saleId],
+      );
+      if (itemRows.isEmpty) throw Exception('Sale line not found.');
       if (saleRows.first['status'] == 'VOIDED') {
         throw Exception('This sale is voided.');
       }
@@ -1421,20 +1428,15 @@ class SqflitePickupRepository implements PickupRepository {
         'note': null,
       };
       await txn.insert('sale_pickups', row);
-      await SyncOutbox.upsertRow(
-        txn,
-        entityType: SyncEntities.salePickup,
-        entityId: id,
-        row: row,
-      );
+      await _enqueuePickup(txn, id, userId);
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
-        'actor_user_id': userId,
+        'user_id': userId,
         'action': 'PICKUP_UNDONE',
-        'entity_type': 'sale_pickup',
-        'entity_id': id,
         'details':
-            'Undid pickup of ${MoneyUtils.milliunitsToString(quantityMilliunits)} for sale $saleId.',
+            'Undid handing over ${MoneyUtils.milliunitsToString(quantityMilliunits)} of '
+            '${itemRows.single['product_name_snapshot']} to '
+            '${saleRows.first['customer_name'] ?? 'the customer'}.',
         'created_at': nowText,
       });
     });

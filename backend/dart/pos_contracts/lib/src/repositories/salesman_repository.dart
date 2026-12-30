@@ -44,6 +44,9 @@ abstract interface class SalesmanRepository {
   Future<void> release(String saleId, {required String userId});
   Future<void> give(String saleId, {required String userId});
 
+  /// Owner only. The goods wait in the Warehouse again; the money stays.
+  Future<void> undoGive(String saleId, {required String userId});
+
   /// Owner only. [refund] says how the paid money goes back; without it an
   /// older app's cancel, which gives each payment back the way it came.
   Future<void> cancel(

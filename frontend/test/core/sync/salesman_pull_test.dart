@@ -241,6 +241,29 @@ void main() {
     expect(after.numberLabel, 'S-00007');
   });
 
+  test('an undone give arrives from another device', () async {
+    cloud.tables['salesman_sales'] = [
+      sale('s1', given: '2026-12-25T07:00:00Z'),
+    ];
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').givenAt, isNotNull);
+    cloud.tables['salesman_sales'] = [
+      {
+        ...sale('s1'),
+        'give_undone_at': '2026-12-25T08:00:00Z',
+        'give_undone_by': 'owner',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'received_at': '2026-12-25T09:30:00Z',
+      },
+    ];
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').givenAt, isNull);
+    expect(
+      (await db.query('salesman_sales')).single['give_undone_by'],
+      'owner',
+    );
+  });
+
   test('an undo the cloud refused counts the payment again', () async {
     cloud.tables['salesman_payments']!.single['method'] = 'BANK';
     await sync();

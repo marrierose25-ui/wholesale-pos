@@ -96,6 +96,10 @@ Warehouse picklist quantities carry their scale with the row. Requested and
 given amounts are compared in the same scale. Older messages without a scale
 keep the server's stored scale.
 
+An owner's undo of a give travels as the lower `taken_qty` with a higher
+`undone_qty`, plus an `UNDO_PICKUP` row for later goods. A lower amount without
+a higher `undone_qty` never takes a give back.
+
 - Selling takes stock off in the sale's own transaction, only from a store with
   `pos_direct_deduction`. Each line has one movement `stock:<line id>:deduct`
   and at most one `stock:<line id>:restore`. Transfers, counts, purchases and

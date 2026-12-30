@@ -2,6 +2,18 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_core/users.dart';
 
+/// Only an active owner passes.
+Future<void> requireOwner(DatabaseExecutor executor, String userId) async {
+  final rows = await executor.query(
+    'users',
+    columns: ['id'],
+    where: "id = ? AND role = 'OWNER' AND is_active = 1 AND deleted_at IS NULL",
+    whereArgs: [userId],
+    limit: 1,
+  );
+  if (rows.isEmpty) throw Exception('Only the owner can do this.');
+}
+
 /// Owner always passes; staff must hold [feature] (or one of [aliases]).
 ///
 /// Shared by the operational repositories and the reporting repository so the
