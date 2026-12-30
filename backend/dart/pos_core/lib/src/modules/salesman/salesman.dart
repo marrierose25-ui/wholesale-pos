@@ -383,6 +383,11 @@ class SalesmanBook {
       final p = SalesmanPayment.fromMap(r);
       (paid[p.saleId] ??= []).add(p);
     }
+    final returned = <String, List<SalesmanReturn>>{};
+    for (final r in rows('returns')) {
+      final value = SalesmanReturn.fromMap(r);
+      (returned[value.saleId] ??= []).add(value);
+    }
     return SalesmanBook(
       items: [for (final r in rows('items')) SalesmanItem.fromMap(r)],
       customers: [
@@ -390,7 +395,8 @@ class SalesmanBook {
       ],
       sales: [
         for (final r in rows('sales'))
-          SalesmanSale.fromMap(r, payments: paid[r['id']] ?? const []),
+          SalesmanSale.fromMap(r, payments: paid[r['id']] ?? const [],
+              returns: returned[r['id']] ?? const []),
       ],
       adjustments: [
         for (final r in rows('adjustments')) SalesmanAdjustment.fromMap(r),
@@ -414,7 +420,7 @@ class SalesmanBook {
   SalesmanTotals totalsOf(SalesmanItem item) {
     final cost = costs[item.id];
     final live = _live.where((s) => s.itemId == item.id).toList();
-    final sold = live.fold(0, (sum, s) => sum + s.quantityMilliunits);
+    final sold = live.fold(0, (sum, s) => sum + s.quantityMilliunits - s.returnedMilliunits);
     final adjusted = adjustmentsOf(
       item.id,
     ).fold(0, (sum, a) => sum + a.deltaMilliunits);
@@ -423,15 +429,16 @@ class SalesmanBook {
       cameMilliunits: item.quantityMilliunits,
       soldMilliunits: sold,
       adjustedMilliunits: adjusted,
-      salesMinor: live.fold(0, (sum, s) => sum + s.total),
+      salesMinor: live.fold(0, (sum, s) => sum + SalesmanMath.amount(
+          s.quantityMilliunits - s.returnedMilliunits, s.unitPriceMinorUnits)),
       profitMinor: cost == null
           ? null
           : live.fold<int>(
               0,
               (sum, s) =>
                   sum +
-                  s.total -
-                  SalesmanMath.amount(s.quantityMilliunits, cost),
+                  SalesmanMath.amount(s.quantityMilliunits - s.returnedMilliunits, s.unitPriceMinorUnits) -
+                  SalesmanMath.amount(s.quantityMilliunits - s.returnedMilliunits, cost),
             ),
       stockValueMinor: cost == null
           ? null
