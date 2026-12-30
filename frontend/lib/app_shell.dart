@@ -6,6 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
+import 'features/settings/settings_screen.dart';
 import 'core/shell/phone_frame.dart';
 import 'core/shell/typing_room.dart';
 import 'core/shell/missing_data_notice.dart';
@@ -581,11 +582,14 @@ class MainScaffoldState extends State<MainScaffold> {
         printFileName('DayReport', '', date: day),
       ),
     );
-    final settingsScreen = backend.settingsScreen(
+    final settingsScreen = SettingsScreen(
       currentUser: user,
+      backend: backend,
       onLogout: widget.onLogout,
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
+      syncRuntime: backend.syncRuntime,
+      driveBackup: backend.driveBackup,
     );
 
     // One destination per feature the account is ticked for, in registry order.

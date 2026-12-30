@@ -12,7 +12,6 @@ import '../printing/print_document.dart';
 import 'app_backend.dart';
 import 'web_local_storage.dart';
 import 'web_activation_gate.dart';
-import 'web_settings_screen.dart';
 
 /// The web/PWA [AppBackend]: every read/write goes to the `pos-api` Edge
 /// Function over [CloudApiClient], and the browser's own preferences (theme,
@@ -186,20 +185,7 @@ class CloudBackend extends AppBackend {
   }
 
   @override
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  }) {
-    return WebSettingsScreen(
-      backend: this,
-      currentUser: currentUser,
-      onLogout: onLogout,
-      isDarkMode: isDarkMode,
-      onToggleTheme: onToggleTheme,
-    );
-  }
+  dynamic get cloudApi => _api;
 
   @override
   Widget buildActivationGate({required VoidCallback onReady}) {

@@ -6,7 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/backend/app_backend.dart';
-import 'settings_screen.dart' show LocalDataOpsProvider;
+import 'local_data_ops_provider.dart' show LocalDataOpsProvider;
 
 /// Adds the items, their stores and stock, the customers and the faktur cities
 /// of a backup file to this shop. Unlike a restore it replaces nothing, and

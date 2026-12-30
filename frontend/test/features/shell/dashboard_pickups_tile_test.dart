@@ -251,13 +251,6 @@ class _FakeBackend extends AppBackend {
     _settings[key] = value;
   }
 
-  @override
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  }) => const SizedBox.shrink();
 }
 
 WaitingPickupOrder _order() => WaitingPickupOrder(

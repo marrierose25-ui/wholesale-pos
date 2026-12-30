@@ -7,13 +7,8 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/backend/app_backend.dart';
-import '../../core/backend/native_backend.dart';
-import '../../core/backup/drive_backup.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/sync/sync_runtime.dart';
-import '../../core/sync/sync_service.dart';
-import '../../core/sync/sync_status.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
 import 'add_from_backup.dart';
@@ -21,6 +16,7 @@ import 'banks_section.dart';
 import 'devices_screen.dart';
 import 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
+import 'local_data_ops_provider.dart';
 
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
@@ -31,10 +27,10 @@ class SettingsScreen extends StatefulWidget {
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
   final VoidCallback onLogout;
-  final SyncRuntime? syncRuntime;
+  final dynamic syncRuntime;
 
   /// Null in a build without a Google client: the tile is not shown.
-  final DriveBackup? driveBackup;
+  final dynamic driveBackup;
 
   const SettingsScreen({
     super.key,
@@ -67,7 +63,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.backend is NativeBackend) {
+    if (widget.backend.supportsLocalDataOps) {
       // ONE sqflite round-trip for both values — two initState queries
       // serialize on the ffi isolate and the second leaks a pending timer
       // during widget-test teardown.
@@ -80,7 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadBootstrap() async {
-    final boot = await (widget.backend as NativeBackend).settingsBootstrap();
+    final boot = await (widget.backend as dynamic).settingsBootstrap();
     if (!mounted) return;
     setState(() {
       // Persistent sign-in is ON by default; only an explicit '0' disables it.
@@ -97,10 +93,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _refreshPendingOwnerActions() async {
     if (!_isOwner ||
         !_supportsLocalDataOps ||
-        widget.backend is! NativeBackend) {
+        !_supportsLocalDataOps) {
       return;
     }
-    final backend = widget.backend as NativeBackend;
+    final backend = widget.backend as dynamic;
     try {
       final status = await backend.pendingOwnerActionStatus();
       if (!mounted) return;
@@ -115,10 +111,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _authorizePendingOwnerActions() async {
-    if (_isReconcilingOwnerActions || widget.backend is! NativeBackend) {
+    if (_isReconcilingOwnerActions || !_supportsLocalDataOps) {
       return; // single-flight: no parallel flows
     }
-    final backend = widget.backend as NativeBackend;
+    final backend = widget.backend as dynamic;
     final reconciler = await backend.ownerActionReconciler();
     if (!mounted) return;
     if (reconciler == null) {
@@ -363,20 +359,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openDevicesScreen() async {
-    if (!_supportsLocalDataOps) return;
-    final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
+    if (_supportsLocalDataOps) {
+      final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DevicesScreen(
+            activationCodeProvider: localData.activationCode,
+            fingerprintProvider: localData.deviceFingerprint,
+            // 'license_code' == DeviceActivation.licenseCodeKey; the constant
+            // lives in the native engine package, which the shared/web graph
+            // must not import, so the key is spelled out here.
+            licenseProvider: () => localData.getSetting('license_code'),
+            api: CloudApiClient(),
+          ),
+        ),
+      );
+      return;
+    }
+    final api = widget.backend.cloudApi as CloudApiClient?;
+    if (api == null) return;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (_) => DevicesScreen(
-          activationCodeProvider: localData.activationCode,
-          fingerprintProvider: localData.deviceFingerprint,
-          // 'license_code' == DeviceActivation.licenseCodeKey; the constant
-          // lives in the native engine package, which the shared/web graph
-          // must not import, so the key is spelled out here.
-          licenseProvider: () => localData.getSetting('license_code'),
-          api: CloudApiClient(),
-        ),
+        builder: (_) => DevicesScreen.signedIn(api: api),
       ),
     );
   }
@@ -464,7 +470,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _syncCard(SyncStatus status) {
+  Widget _syncCard(dynamic status) {
     final failing = status.isFailing;
     final IconData icon;
     if (!status.configured) {
@@ -742,7 +748,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (widget.syncRuntime != null)
         _sectionCard(
           'Cloud sync',
-          ValueListenableBuilder<SyncStatus>(
+          ValueListenableBuilder<dynamic>(
             valueListenable: widget.syncRuntime!.service.status,
             builder: (context, status, _) => _syncCard(status),
           ),
@@ -926,11 +932,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-}
-
-/// Provider for LocalDataOps operations on native platform.
-abstract class LocalDataOpsProvider {
-  LocalDataOps get localDataOps;
 }
 
 /// Asks for the shop's activation code. The value is returned to the caller,
@@ -1151,7 +1152,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
 /// Export is preserved: each row's full payload stays in the outbox table and
 /// can be inspected; discarding is a separate, confirmed operator choice.
 class _QuarantineReviewDialog extends StatefulWidget {
-  final SyncService service;
+  final dynamic service;
 
   final String userId;
   final bool isOwner;
@@ -1321,7 +1322,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
 Future<void> lockAppAfterRestore({
   required NavigatorState navigator,
   required SessionStore session,
-  SyncService? syncService,
+  dynamic syncService,
 }) async {
   syncService?.halt();
   try {

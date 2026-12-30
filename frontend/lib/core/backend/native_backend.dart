@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/inventory.dart';
@@ -12,7 +11,7 @@ import '../sync/owner_action_reconciler.dart';
 import '../sync/sync_runtime.dart';
 import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
-import '../../features/settings/settings_screen.dart';
+import '../../features/settings/local_data_ops_provider.dart';
 import '../payments/bank_picker.dart';
 import '../printing/print_document.dart';
 
@@ -154,7 +153,10 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   }
 
   /// Shown in Settings; null in a build or test without sync or Drive backup.
+  @override
   final SyncRuntime? syncRuntime;
+  @override
+  @override
   final DriveBackup? driveBackup;
 
   NativeBackend({
@@ -278,21 +280,4 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   Future<void> setSetting(String key, String value) =>
       LocalDatabase.setSetting(_db, key, value);
 
-  @override
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  }) {
-    return SettingsScreen(
-      currentUser: currentUser,
-      backend: this,
-      onLogout: onLogout,
-      isDarkMode: isDarkMode,
-      onToggleTheme: onToggleTheme,
-      syncRuntime: syncRuntime,
-      driveBackup: driveBackup,
-    );
-  }
 }

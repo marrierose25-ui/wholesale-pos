@@ -24,25 +24,38 @@ import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 /// NOT sufficient to list or deactivate devices; that unauthenticated path
 /// was removed from the licensing Edge Function.
 class DevicesScreen extends StatefulWidget {
-  final Future<String?> Function() activationCodeProvider;
-  final Future<String> Function() fingerprintProvider;
+  final Future<String?> Function()? activationCodeProvider;
+  final Future<String> Function()? fingerprintProvider;
 
   /// This device's signed license (`license_code` setting). Sent with
   /// list/deactivate calls so the server can verify WHICH device is calling
   /// instead of trusting the client-supplied fingerprint.
-  final Future<String?> Function() licenseProvider;
+  final Future<String?> Function()? licenseProvider;
 
   /// pos-api client. [CloudApiClient.token] starts empty; this screen drives
   /// the owner `login` action itself and keeps the JWT in memory only.
   final CloudApiClient api;
 
+  /// Browser mode: uses the signed-in session, no activation code/fingerprint/
+  /// license, no 'This device' mark.
+  final bool signedIn;
+
   const DevicesScreen({
     super.key,
-    required this.activationCodeProvider,
-    required this.fingerprintProvider,
-    required this.licenseProvider,
+    this.activationCodeProvider,
+    this.fingerprintProvider,
+    this.licenseProvider,
     required this.api,
+    this.signedIn = false,
   });
+
+  /// Browser-only constructor: uses the browser's own signed-in client.
+  const DevicesScreen.signedIn({super.key, required this.api})
+      : activationCodeProvider = null,
+        fingerprintProvider = null,
+        licenseProvider = null,
+        signedIn = true,
+        super();
 
   @override
   State<DevicesScreen> createState() => _DevicesScreenState();
@@ -91,9 +104,23 @@ class _DevicesScreenState extends State<DevicesScreen> {
       });
       return;
     }
-    final code = await widget.activationCodeProvider();
-    final fp = await widget.fingerprintProvider();
-    final license = await widget.licenseProvider();
+    if (widget.signedIn) {
+      _activationCode = null;
+      _fingerprint = '';
+      _license = null;
+      if (!widget.api.isSignedIn) {
+        setState(() {
+          _loading = false;
+          _needsOwnerLogin = true;
+        });
+        return;
+      }
+      await _refreshDevices();
+      return;
+    }
+    final code = await widget.activationCodeProvider!();
+    final fp = await widget.fingerprintProvider!();
+    final license = await widget.licenseProvider!();
     if (!mounted) return;
     if (code == null || code.isEmpty) {
       setState(() {
@@ -124,7 +151,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _refreshDevices() async {
     try {
       final res = await widget.api.call('list_devices', {
-        'device_fingerprint': _fingerprint,
+        if (_fingerprint.isNotEmpty) 'device_fingerprint': _fingerprint,
         if (_license != null && _license!.isNotEmpty) 'license': _license,
       });
       if (!mounted) return;
@@ -219,7 +246,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     try {
       await widget.api.call('deactivate_device', {
         'registration_id': registrationId,
-        'device_fingerprint': _fingerprint,
+        if (_fingerprint.isNotEmpty) 'device_fingerprint': _fingerprint,
         if (_license != null && _license!.isNotEmpty) 'license': _license,
       });
       _showSnack('Device deactivated.');
@@ -411,7 +438,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   Widget _buildDeviceTile(Map<String, dynamic> device) {
-    final isSelf = device['is_self'] == true;
+    final isSelf = widget.signedIn ? false : (device['is_self'] == true);
     final name = (device['device_name'] as String?) ?? 'Unnamed device';
     final masked = (device['fingerprint_masked'] as String?) ?? '';
     final lastSeen = device['last_heartbeat'] as String?;

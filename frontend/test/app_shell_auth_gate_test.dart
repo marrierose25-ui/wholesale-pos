@@ -69,15 +69,6 @@ class _FakeBackend extends AppBackend {
     return const Scaffold(body: Center(child: Text('ACTIVATION_GATE')));
   }
 
-  @override
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  }) {
-    return const SizedBox.shrink();
-  }
 }
 
 class _FakeUsers implements UserRepository {
