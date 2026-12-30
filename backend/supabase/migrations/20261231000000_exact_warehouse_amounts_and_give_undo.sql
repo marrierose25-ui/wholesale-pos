@@ -453,6 +453,39 @@ BEGIN
 END;
 $$;
 
+-- Convert a quantity in the sale's original stock units to today's units.
+-- A removed unit keeps its original factor.
+CREATE FUNCTION public.pos_stock_qty_now(
+  p_customer uuid, p_product text, p_quantity_text text, p_stored bigint, p_base bigint
+) RETURNS bigint LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_unit text;
+  v_packs jsonb;
+  v_factors bigint[];
+  v_label text := lower(btrim(regexp_replace(COALESCE(p_quantity_text, ''),
+    '^[[:space:]]*[0-9.,]+[[:space:]]*', '')));
+  v_now bigint;
+  v_pack record;
+BEGIN
+  IF COALESCE(p_stored, 0) <= 0 OR v_label = '' THEN RETURN p_base; END IF;
+  SELECT unit, COALESCE(NULLIF(pack_units_json, '')::jsonb, '[]'::jsonb)
+    INTO v_unit, v_packs FROM public.pos_products
+    WHERE customer_id = p_customer AND id = p_product;
+  IF NOT FOUND THEN RETURN p_base; END IF;
+  v_factors := public.pos_product_unit_factors(p_customer, p_product);
+  IF lower(btrim(COALESCE(v_unit, ''))) = v_label THEN
+    v_now := v_factors[cardinality(v_factors)];
+  ELSIF jsonb_typeof(v_packs) = 'array' THEN
+    FOR v_pack IN SELECT value, ordinality FROM jsonb_array_elements(v_packs) WITH ORDINALITY LOOP
+      IF lower(btrim(COALESCE(v_pack.value->>'unit', ''))) = v_label THEN
+        v_now := v_factors[cardinality(v_factors) - v_pack.ordinality::int];
+        EXIT;
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN public.pos_rescale_milliunits(p_base, p_stored, COALESCE(NULLIF(v_now, 0), p_stored));
+END $$;
+
 CREATE FUNCTION public.pos_patch_function(p_name text, p_old text, p_new text) RETURNS void
 LANGUAGE plpgsql SET search_path TO '' AS $$
 DECLARE v text := pg_catalog.pg_get_functiondef(p_name::regprocedure);
@@ -807,6 +840,207 @@ DO $do$ BEGIN
             deferred := deferred + 1;
             CONTINUE;
           END;$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)',
+    $old$      'product_id', v_item.product_id,
+      'unit_cost_mm', v_item.unit_cost_mm,$old$,
+    $new$      'product_id', v_item.product_id,
+      'stock_qty', public.pos_stock_qty_now(p_customer, v_item.product_id,
+        v_item.quantity_text, COALESCE(v_item.unit_factor_milliunits, 1000), v_qty),
+      'unit_cost_mm', public.pos_rescale_milliunits(v_item.unit_cost_mm,
+        public.pos_stock_qty_now(p_customer, v_item.product_id, v_item.quantity_text,
+          COALESCE(v_item.unit_factor_milliunits, 1000), COALESCE(v_item.unit_factor_milliunits, 1000)),
+        COALESCE(v_item.unit_factor_milliunits, 1000)),$new$);
+  PERFORM public.pos_patch_function('public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)',
+    $old$        'quantity_milliunits', (v_sel.value->>'qty')::bigint,$old$,
+    $new$        'quantity_milliunits', (v_sel.value->>'stock_qty')::bigint,$new$);
+  PERFORM public.pos_patch_function('public.pos_pickup_return_check(uuid,text,jsonb)',
+    $old$        SELECT SUM(k.quantity_milliunits) FROM public.sale_pickups k$old$,
+    $new$        SELECT SUM(public.pos_stock_qty_now(p_customer, si.product_id, si.quantity_text,
+          COALESCE(si.unit_factor_milliunits, 1000), k.quantity_milliunits))
+        FROM public.sale_pickups k$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_void_sale_credit_base(uuid,text,text,text)',
+    $old$DECLARE
+  line record;
+BEGIN$old$,
+    $new$DECLARE
+  line record;
+  v_before jsonb;
+BEGIN$new$);
+  PERFORM public.pos_patch_function('public.pos_void_sale_credit_base(uuid,text,text,text)',
+    $old$  PERFORM public.pos_void_sale_inventory_base(
+    p_customer, p_user, p_sale_id, p_reason);$old$,
+    $new$  SELECT COALESCE(jsonb_object_agg(x.product_id,
+    jsonb_build_object('qty', x.qty, 'cost', x.avg_cost_mm)), '{}'::jsonb)
+    INTO v_before FROM (
+      SELECT p.id AS product_id, p.avg_cost_mm, COALESCE(sum(i.on_hand_milliunits), 0) AS qty
+      FROM public.pos_products p
+      LEFT JOIN public.store_inventory i ON i.customer_id = p.customer_id
+        AND i.product_id = p.id AND i.deleted_at IS NULL
+      WHERE p.customer_id = p_customer AND p.id IN (
+        SELECT product_id FROM public.sale_items WHERE customer_id = p_customer AND sale_id = p_sale_id)
+      GROUP BY p.id, p.avg_cost_mm
+    ) x;
+  PERFORM public.pos_void_sale_inventory_base(
+    p_customer, p_user, p_sale_id, p_reason);$new$);
+  PERFORM public.pos_patch_function('public.pos_void_sale_credit_base(uuid,text,text,text)',
+    $old$  PERFORM public.pos_void_edit_stock(p_customer, p_user, p_sale_id);$old$,
+    $new$  PERFORM public.pos_void_edit_stock(p_customer, p_user, p_sale_id);
+  -- The original restoration and edit reversal use the billed size. Post the
+  -- difference once per store and product at today's size.
+  DECLARE
+    r record;
+    p record;
+    v_op text := 'void-size:' || p_sale_id;
+    v_moves jsonb := '[]'::jsonb;
+    v_extra bigint;
+    v_cost bigint;
+    v_now timestamptz := now();
+    v_store text;
+  BEGIN
+    FOR r IN
+      WITH lines AS (
+        SELECT i.stock_store_id AS store_id, i.product_id, i.unit_cost_mm,
+          greatest(public.pos_billed_to_smallest(i.billing_quantity_milliunits, i.unit_factor_milliunits)
+            - COALESCE((SELECT sum(k.quantity_milliunits) FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = i.id AND k.kind = 'CANCEL'), 0), 0)::bigint AS original,
+          i.quantity_text, COALESCE(i.unit_factor_milliunits, 1000) AS factor
+        FROM public.sale_items i WHERE i.customer_id = p_customer AND i.sale_id = p_sale_id
+          AND i.stock_store_id IS NOT NULL
+      ), totals AS (
+        SELECT store_id, product_id, sum(original)::bigint AS original,
+          sum(public.pos_stock_qty_now(p_customer, product_id, quantity_text, factor, original))::bigint AS target,
+          sum(original::numeric * unit_cost_mm) AS value
+        FROM lines GROUP BY store_id, product_id
+      )
+      SELECT t.*, COALESCE((SELECT sum(CASE WHEN m.kind = 'ADJUSTMENT_OUT'
+          THEN -m.quantity_milliunits ELSE m.quantity_milliunits END)
+        FROM public.stock_movements m WHERE m.customer_id = p_customer
+          AND m.store_id = t.store_id AND m.product_id = t.product_id AND m.status = 'APPLIED'
+          AND ((m.sale_id = p_sale_id AND m.kind = 'VOID_RESTORATION')
+            OR m.operation_id = 'void-edit:' || p_sale_id)), 0)::bigint AS gave
+      FROM totals t
+    LOOP
+      v_extra := r.target - r.gave;
+      IF v_extra = 0 OR r.target = r.original THEN CONTINUE; END IF;
+      v_store := COALESCE(v_store, r.store_id);
+      v_cost := CASE WHEN r.target > 0 THEN round(r.value / r.target)::bigint END;
+      v_moves := v_moves || jsonb_build_object(
+        'id', v_op || ':' || r.store_id || ':' || r.product_id,
+        'operation_id', v_op, 'kind', CASE WHEN v_extra > 0 THEN 'ADJUSTMENT_IN' ELSE 'ADJUSTMENT_OUT' END,
+        'store_id', r.store_id, 'product_id', r.product_id, 'quantity_milliunits', abs(v_extra),
+        'unit_cost_mm', CASE WHEN v_extra > 0 THEN v_cost END, 'occurred_at', v_now, 'created_at', v_now);
+    END LOOP;
+    IF jsonb_array_length(v_moves) > 0 THEN
+      PERFORM public.pos_apply_stock_operation(p_customer, v_op, jsonb_build_object(
+        'stock_operation', jsonb_build_object('kind', 'ADJUSTMENT', 'status', 'POSTED',
+          'store_id', v_store, 'notes', 'Current unit size for void ' || p_sale_id,
+          'source_kind', 'SALE_EDIT', 'source_id', v_op, 'created_by', p_user,
+          'created_at', v_now, 'posted_at', v_now),
+        'stocktake_lines', '[]'::jsonb, 'stock_movements', v_moves), p_user);
+      FOR p IN
+        WITH lines AS (
+          SELECT i.product_id, i.unit_cost_mm, i.quantity_text, COALESCE(i.unit_factor_milliunits, 1000) AS factor,
+            greatest(public.pos_billed_to_smallest(i.billing_quantity_milliunits, i.unit_factor_milliunits)
+              - COALESCE((SELECT sum(k.quantity_milliunits) FROM public.sale_pickups k
+                  WHERE k.customer_id = p_customer AND k.sale_item_id = i.id AND k.kind = 'CANCEL'), 0), 0)::bigint AS original
+          FROM public.sale_items i WHERE i.customer_id = p_customer AND i.sale_id = p_sale_id
+            AND i.stock_store_id IS NOT NULL
+        )
+        SELECT product_id, sum(public.pos_stock_qty_now(p_customer, product_id, quantity_text, factor, original))::bigint AS qty,
+          sum(original::numeric * unit_cost_mm) AS value FROM lines GROUP BY product_id
+        HAVING bool_or(public.pos_stock_qty_now(p_customer, product_id, quantity_text, factor, original) <> original)
+      LOOP
+        IF p.qty > 0 AND p.value IS NOT NULL THEN
+          UPDATE public.pos_products SET avg_cost_mm = public.pos_cost_new_average(
+            (v_before->p.product_id->>'qty')::bigint, (v_before->p.product_id->>'cost')::bigint,
+            p.qty, round(p.value / p.qty)::bigint), received_at = v_now
+          WHERE customer_id = p_customer AND id = p.product_id;
+        END IF;
+      END LOOP;
+    END IF;
+  END;
+  -- End current size restoration.$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
+    $old$        + ((COALESCE(v_old_item->>'billing_quantity_milliunits', '0')::bigint
+            * COALESCE(v_old_item->>'unit_factor_milliunits', '1000')::bigint + 500) / 1000)));$old$,
+    $new$        + public.pos_stock_qty_now(p_customer, v_product_key, v_old_item->>'quantity_text',
+          COALESCE(v_old_item->>'unit_factor_milliunits', '1000')::bigint,
+          (COALESCE(v_old_item->>'billing_quantity_milliunits', '0')::bigint
+            * COALESCE(v_old_item->>'unit_factor_milliunits', '1000')::bigint + 500) / 1000)));$new$);
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
+    $old$    v_kept_ids := v_kept_ids || v_item_id;$old$,
+    $new$    v_kept_ids := v_kept_ids || v_item_id;
+    -- A retained line keeps the factor it was billed with when its unit
+    -- name is unchanged, even if the product's pack size has changed.
+    SELECT COALESCE((oi.value->>'unit_factor_milliunits')::bigint, 1000)
+      INTO v_factor FROM jsonb_array_elements(v_old_items) oi(value)
+      WHERE oi.value->>'id' = v_old_id
+        AND lower(btrim(regexp_replace(COALESCE(oi.value->>'quantity_text', ''),
+          '^[[:space:]]*[0-9.,]+[[:space:]]*', ''))) = lower(v_unit_label);
+    IF NOT FOUND THEN
+      v_factor := COALESCE(NULLIF(v_line->>'unit_factor_milliunits', '')::bigint,
+        v_factors[cardinality(v_factors) - v_unit_index]);
+    END IF;
+    v_base := (v_qty * v_factor + 500) / 1000;$new$);
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
+    $old$      to_jsonb(COALESCE((v_new_base_by_product->>v_product.id)::bigint, 0) + v_base));$old$,
+    $new$      to_jsonb(COALESCE((v_new_base_by_product->>v_product.id)::bigint, 0)
+        + public.pos_stock_qty_now(p_customer, v_product.id, v_unit_label, v_factor, v_base)));$new$);
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
+    $old$    v_cost_mm := (v_cost_by_product->>v_product_key)::bigint;$old$,
+    $new$    v_cost_mm := (v_cost_by_product->>v_product_key)::bigint;
+    SELECT public.pos_rescale_milliunits(v_cost_mm,
+      public.pos_stock_qty_now(p_customer, v_product_key, si.quantity_text,
+        COALESCE(si.unit_factor_milliunits, 1000), COALESCE(si.unit_factor_milliunits, 1000)),
+      COALESCE(si.unit_factor_milliunits, 1000))
+      INTO v_cost_mm FROM public.sale_items si
+      WHERE si.customer_id = p_customer AND si.sale_id = v_sale_id AND si.product_id = v_product_key
+      ORDER BY si.id LIMIT 1;
+    v_cost_mm := COALESCE(v_cost_mm, (v_cost_by_product->>v_product_key)::bigint);$new$);
+END $do$;
+-- Approved void requests use a separate path to the same stock restoration.
+DO $do$
+DECLARE
+  v_body text := pg_get_functiondef('public.pos_void_sale_credit_base(uuid,text,text,text)'::regprocedure);
+  v_start int := strpos(v_body, '  -- The original restoration and edit reversal');
+  v_end int := strpos(v_body, '  -- End current size restoration.');
+  v_block text;
+BEGIN
+  IF v_start = 0 OR v_end <= v_start THEN RAISE EXCEPTION 'Missing void size block.'; END IF;
+  v_block := replace(substr(v_body, v_start, v_end - v_start), 'p_sale_id', 'v_sale_id');
+  PERFORM public.pos_patch_function('public.pos_approve_void_credit_base(uuid,text,text)',
+    $old$  v_sale_id text;
+  line record;$old$,
+    $new$  v_sale_id text;
+  v_before jsonb;
+  line record;$new$);
+  PERFORM public.pos_patch_function('public.pos_approve_void_credit_base(uuid,text,text)',
+    $old$  PERFORM public.pos_approve_void_inventory_base(
+    p_customer, p_user, p_request_id);$old$,
+    $new$  SELECT COALESCE(jsonb_object_agg(x.product_id,
+    jsonb_build_object('qty', x.qty, 'cost', x.avg_cost_mm)), '{}'::jsonb)
+    INTO v_before FROM (
+      SELECT p.id AS product_id, p.avg_cost_mm, COALESCE(sum(i.on_hand_milliunits), 0) AS qty
+      FROM public.pos_products p
+      LEFT JOIN public.store_inventory i ON i.customer_id = p.customer_id
+        AND i.product_id = p.id AND i.deleted_at IS NULL
+      WHERE p.customer_id = p_customer AND p.id IN (
+        SELECT si.product_id FROM public.sale_items si JOIN public.void_requests r
+          ON r.customer_id = si.customer_id AND r.sale_id = si.sale_id
+        WHERE r.customer_id = p_customer AND r.id = p_request_id)
+      GROUP BY p.id, p.avg_cost_mm
+    ) x;
+  PERFORM public.pos_approve_void_inventory_base(
+    p_customer, p_user, p_request_id);$new$);
+  PERFORM public.pos_patch_function('public.pos_approve_void_credit_base(uuid,text,text)',
+    '  PERFORM public.pos_void_edit_stock(p_customer, p_user, v_sale_id);',
+    '  PERFORM public.pos_void_edit_stock(p_customer, p_user, v_sale_id);' || chr(10) || v_block);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 

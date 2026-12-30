@@ -124,6 +124,9 @@ amounts can be given in parts until the list is complete.
   per store, photos.
 - **Others** beside the categories holds the items without a category.
 - Open an item to see its stock, its prices and everything that happened to it.
+  Deleting an item with stock shows the quantities by store before confirmation.
+  When a carton size changes, an old sale keeps its billed size. Returned stock
+  uses the current size of the same unit.
 - **⋮ > Stock operations:** Adjust, Transfer between stores, Stocktake (count).
 - **⋮ > Stores:** add, rename, and choose which stores can be sold from.
   A store with goods still waiting cannot be deleted. Returning goods from an
