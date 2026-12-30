@@ -262,3 +262,5 @@ writes one row for the whole file.
 | Activation is refused on a device that worked before | The owner deactivated it, and can bring it back in **My devices** on another device. |
 | "This database belongs to a newer version" | Install the newest app. Nothing is lost. |
 | A number looks different on another device | Press **↻** on both. |
+
+A restored device equals a device that got the shop by sync: suppliers, purchase orders, receipts, the Warehouse customer list and this device's own settings are not included.

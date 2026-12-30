@@ -279,6 +279,9 @@ collect-later sale and lists made by hand stay free to change.
 | `list_devices` | POST | OWNER_ONLY | List device seats |
 | `deactivate_device` | POST | OWNER_ONLY | Revoke a device seat |
 | `reactivate_device` | POST | OWNER_ONLY | Reactivate a deactivated device (the activation code alone cannot) |
+| `backup_pull` | POST | OWNER_ONLY | Pull shop data for a web backup |
+| `backup_audit_logs` | POST | OWNER_ONLY | Pull audit logs for a web backup |
+| `backup_done` | POST | OWNER_ONLY | Write the BACKUP_EXPORTED audit row |
 
 ---
 

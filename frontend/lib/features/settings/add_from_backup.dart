@@ -42,6 +42,7 @@ Future<({int items, int customers})> _add(
   required String userId,
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
+  var isCloud = false;
   try {
     List<int> raw = bytes;
     if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
@@ -49,6 +50,7 @@ Future<({int items, int customers})> _add(
     }
     final data = jsonDecode(utf8.decode(raw)) as Map;
     final kind = data['kind'];
+    isCloud = kind == 'cloud';
     if (kind == 'cloud') {
       final format = data['format'];
       if (format != 1) throw const FormatException();
@@ -101,10 +103,10 @@ Future<({int items, int customers})> _add(
       await inventory.createStore(name);
       id = (await find())!;
       final flags = inventory as StorePosConfigurationRepository;
-      if (row['pos_direct_deduction'] == 1) {
+      if (isCloud ? row['pos_direct_deduction'] == true : row['pos_direct_deduction'] == 1) {
         await flags.setStorePosDirectDeductionAsOwner(id, true, userId: userId);
       }
-      if (row['auto_picklist'] == 1) {
+      if (isCloud ? row['auto_picklist'] == true : row['auto_picklist'] == 1) {
         await flags.setStoreAutoPicklistAsOwner(id, true, userId: userId);
       }
     }
@@ -179,7 +181,8 @@ Future<({int items, int customers})> _add(
     for (final b in await bulk.listBulkCustomers()) b.customer.id,
   };
   for (final row in table('bulk_customers')) {
-    final customer = customers[row['customer_id']];
+    final customerIdKey = isCloud ? 'pos_customer_id' : 'customer_id';
+    final customer = customers[row[customerIdKey]];
     final city = cityNames[row['city_id']];
     if (customer == null || city == null || !onFaktur.add(customer)) continue;
     cities[key(city)] ??= (await bulk.saveCity(name: city, userId: userId)).id;
