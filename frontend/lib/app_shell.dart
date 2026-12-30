@@ -559,6 +559,8 @@ class MainScaffoldState extends State<MainScaffold> {
       key: _registerKey,
       onShiftUpdated: _onDataChanged,
       currentUser: user,
+      getSetting: backend.getSetting,
+      setSetting: backend.setSetting,
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
       pickupRepository: backend.pickups,

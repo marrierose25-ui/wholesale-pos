@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_core/register.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/shell/refresh.dart';
@@ -45,9 +46,15 @@ class RegisterScreen extends StatefulWidget {
   /// Opens the day report print. The ⋮ item is hidden when null.
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
+  /// This device's (or browser's) own settings.
+  final Future<String?> Function(String key)? getSetting;
+  final Future<void> Function(String key, String value)? setSetting;
+
   const RegisterScreen({
     super.key,
     required this.currentUser,
+    this.getSetting,
+    this.setSetting,
     required this.shiftRepository,
     required this.saleRepository,
     this.pickupRepository,
@@ -85,6 +92,7 @@ class RegisterScreenState extends State<RegisterScreen>
   // no workers'-pay feature or the reads fail.
   int? _workersBalance;
   List<WorkersPayEntry> _workersEntries = const [];
+  WorkersDoublePayment? _paidTwice;
   bool _isLoading = true;
   String? _loadError;
   int _filter = 0;
@@ -176,11 +184,19 @@ class RegisterScreenState extends State<RegisterScreen>
       }
       int? workersBalance;
       var workersEntries = const <WorkersPayEntry>[];
+      WorkersDoublePayment? paidTwice;
       final workersPay = widget.workersPayRepository;
       if (workersPay != null) {
         try {
           workersBalance = await workersPay.balance();
           workersEntries = await workersPay.entries(window: true);
+          if (_isOwner) {
+            paidTwice = possibleWorkersDoublePayment(await workersPay.entries());
+            if (paidTwice != null &&
+                await widget.getSetting?.call(_putAwayKey(paidTwice)) != null) {
+              paidTwice = null;
+            }
+          }
         } catch (_) {
           // Older backends without the ledger: the pill stays hidden.
         }
@@ -198,6 +214,7 @@ class RegisterScreenState extends State<RegisterScreen>
         _salesmanWaiting = salesmanWaiting;
         _workersBalance = workersBalance;
         _workersEntries = workersEntries;
+        _paidTwice = paidTwice;
         _isLoading = false;
       });
     } catch (e) {
@@ -488,6 +505,10 @@ class RegisterScreenState extends State<RegisterScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _drawerCard(),
+              if (_paidTwice != null) ...[
+                const SizedBox(height: 14),
+                _paidTwiceCard(_paidTwice!),
+              ],
               if (_isOwner &&
                   (_saleVoids.isNotEmpty ||
                       _cashVoids.isNotEmpty ||
@@ -761,6 +782,45 @@ class RegisterScreenState extends State<RegisterScreen>
       ),
     );
   }
+
+  static String _putAwayKey(WorkersDoublePayment pair) =>
+      'workers_paid_twice:${pair.first.id}:${pair.second.id}';
+
+  Widget _paidTwiceCard(WorkersDoublePayment pair) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'The workers may have been paid twice: '
+            '${MoneyUtils.formatBr(-pair.second.amountMinorUnits)} on two '
+            'devices at almost the same time',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          for (final p in [pair.first, pair.second])
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '${MoneyUtils.formatBr(-p.amountMinorUnits)} · '
+                '${p.actorName ?? p.createdBy} · '
+                '${formatMonthDayOf(p.createdAt)}, ${formatAddisTime(p.createdAt)}',
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () async {
+                await widget.setSetting?.call(_putAwayKey(pair), '1');
+                if (mounted) setState(() => _paidTwice = null);
+              },
+              child: const Text('Put away'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _waitingCard() {
     final count =

@@ -161,7 +161,8 @@ then shows which.
 - Editing or voiding a sale from an earlier day does not change the day that
   was already closed: the difference counts on the day you make the change.
 - **Workers' pay:** what the workers earned on purchases and fakturs, and paying
-  it (owner).
+  it (owner). If two devices paid the same balance while apart, the owner sees
+  both payments and **Put away**.
 - **Register history:** one card per day. Tap a day for its sales and cash, or
   to print it.
 
