@@ -14,7 +14,7 @@ import '../users/user_management_screen.dart';
 import 'add_from_backup.dart';
 import 'banks_section.dart';
 import 'devices_screen.dart';
-import 'drive_backup_tile.dart';
+import 'drive_backup_tile_web.dart' if (dart.library.io) 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
 import 'local_data_ops_provider.dart';
 
