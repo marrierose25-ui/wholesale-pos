@@ -202,6 +202,7 @@ void main() {
       await bulk.cancelLines(
         orderId: 'order',
         quantitiesMilliunits: {'line': 20000},
+        refundMethod: 'REST',
         userId: 'owner',
       );
       for (final source in <HistorySource>[
