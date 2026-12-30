@@ -399,45 +399,26 @@ class LocalDatabase {
             'INTEGER NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000))');
       }
       // An older app could not store the scale of a pulled line: 1.5 kg
-      // arrived as 1500 at scale 1. Fetch the lines again, and drop the queued
-      // changes of lines that came from the server so the fetch can repair
-      // them. Sending 1500 back at scale 1 would make the server store 1,500 kg.
+      // arrived as 1500 at scale 1. Fetch the lines again, and repair the
+      // stored rows now so a Give made before the first sync is queued in the
+      // right scale. Queued changes are kept: an old app's message has no
+      // qty_scale and the server keeps its own scale for it.
       await db.delete(
         'settings',
         where: 'key = ?',
         whereArgs: [CloudSyncPuller.cursorKeyFor('picklist_items')],
       );
-      final pendingItems = await db.query(
-        'sync_outbox',
-        columns: ['id', 'entity_id'],
-        where: "entity_type = ? AND synced_at IS NULL",
-        whereArgs: ['picklist_item'],
-      );
-      for (final pending in pendingItems) {
-        final rows = await db.query(
-          'picklist_items',
-          columns: ['picklist_id'],
-          where: 'id = ?',
-          whereArgs: [pending['entity_id']],
-          limit: 1,
-        );
-        if (rows.isEmpty) continue;
-        // A list made on this device is kept as it is.
-        final header = await db.query(
-          'sync_outbox',
-          columns: ['id'],
-          where:
-              "entity_type = 'picklist' AND entity_id = ? AND synced_at IS NULL",
-          whereArgs: [rows.first['picklist_id']],
-          limit: 1,
-        );
-        if (header.isNotEmpty) continue;
-        await db.delete(
-          'sync_outbox',
-          where: 'id = ?',
-          whereArgs: [pending['id']],
-        );
-      }
+      await db.execute('''
+        UPDATE picklist_items SET qty_scale = 1000
+        WHERE requested_qty = COALESCE(
+          NULLIF(pickup_milliunits, 0),
+          (SELECT (si.billing_quantity_milliunits
+                   * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000
+             FROM sale_items si
+            WHERE si.id = COALESCE(picklist_items.sale_item_id,
+              CASE WHEN picklist_items.id LIKE 'auto:%'
+                   THEN substr(picklist_items.id, 6) END)))
+      ''');
     }
   }
 

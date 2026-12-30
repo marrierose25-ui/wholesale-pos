@@ -41,7 +41,7 @@ void main() {
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     await db.close();
   });
-  test('a late update fetches list lines again and repairs a stale 1500', () async {
+  test('a late update keeps queued gives and repairs stale thousandths', () async {
     sqfliteFfiInit();
     final temp = await Directory.systemTemp.createTemp('pos_v2_scale');
     addTearDown(() => temp.delete(recursive: true));
@@ -56,43 +56,74 @@ void main() {
       }
     }
     const day = '2026-12-20T08:00:00.000';
-    // A list pulled from the server: 1.5 kg stored by the old app as 1500.
+    Future<void> saleLine(String id, int billing, int? factor) =>
+        old.insert('sale_items', {
+          'id': id, 'sale_id': 'sale-1', 'product_id': 'p-$id',
+          'product_name_snapshot': 'Item', 'unit_price_snapshot_minor_units': 100,
+          'quantity_text': '1', 'billing_quantity_milliunits': billing,
+          'unit_factor_milliunits': factor, 'line_total_minor_units': 100,
+        });
+    Future<void> queueItem(String id, String itemId, String payload) =>
+        old.insert('sync_outbox', {
+          'id': id, 'entity_type': 'picklist_item', 'entity_id': itemId,
+          'operation': 'UPSERT', 'payload': payload, 'created_at': day,
+        });
+    // 4 of 10 whole bags given offline, the list's own row already sent.
     await old.insert('picklists', {
-      'id': 'server-list', 'customer_name': 'Customer', 'created_by': 'owner',
+      'id': 'sent-list', 'customer_name': 'Shop', 'created_by': 'owner',
       'created_at': day, 'updated_at': day,
     });
     await old.insert('picklist_items', {
-      'id': 'server-line', 'picklist_id': 'server-list', 'product_name': 'Rice',
-      'requested_qty': 1500, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
+      'id': 'auto:li-bags-sent', 'picklist_id': 'sent-list',
+      'product_name': 'Bags', 'requested_qty': 10, 'taken_qty': 4,
+      'unit': 'bag', 'updated_at': day,
     });
+    await saleLine('li-bags-sent', 10000, 1000);
+    await queueItem('out-bags-sent', 'auto:li-bags-sent',
+        '{"picklist_item":{"id":"auto:li-bags-sent","requested_qty":10,"taken_qty":4}}');
+    // The same, with the list's own row still waiting to be sent.
+    await old.insert('picklists', {
+      'id': 'unsent-list', 'customer_name': 'Shop', 'created_by': 'owner',
+      'created_at': day, 'updated_at': day,
+    });
+    await old.insert('picklist_items', {
+      'id': 'auto:li-bags-unsent', 'picklist_id': 'unsent-list',
+      'product_name': 'Bags', 'requested_qty': 10, 'taken_qty': 4,
+      'unit': 'bag', 'updated_at': day,
+    });
+    await saleLine('li-bags-unsent', 10000, 1000);
+    await old.insert('sync_outbox', {
+      'id': 'out-unsent-list', 'entity_type': 'picklist',
+      'entity_id': 'unsent-list', 'operation': 'UPSERT',
+      'payload': '{"picklist":{"id":"unsent-list"}}', 'created_at': day,
+    });
+    await queueItem('out-bags-unsent', 'auto:li-bags-unsent',
+        '{"picklist_item":{"id":"auto:li-bags-unsent","requested_qty":10,"taken_qty":4}}');
+    // 1.5 kg pulled as 1500 at scale 1: the old app stored only the number.
+    await old.insert('picklists', {
+      'id': 'kg-list', 'customer_name': 'Customer', 'created_by': 'owner',
+      'created_at': day, 'updated_at': day,
+    });
+    await old.insert('picklist_items', {
+      'id': 'kg-line', 'picklist_id': 'kg-list', 'product_name': 'Rice',
+      'requested_qty': 1500, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
+      'sale_item_id': 'li-kg',
+    });
+    await saleLine('li-kg', 1500, 1000);
     await old.insert('settings', {
       'key': CloudSyncPuller.cursorKeyFor('picklist_items'), 'value': '2026-12-20',
     });
-    await old.insert('sync_outbox', {
-      'id': 'out-server', 'entity_type': 'picklist_item',
-      'entity_id': 'server-line', 'operation': 'UPSERT',
-      'payload': '{"picklist_item":{"id":"server-line","requested_qty":1500}}',
-      'created_at': day,
-    });
-    // A list made on this device: its queued change is kept.
-    await old.insert('picklists', {
-      'id': 'local-list', 'customer_name': 'Shop', 'created_by': 'owner',
-      'created_at': day, 'updated_at': day,
-    });
+    // 12 whole kg stays at scale 1.
     await old.insert('picklist_items', {
-      'id': 'local-line', 'picklist_id': 'local-list', 'product_name': 'Sugar',
+      'id': 'auto:li-12', 'picklist_id': 'kg-list', 'product_name': 'Rice',
       'requested_qty': 12, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
     });
-    await old.insert('sync_outbox', {
-      'id': 'out-local-list', 'entity_type': 'picklist',
-      'entity_id': 'local-list', 'operation': 'UPSERT',
-      'payload': '{"picklist":{"id":"local-list"}}', 'created_at': day,
-    });
-    await old.insert('sync_outbox', {
-      'id': 'out-local-line', 'entity_type': 'picklist_item',
-      'entity_id': 'local-line', 'operation': 'UPSERT',
-      'payload': '{"picklist_item":{"id":"local-line","requested_qty":12}}',
-      'created_at': day,
+    await saleLine('li-12', 12000, 1000);
+    // A collect-later line with pickup_milliunits 1500 is repaired by it.
+    await old.insert('picklist_items', {
+      'id': 'pick-line', 'picklist_id': 'kg-list', 'product_name': 'Rice',
+      'requested_qty': 1500, 'taken_qty': 0, 'unit': 'kg', 'updated_at': day,
+      'pickup_milliunits': 1500,
     });
     await old.execute('PRAGMA user_version = 2');
     await old.close();
@@ -103,29 +134,47 @@ void main() {
           whereArgs: [CloudSyncPuller.cursorKeyFor('picklist_items')]),
       isEmpty,
     );
+    // Every queued Give is kept, sent or not.
     expect(
       [for (final r in await db.query('sync_outbox')) r['id']],
-      ['out-local-list', 'out-local-line'],
+      ['out-bags-sent', 'out-unsent-list', 'out-bags-unsent'],
     );
-    // The fetch puts the pulled line right again.
+    Future<Map<String, Object?>> item(String id) async =>
+        (await db.query('picklist_items', where: 'id = ?', whereArgs: [id])).single;
+    for (final id in ['auto:li-bags-sent', 'auto:li-bags-unsent']) {
+      expect((await item(id))['qty_scale'], 1, reason: id);
+    }
+    expect((await item('kg-line'))['qty_scale'], 1000);
+    expect((await item('auto:li-12'))['qty_scale'], 1);
+    expect((await item('pick-line'))['qty_scale'], 1000);
+
+    // A Give of 0.5 kg before the first sync is queued as 500 of 1500 @ 1000.
+    final lists = SqflitePicklistRepository(db);
+    await lists.updateItemQuantities('kg-list', [
+      (await lists.getItems('kg-list')).firstWhere((i) => i.id == 'kg-line')
+          .copyWith(takenQty: 500),
+    ], userId: 'owner');
+    final queued = jsonDecode((await db.query('sync_outbox',
+        where: "entity_id = 'kg-line'")).single['payload'] as String)
+        as Map<String, dynamic>;
+    final payload = queued['picklist_item'] as Map<String, dynamic>;
+    expect((payload['requested_qty'], payload['taken_qty'], payload['qty_scale']),
+        (1500, 500, 1000));
+
+    // The pull must not reset a queued Give back to 0.
     await SyncPullApplier(db).apply(SyncPullResult(changes: {
       'picklist_items': [
-        {
-          'id': 'server-line',
-          'picklist_id': 'server-list',
-          'product_name': 'Rice',
-          'requested_qty': 1500,
-          'taken_qty': 0,
-          'qty_scale': 1000,
-          'unit': 'kg',
-          'updated_at': '2026-12-20T08:00:01+00:00',
-        },
+        for (final id in ['auto:li-bags-sent', 'auto:li-bags-unsent'])
+          {
+            'id': id, 'picklist_id': id.contains('unsent') ? 'unsent-list' : 'sent-list',
+            'product_name': 'Bags', 'requested_qty': 10, 'taken_qty': 0,
+            'qty_scale': 1, 'unit': 'bag',
+            'updated_at': '2026-12-20T08:00:01+00:00',
+          },
       ],
     }));
-    final line = (await db.query('picklist_items',
-        where: "id = 'server-line'")).single;
-    expect((line['requested_qty'], line['taken_qty'], line['qty_scale']),
-        (1500, 0, 1000));
+    expect((await item('auto:li-bags-sent'))['taken_qty'], 4);
+    expect((await item('auto:li-bags-unsent'))['taken_qty'], 4);
     await db.close();
   });
   test('an update keeps every row and asks for the changed ones again', () async {
