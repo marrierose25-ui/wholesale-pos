@@ -973,6 +973,34 @@ CREATE TRIGGER bulk_order_payments_no_delete
   END
 ''',
   '''
+CREATE TABLE bulk_order_cancels (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+  line_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+  was_pickup INTEGER NOT NULL CHECK (was_pickup IN (0, 1)),
+  refund_method TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)
+''',
+  'CREATE INDEX bulk_order_cancels_order_id ON bulk_order_cancels(order_id)',
+  '''
+CREATE TRIGGER bulk_order_cancels_no_update
+  BEFORE UPDATE ON bulk_order_cancels
+  BEGIN
+    SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+  END
+''',
+  '''
+CREATE TRIGGER bulk_order_cancels_no_delete
+  BEFORE DELETE ON bulk_order_cancels
+  BEGIN
+    SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+  END
+''',
+  '''
 CREATE TABLE bulk_order_takes (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES bulk_orders(id),

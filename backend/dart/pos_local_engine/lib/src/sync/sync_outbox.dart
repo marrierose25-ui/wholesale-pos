@@ -60,6 +60,9 @@ class SyncOutbox {
     SyncEntities.bulkOrderPayment: _LedgerOwner('bulk_order_payments', [
       'created_by',
     ]),
+    SyncEntities.bulkOrderCancel: _LedgerOwner('bulk_order_cancels', [
+      'created_by',
+    ]),
     SyncEntities.shopProfile: _LedgerOwner('shop_profile', ['updated_by']),
     SyncEntities.bulkCustomer: _LedgerOwner('bulk_customers', ['added_by']),
     SyncEntities.bulkCustomerPrice: _LedgerOwner('bulk_customer_prices', [

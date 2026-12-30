@@ -117,12 +117,16 @@ DELETE FROM public.sync_mirror
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 ALTER TABLE public.bulk_order_takes DISABLE TRIGGER bulk_order_takes_no_delete;
 ALTER TABLE public.bulk_order_payments DISABLE TRIGGER bulk_order_payments_no_delete;
+ALTER TABLE public.bulk_order_cancels DISABLE TRIGGER bulk_order_cancels_no_delete;
 DELETE FROM public.bulk_order_takes
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 DELETE FROM public.bulk_order_payments
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.bulk_order_cancels
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 ALTER TABLE public.bulk_order_takes ENABLE TRIGGER bulk_order_takes_no_delete;
 ALTER TABLE public.bulk_order_payments ENABLE TRIGGER bulk_order_payments_no_delete;
+ALTER TABLE public.bulk_order_cancels ENABLE TRIGGER bulk_order_cancels_no_delete;
 DELETE FROM public.bulk_order_lines
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 DELETE FROM public.bulk_orders
@@ -828,5 +832,53 @@ SELECT pg_temp.expect_true('sync: given goods stay on the faktur',
        || jsonb_build_object('change_id', 'late', 'base_order', '{}'::jsonb,
          'base_lines', jsonb_build_array(pg_temp.bo_line('bo-sl1', 1, 3000, 700, 50)
            || jsonb_build_object('cancelled_milliunits', 0)))) AS m) x));
+
+-- Item 2: cancelled lines and their refunds are recorded for the history.
+SELECT pg_temp.expect_true('cancel: line and REFUND payment share one group',
+  (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND order_id = 'bo-1' AND line_id = 'bo-l2'
+      AND quantity_milliunits = 5000 AND created_by = 'bo-owner')
+  AND (SELECT c.group_id = p.group_id
+    FROM public.bulk_order_cancels c
+    JOIN public.bulk_order_payments p
+      ON p.customer_id = c.customer_id AND p.group_id = c.group_id
+    WHERE c.customer_id = '99999999-9999-9999-9999-999999999999'
+      AND p.kind = 'REFUND' LIMIT 1));
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-1', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-sync', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: cancel row applied and cancelled_milliunits untouched',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-1') = 'APPLIED:'
+  AND (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1')
+  AND (SELECT cancelled_milliunits = 0 FROM public.bulk_order_lines
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-sl1'));
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-1', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-sync', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: same cancel message twice is one row',
+  (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1'));
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-deferred',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-deferred', 'order_id', 'not-here', 'line_id', 'bo-sl1',
+    'group_id', 'g-def', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: cancel waits until the faktur lands',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-deferred') LIKE 'PENDING:DEFERRED:%');
 
 COMMIT;

@@ -144,6 +144,7 @@ abstract final class SyncEntities {
     bulkOrder,
     bulkOrderTake,
     bulkOrderPayment,
+    bulkOrderCancel,
     bulkOrderReserve,
     salePickup,
     salesmanItem,
@@ -161,6 +162,7 @@ abstract final class SyncEntities {
   static const String bulkOrderTake = 'bulk_order_take';
   static const String bulkOrderReserve = 'bulk_order_reserve';
   static const String bulkOrderPayment = 'bulk_order_payment';
+  static const String bulkOrderCancel = 'bulk_order_cancel';
 
   /// Shop print header. One mutable row, id `shop`.
   static const String shopProfile = 'shop_profile';
@@ -237,6 +239,7 @@ abstract final class SyncEntities {
     bulkOrderTake: 'bulk_order_take',
     bulkOrderReserve: 'bulk_order_reserve',
     bulkOrderPayment: 'bulk_order_payment',
+    bulkOrderCancel: 'bulk_order_cancel',
     shopProfile: 'shop_profile',
     purchaseEdit: 'purchase_edit',
     purchaseVoidRequest: 'purchase_void_request',

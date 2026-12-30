@@ -225,6 +225,7 @@ class DataExporter {
     'bulk_order_lines',
     'bulk_order_takes',
     'bulk_order_payments',
+    'bulk_order_cancels',
     'picklists',
     'picklist_items',
     'picklist_customers',

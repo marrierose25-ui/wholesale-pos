@@ -419,6 +419,36 @@ class LocalDatabase {
               CASE WHEN picklist_items.id LIKE 'auto:%'
                    THEN substr(picklist_items.id, 6) END)))
       ''');
+      // Faktur refunds need their own append-only cancel ledger.
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS bulk_order_cancels (
+          id TEXT PRIMARY KEY,
+          order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+          line_id TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+          was_pickup INTEGER NOT NULL CHECK (was_pickup IN (0, 1)),
+          refund_method TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS bulk_order_cancels_order_id '
+          'ON bulk_order_cancels(order_id)');
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS bulk_order_cancels_no_update
+          BEFORE UPDATE ON bulk_order_cancels
+          BEGIN
+            SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+          END
+      ''');
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS bulk_order_cancels_no_delete
+          BEFORE DELETE ON bulk_order_cancels
+          BEGIN
+            SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+          END
+      ''');
     }
   }
 

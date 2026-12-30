@@ -348,6 +348,22 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
   }
 
+  Future<void> _enqueueCancel(DatabaseExecutor txn, String cancelId) async {
+    final rows = await txn.query(
+      'bulk_order_cancels',
+      where: 'id = ?',
+      whereArgs: [cancelId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.bulkOrderCancel,
+      entityId: cancelId,
+      payload: {'actor_id': rows.first['created_by'], 'bulk_order_cancel': SyncOutbox.timestampsToUtc(rows.first)},
+    );
+  }
+
   // -------------------------------------------------------------------
   // Reads
   // -------------------------------------------------------------------
@@ -1253,6 +1269,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required int amount,
     required int fromPaid,
     required String userId,
+    String? groupId,
   }) async {
     if (amount <= 0) return;
     way.check();
@@ -1287,6 +1304,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         'amount_minor_units': part.amount,
         'items_part_minor_units': paidPart,
         'workers_part_minor_units': 0,
+        'group_id': groupId,
         'shift_id': shiftId,
         'created_by': userId,
         'created_at': now.toIso8601String(),
@@ -1767,6 +1785,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       final before = BulkOrderMath.reservedByProduct(order);
       final now = DateTime.now();
       final iso = now.toIso8601String();
+      final groupId = _uuid.v4();
+      final cancelRows = <Map<String, Object?>>[];
       var touched = false;
 
       for (final line in order.lines) {
@@ -1789,6 +1809,17 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           where: 'id = ?',
           whereArgs: [line.id],
         );
+        cancelRows.add({
+          'id': _uuid.v4(),
+          'order_id': orderId,
+          'line_id': line.id,
+          'group_id': groupId,
+          'quantity_milliunits': qty,
+          'was_pickup': BulkOrderMath.isLeftForPickup(line, order.takes) ? 1 : 0,
+          'refund_method': refundMethod ?? '',
+          'created_by': userId,
+          'created_at': iso,
+        });
         touched = true;
       }
       if (!touched && quantitiesMilliunits != null) {
@@ -1826,6 +1857,10 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       // Queued before its refund: a push may end between the two rows, and the
       // server accepts a cashier's refund only after the cancelled goods.
       await _enqueueOrder(txn, orderId, userId, base: base);
+      for (final row in cancelRows) {
+        await txn.insert('bulk_order_cancels', row);
+        await _enqueueCancel(txn, row['id'] as String);
+      }
       final after = await _hydrate(txn, await _orderRow(txn, orderId));
       final value = order.grandTotal - after.grandTotal;
       final paid = order.totals.paid;
@@ -1843,7 +1878,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           if (refundMethod == 'LOAN') throw Exception('Choose how to give the money back.');
           final fromPaid = value < paid ? value : paid;
           await _writeRefund(txn, order: after, way: RefundWay(refundMethod, cashMinor: refundCashMinor, bankName: bankName),
-              amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId);
+              amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId,
+              groupId: groupId);
         }
       }
       final cancelInfo = await _labelInfo(txn, orderId);

@@ -182,6 +182,7 @@ class PickupsScreenState extends State<PickupsScreen>
         builder: (_) => FakturPickupDetail(
           order: order,
           repository: widget.bulkOrders!,
+          refundsRepository: widget.repository,
           currentUser: widget.currentUser,
           city: _cities[order.customerId] ?? '—',
           phone: _phones[order.customerId] ?? '',
@@ -529,8 +530,10 @@ HistoryEntry _refundEntry(PickupRefund r) {
     ],
     totalMinor: r.refundMinorUnits > 0 ? r.refundMinorUnits : null,
     totalTone: HistoryTotalTone.red,
-    voidNote: r.refundMinorUnits == 0 ? 'No money back' : null,
-    filterKeys: const {'refunds'},
+    voidNote: r.refundMinorUnits == 0
+        ? (r.note ?? 'No money back')
+        : (r.note == 'Items were not recorded then' ? r.note : null),
+    filterKeys: r.isFaktur ? const {'refunds', 'faktur'} : const {'refunds'},
     searchText: [
       r.customerName,
       r.receiptNumber,
@@ -667,6 +670,14 @@ class PickupHistorySource implements HistorySource {
       _refunds[entry.id] = refund;
       entries.add(entry);
     }
+    for (final refund in await repository.listFakturRefunds(
+      from: range.start,
+      to: range.end,
+    )) {
+      final entry = _refundEntry(refund);
+      _refunds[entry.id] = refund;
+      entries.add(entry);
+    }
     for (final sale in await repository.listDone(from: range.start)) {
       if (sale.saleDate.isBefore(range.start) ||
           !sale.saleDate.isBefore(range.end)) {
@@ -784,6 +795,7 @@ class PickupHistorySource implements HistorySource {
 class FakturPickupDetail extends StatefulWidget {
   final BulkOrder order;
   final BulkOrderRepository repository;
+  final PickupRepository? refundsRepository;
   final User currentUser;
   final String city;
   final String phone;
@@ -794,6 +806,7 @@ class FakturPickupDetail extends StatefulWidget {
     super.key,
     required this.order,
     required this.repository,
+    this.refundsRepository,
     required this.currentUser,
     required this.city,
     required this.phone,
@@ -808,6 +821,7 @@ class FakturPickupDetail extends StatefulWidget {
 class FakturPickupDetailState extends State<FakturPickupDetail> {
   late BulkOrder _order = widget.order;
   final _controllers = <String, TextEditingController>{};
+  List<PickupRefund> _refunds = const [];
   bool _busy = false;
   bool get _canGive =>
       widget.currentUser.role == 'OWNER' ||
@@ -834,6 +848,13 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     for (final l in _lines) {
       _controllers[l.id] = TextEditingController(text: '0');
     }
+    final now = DateTime.now();
+    widget.refundsRepository?.listFakturRefunds(
+      from: now.subtract(const Duration(days: 3650)),
+      to: now.add(const Duration(days: 1)),
+    ).then((rows) {
+      if (mounted) setState(() => _refunds = rows);
+    }).catchError((_) {});
   }
 
   @override
@@ -1086,6 +1107,19 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
         time: group.key,
         text: '● Sent to ቀሪ እቃ: ${group.value.map(lineText).join(', ')} '
             '${formatAddisDateTime(group.key)}',
+      ));
+    }
+    for (final refund in _refunds) {
+      if (refund.saleId != _order.id) continue;
+      final items = [
+        for (final l in refund.lines) '${l.productName} ${l.qtyText}',
+      ];
+      history.add((
+        time: refund.createdAt,
+        text: '● Refund${refund.refundMinorUnits > 0
+            ? ' ${formatMoney(refund.refundMinorUnits)}'
+            : ''}: ${items.isEmpty ? (refund.note ?? 'No money back') : items.join(', ')} '
+            '${formatAddisDateTime(refund.createdAt)}',
       ));
     }
     history.sort((a, b) => b.time.compareTo(a.time));

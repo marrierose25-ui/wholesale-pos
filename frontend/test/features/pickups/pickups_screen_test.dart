@@ -97,6 +97,11 @@ class _FakePickups implements PickupRepository {
   }) async => refunds
       .where((r) => !r.createdAt.isBefore(from) && r.createdAt.isBefore(to))
       .toList();
+  @override
+  Future<List<PickupRefund>> listFakturRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async => const [];
 }
 
 User _user({String role = 'OWNER', List<String> permissions = const []}) => User(

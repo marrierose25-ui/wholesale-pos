@@ -562,6 +562,168 @@ class SqflitePickupRepository implements PickupRepository {
     return result;
   }
 
+  @override
+  Future<List<PickupRefund>> listFakturRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final cancelRows = await _db.rawQuery(
+      '''
+      SELECT bc.id, bc.order_id, bc.line_id, bc.group_id,
+             bc.quantity_milliunits, bc.was_pickup, bc.refund_method,
+             bc.created_by, bc.created_at,
+             bo.order_no, bo.customer_id, bo.created_by AS order_created_by,
+             u.username AS actor_name,
+             bl.product_name_snapshot, bl.product_id
+      FROM bulk_order_cancels bc
+      JOIN bulk_orders bo ON bo.id = bc.order_id
+      LEFT JOIN bulk_order_lines bl ON bl.id = bc.line_id
+      LEFT JOIN users u ON u.id = bc.created_by
+      WHERE bc.created_at >= ? AND bc.created_at < ?
+      ORDER BY bc.created_at DESC, bc.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String()],
+    );
+    final groups = <String, List<Map<String, Object?>>>{};
+    for (final row in cancelRows) {
+      groups.putIfAbsent(row['group_id'] as String, () => []).add(row);
+    }
+    final result = <PickupRefund>[];
+    for (final entry in groups.entries) {
+      final groupId = entry.key;
+      final group = entry.value;
+      final pickupRows = group.where((r) => _int(r['was_pickup']) == 1).toList();
+      if (pickupRows.isEmpty) continue;
+      final first = pickupRows.first;
+      final payRows = await _db.rawQuery(
+        '''
+        SELECT method, bank_name, amount_minor_units, created_at, created_by
+        FROM bulk_order_payments
+        WHERE kind = 'REFUND' AND group_id = ?
+        ''',
+        [groupId],
+      );
+      final partAmounts = <String, int>{};
+      final partDetails = <String, (String, String?)>{};
+      var total = 0;
+      for (final pay in payRows) {
+        final amount = _int(pay['amount_minor_units']);
+        if (amount <= 0) continue;
+        total += amount;
+        final method = pay['method'] as String? ?? 'CASH';
+        final bank = pay['bank_name'] as String?;
+        final key = '$method|${bank ?? ''}';
+        partDetails[key] = (method, bank);
+        partAmounts.update(key, (value) => value + amount, ifAbsent: () => amount);
+      }
+      final parts = partAmounts.entries.map((e) {
+        final detail = partDetails[e.key]!;
+        return PickupRefundPart(
+            method: detail.$1, bankName: detail.$2, amountMinorUnits: e.value);
+      }).toList();
+      int rank(String m) => m == 'CASH' ? 0 : (m == 'BANK' ? 1 : 2);
+      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)) != 0
+          ? rank(a.method).compareTo(rank(b.method))
+          : (a.bankName ?? '').compareTo(b.bankName ?? ''));
+      pickupRows.sort((a, b) => (a['line_id'] as String).compareTo(b['line_id'] as String));
+      final lines = <PickupRefundLine>[];
+      for (final row in pickupRows) {
+        final productId = row['product_id'] as String?;
+        lines.add(PickupRefundLine(
+          saleItemId: row['line_id'] as String,
+          productName: row['product_name_snapshot'] as String? ?? '',
+          stockUnit: productId == null ? '' : await _stockUnit(productId),
+          quantityMilliunits: _int(row['quantity_milliunits']),
+          amountMinorUnits: 0,
+        ));
+      }
+      final chosen = (first['refund_method'] as String?) ?? '';
+      final note = total > 0
+          ? null
+          : (chosen == 'REST' ? 'Taken off the unpaid rest' : 'No money back');
+      final no = (first['order_no'] as num?)?.toInt();
+      final receipt = no != null ? 'F-${no.toString().padLeft(5, '0')}' : '';
+      final customer = await _fakturCustomerName(first['customer_id'] as String?);
+      result.add(PickupRefund(
+        id: 'faktur:$groupId',
+        saleId: first['order_id'] as String,
+        receiptNumber: receipt,
+        customerName: customer,
+        customerId: first['customer_id'] as String?,
+        saleDate: DateTime.parse(first['created_at'] as String),
+        createdAt: DateTime.parse(first['created_at'] as String),
+        createdBy: first['created_by'] as String,
+        actorName: first['actor_name'] as String?,
+        note: note,
+        refundMinorUnits: total,
+        parts: parts,
+        lines: lines,
+        isFaktur: true,
+      ));
+    }
+    // Old REFUND payments without a group_id, on a faktur with a LATER take.
+    final oldRows = await _db.rawQuery(
+      '''
+      SELECT bp.id, bp.order_id, bp.method, bp.bank_name,
+             bp.amount_minor_units, bp.created_by, bp.created_at,
+             bo.order_no, bo.customer_id, u.username AS actor_name
+      FROM bulk_order_payments bp
+      JOIN bulk_orders bo ON bo.id = bp.order_id
+      LEFT JOIN users u ON u.id = bp.created_by
+      WHERE bp.kind = 'REFUND' AND (bp.group_id IS NULL OR bp.group_id = '')
+        AND bp.created_at >= ? AND bp.created_at < ?
+        AND EXISTS (
+          SELECT 1 FROM bulk_order_takes t
+          JOIN bulk_order_lines l ON l.id = t.line_id
+          WHERE t.order_id = bp.order_id AND t.kind = 'LATER'
+        )
+      ORDER BY bp.created_at DESC, bp.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String()],
+    );
+    for (final row in oldRows) {
+      final amount = _int(row['amount_minor_units']);
+      if (amount <= 0) continue;
+      final method = row['method'] as String? ?? 'CASH';
+      final bank = row['bank_name'] as String?;
+      final no = (row['order_no'] as num?)?.toInt();
+      final receipt = no != null ? 'F-${no.toString().padLeft(5, '0')}' : '';
+      final customer = await _fakturCustomerName(row['customer_id'] as String?);
+      result.add(PickupRefund(
+        id: 'faktur-old:${row['id']}',
+        saleId: row['order_id'] as String,
+        receiptNumber: receipt,
+        customerName: customer,
+        customerId: row['customer_id'] as String?,
+        saleDate: DateTime.parse(row['created_at'] as String),
+        createdAt: DateTime.parse(row['created_at'] as String),
+        createdBy: row['created_by'] as String,
+        actorName: row['actor_name'] as String?,
+        note: 'Items were not recorded then',
+        refundMinorUnits: amount,
+        parts: [PickupRefundPart(method: method, bankName: bank, amountMinorUnits: amount)],
+        isFaktur: true,
+      ));
+    }
+    result.sort((a, b) => b.createdAt.compareTo(a.createdAt) != 0
+        ? b.createdAt.compareTo(a.createdAt)
+        : b.id.compareTo(a.id));
+    return result;
+  }
+
+  Future<String> _fakturCustomerName(String? customerId) async {
+    if (customerId == null) return 'Walk-in customer';
+    final rows = await _db.query(
+      'pos_customers',
+      columns: ['name'],
+      where: 'id = ?',
+      whereArgs: [customerId],
+      limit: 1,
+    );
+    final name = rows.isEmpty ? '' : (rows.first['name'] as String? ?? '');
+    return name.trim().isEmpty ? customerId : name.trim();
+  }
+
   /// [firstId] and [lines] tell the cloud which cancellations belong together:
   /// they are accepted or refused as one.
   Future<void> _enqueuePickup(

@@ -159,6 +159,7 @@ export const PULL_TABLES: Record<
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
+  bulk_order_cancels: { from: "bulk_order_cancels", select: "*" },
   // Shop print header: one mutable row per tenant.
   shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
@@ -325,6 +326,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulk_order_payments: "bulk_order_payment",
   bulk_order_payment: "bulk_order_payment",
   bulkOrderPayments: "bulk_order_payment",
+  bulk_order_cancels: "bulk_order_cancel",
+  bulk_order_cancel: "bulk_order_cancel",
+  bulkOrderCancels: "bulk_order_cancel",
   shop_profile: "shop_profile",
   shopProfile: "shop_profile",
   salesman_item: "salesman_item",

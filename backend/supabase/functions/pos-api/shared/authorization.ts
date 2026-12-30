@@ -160,6 +160,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
   list_pickup_refunds: ["pickups"],
+  list_faktur_refunds: ["pickups"],
   // Bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.

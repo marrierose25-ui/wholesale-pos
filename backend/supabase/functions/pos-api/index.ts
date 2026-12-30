@@ -132,6 +132,7 @@ export const ACTIONS: Record<string, Handler> = {
   cancel_pickup_remainder: pickups.cancelPickupRemainder,
   pickup_history: pickups.pickupHistory,
   list_pickup_refunds: pickups.listPickupRefunds,
+  list_faktur_refunds: pickups.listFakturRefunds,
   swap_collect_later: pickups.swapCollectLater,
 
   // Bulk orders

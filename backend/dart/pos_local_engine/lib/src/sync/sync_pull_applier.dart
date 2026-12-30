@@ -493,6 +493,12 @@ class SyncPullApplier {
       );
       bulkOrders += payments.$1;
       skipped += payments.$2;
+      final cancels = await _applyBulkOrderCancels(
+        txn,
+        page.changes['bulk_order_cancels'] ?? const [],
+      );
+      bulkOrders += cancels.$1;
+      skipped += cancels.$2;
       // shop profile: one mutable row, cloud-wins like bulk orders.
       shopProfile += await _applyShopProfile(
         txn,
@@ -1033,7 +1039,7 @@ class SyncPullApplier {
             columns: const ['name', 'sql'],
             where:
                 "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
-                "AND tbl_name IN ('sale_pickups', 'bulk_order_payments')",
+                "AND tbl_name IN ('sale_pickups', 'bulk_order_payments', 'bulk_order_cancels')",
           );
           for (final guard in guards) {
             await txn.execute('DROP TRIGGER ${guard['name']}');
@@ -1981,6 +1987,47 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
+  /// Faktur cancel rows are append-only: insert when the id is unknown, else skip.
+  Future<(int, int)> _applyBulkOrderCancels(
+    Transaction txn,
+    List<dynamic> rows,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'bulk_order_cancels', id)) continue;
+      final orderId = _str(row['order_id']);
+      final lineId = _str(row['line_id']);
+      final createdBy = _str(row['created_by']);
+      final qty = _int(row['quantity_milliunits']);
+      if (orderId == null || lineId == null || createdBy == null || qty <= 0) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'bulk_orders', orderId) ||
+          !await _exists(txn, 'users', createdBy)) {
+        _noteOrphan('bulk_order_cancels', i, row);
+        break;
+      }
+      created += await _insert(txn, 'bulk_order_cancels', {
+        'id': id,
+        'order_id': orderId,
+        'line_id': lineId,
+        'group_id': _str(row['group_id']) ?? '',
+        'quantity_milliunits': qty,
+        'was_pickup': _int(row['was_pickup']),
+        'refund_method': _str(row['refund_method']),
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
   /// Credit customers are mutable master data: a rename or a soft-delete
   /// rides the upsert channel cloud-wins, like the
   /// Saved names.
@@ -2226,6 +2273,8 @@ class SyncPullApplier {
         await _deleteFromLedger(txn, 'bulk_order_payments', id);
         // Refused with its payment: there is nothing to take back.
         await _deleteFromLedger(txn, 'bulk_order_payments', 'undo:$id');
+      case SyncEntities.bulkOrderCancel:
+        await _deleteFromLedger(txn, 'bulk_order_cancels', id);
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
         await _deleteFromLedger(txn, 'bulk_order_takes', id);
@@ -5064,6 +5113,7 @@ class CloudSyncPuller {
     'bulk_order_lines',
     'bulk_order_takes',
     'bulk_order_payments',
+    'bulk_order_cancels',
     'faktur_cities',
     'bulk_customers',
     // Posted procurement documents land before stock_movements so their

@@ -64,7 +64,10 @@ The Register shows the refunds on their own lines. The sale shows them under
 Payments.
 
 In history, the **Refunds** filter shows each refund on the day it was made,
-with its payment parts and the refunded items' combined amounts.
+with its payment parts and the refunded items' combined amounts. Refunds of a
+faktur's ቀሪ እቃ goods appear there too (and under **Faktur**), with the goods
+given back and the money returned; an old refund whose goods were not recorded
+shows its date and money without guessing items.
 
 ## Faktur
 

@@ -383,6 +383,75 @@ BEGIN
 END;
 $$;
 
+-- Item 2: faktur refunds in the leftover goods history.
+CREATE TABLE public.bulk_order_cancels (
+    customer_id uuid NOT NULL,
+    id text NOT NULL,
+    order_id text NOT NULL,
+    line_id text NOT NULL,
+    group_id text NOT NULL,
+    quantity_milliunits bigint NOT NULL,
+    was_pickup integer NOT NULL,
+    refund_method text,
+    created_by text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT bulk_order_cancels_pkey PRIMARY KEY (customer_id, id),
+    CONSTRAINT bulk_order_cancels_order_fkey FOREIGN KEY (customer_id, order_id)
+      REFERENCES public.bulk_orders(customer_id, id) ON DELETE CASCADE,
+    CONSTRAINT bulk_order_cancels_quantity_milliunits_check CHECK ((quantity_milliunits > 0)),
+    CONSTRAINT bulk_order_cancels_was_pickup_check CHECK ((was_pickup = ANY (ARRAY[0, 1])))
+);
+CREATE INDEX bulk_order_cancels_order ON public.bulk_order_cancels USING btree (customer_id, order_id);
+CREATE INDEX bulk_order_cancels_received ON public.bulk_order_cancels USING btree (customer_id, received_at, id);
+CREATE TRIGGER bulk_order_cancels_no_delete BEFORE DELETE ON public.bulk_order_cancels
+  FOR EACH ROW EXECUTE FUNCTION public.pos_bulk_orders_append_only();
+CREATE TRIGGER bulk_order_cancels_no_update BEFORE UPDATE ON public.bulk_order_cancels
+  FOR EACH ROW EXECUTE FUNCTION public.pos_bulk_orders_append_only();
+ALTER TABLE public.bulk_order_cancels ENABLE ROW LEVEL SECURITY;
+CREATE POLICY service_role_full_access_bulk_order_cancels ON public.bulk_order_cancels
+  TO service_role USING (true) WITH CHECK (true);
+
+DROP FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text);
+CREATE FUNCTION public.pos_bulk_order_refund(
+  p_customer uuid, p_actor text, p_order_id text, p_amount bigint,
+  p_from_paid bigint, p_method text, p_cash bigint, p_bank text,
+  p_group text DEFAULT NULL) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  v_method text := upper(COALESCE(p_method, ''));
+  v_cash bigint;
+  v_shift text;
+  v_drawer bigint := public.pos_drawer_now(p_customer);
+BEGIN
+  IF v_method NOT IN ('CASH', 'BANK', 'BOTH') THEN
+    RAISE EXCEPTION 'Choose how to give the money back.';
+  END IF;
+  v_cash := CASE v_method WHEN 'CASH' THEN p_amount WHEN 'BANK' THEN 0
+    ELSE LEAST(GREATEST(COALESCE(p_cash, 0), 0), p_amount) END;
+  SELECT id INTO v_shift FROM public.shifts
+   WHERE customer_id = p_customer AND status = 'OPEN' LIMIT 1 FOR SHARE;
+  IF v_cash > 0 AND v_shift IS NULL THEN
+    RAISE EXCEPTION 'Open a shift first: the refund comes from the drawer.';
+  END IF;
+  INSERT INTO public.bulk_order_payments (
+    customer_id, id, order_id, kind, method, amount_minor_units,
+    items_part_minor_units, workers_part_minor_units,
+    created_by, created_at, received_at, group_id, bank_name, shift_id)
+  SELECT p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
+         p.method, p.amount, p.paid, 0, p_actor, now(), now(),
+         p_group, public.pos_bank_name(p.method, p_bank), v_shift
+  FROM (VALUES
+    ('CASH', v_cash, LEAST(v_cash, p_from_paid)),
+    ('BANK', p_amount - v_cash, p_from_paid - LEAST(v_cash, p_from_paid))
+  ) AS p(method, amount, paid)
+  WHERE p.amount > 0;
+  PERFORM public.pos_keep_drawer(p_customer, v_drawer);
+END;
+$$;
+
 CREATE FUNCTION public.pos_patch_function(p_name text, p_old text, p_new text) RETURNS void
 LANGUAGE plpgsql SET search_path TO '' AS $$
 DECLARE v text := pg_catalog.pg_get_functiondef(p_name::regprocedure);
@@ -403,8 +472,111 @@ DO $do$ BEGIN
   PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
     $old$          taken_qty     = EXCLUDED.taken_qty,$old$,
     $new$          taken_qty     = EXCLUDED.taken_qty, qty_scale = EXCLUDED.qty_scale,$new$);
+  -- pos_bulk_order_cancel_lines: remember each cancelled line in a group.
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$  v_rest boolean := NOT v_cancel_all;$old$,
+    $new$  v_rest boolean := NOT v_cancel_all;
+  v_group text := gen_random_uuid()::text;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$        UPDATE public.bulk_order_lines
+        SET cancelled_milliunits = cancelled_milliunits + v_untaken,
+            updated_at = now()
+        WHERE customer_id = p_customer AND id = v_line.id;
+      END IF;$old$,
+    $new$        UPDATE public.bulk_order_lines
+        SET cancelled_milliunits = cancelled_milliunits + v_untaken,
+            updated_at = now()
+        WHERE customer_id = p_customer AND id = v_line.id;
+        INSERT INTO public.bulk_order_cancels (
+          customer_id, id, order_id, line_id, group_id, quantity_milliunits,
+          was_pickup, refund_method, created_by, created_at, received_at)
+        VALUES (
+          p_customer, gen_random_uuid()::text, p_order_id, v_line.id, v_group,
+          v_untaken,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM public.bulk_order_takes t
+            WHERE t.customer_id = p_customer AND t.line_id = v_line.id
+              AND t.kind = 'LATER'
+          ) THEN 1 ELSE 0 END,
+          p_refund_method, p_actor, now(), now());
+      END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$      UPDATE public.bulk_order_lines
+      SET cancelled_milliunits = cancelled_milliunits + v_qty,
+          updated_at = now()
+      WHERE customer_id = p_customer AND id = v_lid;$old$,
+    $new$      UPDATE public.bulk_order_lines
+      SET cancelled_milliunits = cancelled_milliunits + v_qty,
+          updated_at = now()
+      WHERE customer_id = p_customer AND id = v_lid;
+      INSERT INTO public.bulk_order_cancels (
+        customer_id, id, order_id, line_id, group_id, quantity_milliunits,
+        was_pickup, refund_method, created_by, created_at, received_at)
+      VALUES (
+        p_customer, gen_random_uuid()::text, p_order_id, v_lid, v_group,
+        v_qty,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM public.bulk_order_takes t
+          WHERE t.customer_id = p_customer AND t.line_id = v_lid
+            AND t.kind = 'LATER'
+        ) THEN 1 ELSE 0 END,
+        p_refund_method, p_actor, now(), now());$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$    PERFORM public.pos_bulk_order_refund(p_customer, p_actor, p_order_id,
+      v_refund, v_items_ref, p_refund_method, p_refund_cash, p_refund_bank);$old$,
+    $new$    PERFORM public.pos_bulk_order_refund(p_customer, p_actor, p_order_id,
+      v_refund, v_items_ref, p_refund_method, p_refund_cash, p_refund_bank, v_group);$new$);
+  -- pos_sync_apply_inventory_base: bulk_order_cancel branch and order.
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$  bp               jsonb;$old$,
+    $new$  bp               jsonb;
+  bcan             jsonb;$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        WHEN 'bulk_order_payment' THEN 10$old$,
+    $new$        WHEN 'bulk_order_payment' THEN 10
+        WHEN 'bulk_order_cancel'   THEN 10$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$        PERFORM public.pos_bulk_order_pay_core(
+          p_customer, v_actor_id, rec.payload, true);$old$,
+    $new$        PERFORM public.pos_bulk_order_pay_core(
+          p_customer, v_actor_id, rec.payload, true);
+
+      ELSIF rec.entity_type = 'bulk_order_cancel' THEN
+        -- Cancelled line of a faktur refund. Never change cancelled_milliunits here:
+        -- the faktur itself carries that number.
+        bcan := rec.payload->'bulk_order_cancel';
+        IF bcan IS NULL OR jsonb_typeof(bcan) <> 'object' THEN
+          RAISE EXCEPTION 'Bulk order cancel payload is missing.';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM public.bulk_orders o
+          WHERE o.customer_id = p_customer AND o.id = bcan->>'order_id'
+        ) THEN
+          UPDATE public.sync_mirror
+          SET apply_error = 'DEFERRED: bulk order has not landed yet.',
+              received_at = now()
+          WHERE customer_id = p_customer
+            AND entity_type = rec.entity_type AND entity_id = rec.entity_id;
+          deferred := deferred + 1;
+          CONTINUE;
+        END IF;
+        INSERT INTO public.bulk_order_cancels (
+          customer_id, id, order_id, line_id, group_id, quantity_milliunits,
+          was_pickup, refund_method, created_by, created_at, received_at)
+        VALUES (
+          p_customer, rec.entity_id, bcan->>'order_id', bcan->>'line_id',
+          COALESCE(bcan->>'group_id', ''),
+          COALESCE((bcan->>'quantity_milliunits')::bigint, 0),
+          CASE WHEN COALESCE((bcan->>'was_pickup')::int, 0) = 1 THEN 1 ELSE 0 END,
+          COALESCE(bcan->>'refund_method', ''),
+          v_actor_id,
+          COALESCE(NULLIF(bcan->>'created_at', '')::timestamptz, now()),
+          now())
+        ON CONFLICT (customer_id, id) DO NOTHING;$new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) TO service_role;
+REVOKE ALL ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_bulk_order_refund(uuid,text,text,bigint,bigint,text,bigint,text,text) TO service_role;

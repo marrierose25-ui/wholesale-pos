@@ -203,7 +203,11 @@ class PickupRefund {
     required this.refundMinorUnits,
     this.parts = const [],
     this.lines = const [],
+    this.isFaktur = false,
   });
+
+  /// True for a refund of a faktur's ቀሪ እቃ lines.
+  final bool isFaktur;
 
   /// A swap writes CANCEL rows too, marked with `SWAP:<new receipt>`.
   bool get isSwap => note != null && note!.startsWith('SWAP:');
@@ -271,6 +275,13 @@ abstract class PickupRepository {
   /// Every refund of collect-later goods made on or after [from] and before
   /// [to], newest first, each with its items, money and how it was given.
   Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  });
+
+  /// Every refund of a faktur's ቀሪ እቃ goods made on or after [from] and
+  /// before [to], newest first.
+  Future<List<PickupRefund>> listFakturRefunds({
     required DateTime from,
     required DateTime to,
   });
