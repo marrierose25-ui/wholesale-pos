@@ -537,11 +537,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
           title: 'ቀሪ እቃ history',
           source: pickups_ui.PickupHistorySource(
             pickups,
-            bulkOrders:
-                widget.currentUser.can('bulk_orders') ||
-                    widget.currentUser.can('bulk_orders_take')
-                ? widget.bulkOrders
-                : null,
+            // Whoever sees the ቀሪ እቃ list sees its fakturs in history too.
+            bulkOrders: widget.bulkOrders,
           ),
           emptyText: 'No ቀሪ እቃ in this period',
         ),

@@ -147,8 +147,10 @@ void main() {
       expect(find.text('Sold price'), findsOneWidget);
       expect(find.text('20 bag'), findsOneWidget);
       expect(find.text('1,000'), findsWidgets);
-      expect(find.text('Bought'), findsNothing);
-      expect(find.text('Given'), findsNothing);
+      expect(find.text('Bought'), findsOneWidget);
+      expect(find.text('50 bag'), findsOneWidget);
+      expect(find.text('Given'), findsOneWidget);
+      expect(find.text('30 bag'), findsOneWidget);
       // The faktur ቀሪ እቃ page has no history card.
       expect(find.textContaining('Given by warehouse'), findsNothing);
       await tester.tap(find.text('All'));
@@ -606,6 +608,117 @@ void main() {
       expect(find.text('Given'), findsOneWidget);
       expect(find.text('5 bag'), findsOneWidget);
       expect(find.text('Refunded'), findsOneWidget);
+    });
+  });
+
+  Future<void> addWorker(String permissions) => db.insert('users', {
+    'id': 'worker-id',
+    'username': 'Hodan',
+    'password_hash': 'x',
+    'salt': 'x',
+    'role': 'CASHIER',
+    'permissions': permissions,
+    'created_at': stamp,
+  });
+
+  Future<void> openFakturPage(WidgetTester tester, User user) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: AppTheme.dark(),
+        home: BulkOrdersScreen(repository: bulk, currentUser: user),
+      ),
+    );
+    await frames(tester);
+    await tester.tap(find.text('ቀሪ እቃ'));
+    await frames(tester);
+  }
+
+  testWidgets('ቀሪ እቃ in Faktur and in Warehouse is one list', (tester) async {
+    await tester.runAsync(() async {
+      await addWorker('["bulk_orders","pickups"]');
+      final user = worker(const ['bulk_orders', 'pickups']);
+      Future<void> handOver(String amount) async {
+        await tester.tap(find.text('Almaz'));
+        await frames(tester);
+        await tester.enterText(find.byType(TextField), amount);
+        await frames(tester, 3);
+        await tester.tap(find.text('Hand over'));
+        await frames(tester, 60);
+      }
+
+      // Given in Faktur: Warehouse has less too.
+      await openFakturPage(tester, user);
+      expect(find.text('20 bag waiting'), findsOneWidget);
+      await handOver('5');
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, user: user, bulkOrders: bulk);
+      expect(find.text('15 bag waiting'), findsOneWidget);
+
+      // Given in Warehouse: Faktur has less too.
+      await handOver('5');
+      await tester.pumpWidget(const SizedBox());
+      await openFakturPage(tester, user);
+      expect(find.text('10 bag waiting'), findsOneWidget);
+
+      // The rest is refunded in Faktur: it leaves both lists.
+      await tester.tap(find.text('Almaz'));
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('faktur_refund')));
+      await frames(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '10',
+      );
+      await frames(tester, 3);
+      await tester.tap(find.text('No money back'));
+      await frames(tester, 3);
+      await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
+      await frames(tester, 60);
+      expect((await bulk.get('order')).hasPickupLeft, isFalse);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
+
+      // And stands in the ቀሪ እቃ history of both.
+      const done = '50 bag · 10 given · 10 refunded';
+      Future<void> history() async {
+        await tester.tap(find.byKey(const Key('more-menu-button')).last);
+        await frames(tester);
+        await tester.tap(find.text('History').last);
+        await frames(tester);
+        expect(find.text('ቀሪ እቃ history'), findsOneWidget);
+        expect(find.text(done), findsWidgets);
+      }
+
+      await history();
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, user: user, bulkOrders: bulk);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
+      await history();
+    });
+  });
+
+  testWidgets('a Faktur user without the ቀሪ እቃ tick reads the list but cannot '
+      'hand over', (tester) async {
+    await tester.runAsync(() async {
+      await addWorker('["bulk_orders"]');
+      await openFakturPage(tester, worker(const ['bulk_orders']));
+      expect(find.text('20 bag waiting'), findsOneWidget);
+      await tester.tap(find.text('Almaz'));
+      await frames(tester);
+      expect(find.text('Sold price'), findsOneWidget);
+      expect(find.text('Hand over'), findsNothing);
+      expect(find.byType(QtyStepper), findsNothing);
+      expect(
+        bulk.take(
+          lineId: 'line',
+          quantityMilliunits: 1000,
+          userId: 'worker-id',
+        ),
+        throwsException,
+      );
     });
   });
 
