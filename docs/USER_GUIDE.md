@@ -117,6 +117,12 @@ amounts can be given in parts until the list is complete.
 - The other lists show what must be given. Tick what leaves. To change an amount
   press **⋮ > Edit the sale**: the stock, the money
   and the list change together.
+- **Undo give** (owner): when something was marked given by mistake, press
+  **⋮ > Undo give** on the line, type the amount and say yes. The list opens
+  again; money does not change. It is on warehouse lists and their history
+  (**Undo all gives** takes back the whole list), on faktur lines, and as
+  **Undo hand-over** on ቀሪ እቃ. A Salesman sale has it too, until something of
+  it was returned.
 
 ## Inventory
 

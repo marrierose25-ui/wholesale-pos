@@ -462,6 +462,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           userId: widget.currentUser.id,
           canEdit: _canCreate || _isOwner,
           canTake: _canTake,
+          canUndoGive: _isOwner,
           onTakeOffSale: (context, {required wholeList}) =>
               _takeOffSale(context, entry.picklist, wholeList: wholeList),
           onEditSale:
@@ -522,6 +523,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
               ? widget.bulkOrders
               : null,
           showMoney: _canSeeMoney,
+          currentUser: widget.currentUser,
         ),
       ),
     );
@@ -1099,6 +1101,15 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
       maxMilli: given,
       confirmLabel: 'Undo give',
       onConfirm: (milli) async {
+        final qty = _qty(milli, l.unitLabel);
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${l.productNameSnapshot}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
         final done = await runAction<bool>(
           context,
           action: () async {
@@ -1116,12 +1127,56 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
         if (done == true && mounted) {
           _changed = true;
           widget.onDataChanged?.call();
-          Navigator.of(context).pop(true);
+          await _reload();
         }
         return done == true;
       },
     );
   }
+
+  Future<void> _undoAllGives() async {
+    final given = _lines.where((l) => _given(l) > 0).toList();
+    if (given.isEmpty || _order.archivedAt != null) return;
+    final yes = await confirmAction(
+      context,
+      title: 'Undo all gives of this list?',
+      message: 'The list opens again.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!yes || !mounted) return;
+    await runAction<bool>(
+      context,
+      action: () async {
+        for (final l in given) {
+          await widget.repository.untake(
+            lineId: l.id,
+            quantityMilliunits: _given(l),
+            userId: widget.currentUser.id,
+          );
+        }
+        return true;
+      },
+      successTitle: 'Give undone',
+      failTitle: 'Could not undo give',
+    );
+    _changed = true;
+    widget.onDataChanged?.call();
+    if (mounted) await _reload();
+  }
+
+  Widget? _lineMenu(BulkOrderLine l) {
+    final items = <MoreMenuItem>[
+      if (widget.canTake && _left(l) > 0 && !_later(l))
+        MoreMenuItem(label: 'Send this to ቀሪ እቃ', onTap: () => _leave(l)),
+      if (widget.currentUser.role == 'OWNER' &&
+          _given(l) > 0 &&
+          _order.archivedAt == null)
+        MoreMenuItem(label: 'Undo give', onTap: () => _undoGiveLine(l)),
+    ];
+    return items.isEmpty ? null : MoreMenu(items: items);
+  }
+
   int _left(BulkOrderLine l) => BulkOrderMath.untaken(l, _order.takes);
   int _ordered(BulkOrderLine l) => BulkOrderMath.activeQty(l);
 
@@ -1298,6 +1353,10 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             items: [
               if (widget.canTake && _anyLeft)
                 MoreMenuItem(label: 'Give all', onTap: _giveAll),
+              if (widget.currentUser.role == 'OWNER' &&
+                  _order.archivedAt == null &&
+                  _lines.any((l) => _given(l) > 0))
+                MoreMenuItem(label: 'Undo all gives', onTap: _undoAllGives),
               MoreMenuItem(
                 label: 'Print list',
                 onTap: () => printDocument(
@@ -1392,17 +1451,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             color: left <= 0 ? AppDesign.amountGreen : null,
           ),
           _giveCell(l),
-          if (widget.canTake && left > 0 && !_later(l))
-            MoreMenu(
-              items: [
-                MoreMenuItem(
-                  label: 'Send this to ቀሪ እቃ',
-                  onTap: () => _leave(l),
-                ),
-              ],
-            )
-          else
-            const SizedBox.shrink(),
+          _lineMenu(l) ?? const SizedBox.shrink(),
         ];
       },
       phoneRow: (i) {
@@ -1426,26 +1475,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
               ),
             ),
             _giveCell(l),
-            if ((widget.canTake && left > 0 && !_later(l)) ||
-                (widget.currentUser.role == 'OWNER' &&
-                    _given(l) > 0 &&
-                    _order.archivedAt == null))
-              MoreMenu(
-                items: [
-                  if (widget.canTake && left > 0 && !_later(l))
-                    MoreMenuItem(
-                      label: 'Send this to ቀሪ እቃ',
-                      onTap: () => _leave(l),
-                    ),
-                  if (widget.currentUser.role == 'OWNER' &&
-                      _given(l) > 0 &&
-                      _order.archivedAt == null)
-                    MoreMenuItem(
-                      label: 'Undo give',
-                      onTap: () => _undoGiveLine(l),
-                    ),
-                ],
-              ),
+            ?_lineMenu(l),
           ],
         );
       },

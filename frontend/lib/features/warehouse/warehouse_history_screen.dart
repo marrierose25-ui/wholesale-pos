@@ -15,12 +15,14 @@ class WarehouseHistoryScreen extends StatelessWidget {
   final PicklistRepository repository;
   final BulkOrderRepository? bulkOrders;
   final bool showMoney;
+  final User? currentUser;
 
   const WarehouseHistoryScreen({
     super.key,
     required this.repository,
     this.bulkOrders,
     this.showMoney = false,
+    this.currentUser,
   });
 
   @override
@@ -31,6 +33,7 @@ class WarehouseHistoryScreen extends StatelessWidget {
         repository,
         bulkOrders: bulkOrders,
         showMoney: showMoney,
+        currentUser: currentUser,
       ),
       searchHint: 'Search customer or item',
       emptyText: 'No warehouse lists in this period',
@@ -42,11 +45,13 @@ class WarehouseHistorySource implements HistorySource {
   final PicklistRepository repository;
   final BulkOrderRepository? bulkOrders;
   final bool showMoney;
+  final User? currentUser;
 
   WarehouseHistorySource(
     this.repository, {
     this.bulkOrders,
     this.showMoney = false,
+    this.currentUser,
   });
 
   final Map<String, Picklist> _byId = {};
@@ -258,6 +263,8 @@ class WarehouseHistorySource implements HistorySource {
           picklist: p,
           canEdit: false,
           canTake: false,
+          userId: currentUser?.id,
+          canUndoGive: currentUser?.role == 'OWNER',
         ),
       ),
     );

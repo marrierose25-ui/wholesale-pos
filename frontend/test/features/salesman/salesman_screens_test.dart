@@ -618,6 +618,45 @@ void main() {
   );
 
   testWidgets(
+    'Undo give keeps the money, and is gone after a return',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sale = await paidSale();
+      final now = DateTime.now().toIso8601String();
+      await db.update('salesman_sales', {'released_at': now, 'given_at': now});
+      Future<void> openSale() async {
+        await show(salesman(owner));
+        await tapText('History');
+        await tap(find.textContaining('Today'));
+        await tap(find.textContaining('Omer').first);
+        await tap(find.byTooltip('Sale options'));
+      }
+
+      await openSale();
+      await tapText('Undo give');
+      await tap(find.text('Undo give').last);
+      await settle(60);
+      final row = (await db.query('salesman_sales')).single;
+      expect(row['given_at'], isNull);
+      expect((await repo.book(userId: 'owner')).sale(sale).paid, br(1000));
+
+      await db.update('salesman_sales', {'given_at': now});
+      await repo.returnGoods(
+        sale,
+        quantityMilliunits: 1000,
+        reason: 'Damaged',
+        refund: RefundWay.cash,
+        userId: 'owner',
+      );
+      await openSale();
+      expect(find.text('Undo give'), findsNothing);
+    }),
+  );
+
+  testWidgets(
     'the menu follows the rights',
     (tester) => tester.runAsync(() async {
       t = tester;

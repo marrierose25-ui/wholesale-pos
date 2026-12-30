@@ -583,6 +583,45 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   // ------------------------------------------------------- order actions --
+  Future<void> _undoGive(BulkOrderLine line) async {
+    await showTakeQuantitySheet(
+      context,
+      title: line.productNameSnapshot,
+      unitLabel: line.unitLabel ?? '',
+      maxMilli: BulkOrderMath.taken(line, _order!.takes),
+      confirmLabel: 'Undo give',
+      onConfirm: (milli) async {
+        final qty =
+            '${MoneyUtils.milliunitsToString(milli)} ${line.unitLabel ?? ''}'
+                .trim();
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${line.productNameSnapshot}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final done = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.untake(
+              lineId: line.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => line.productNameSnapshot,
+          failTitle: 'Could not undo give',
+        );
+        if (done == true && mounted) await _reload();
+        return done == true;
+      },
+    );
+  }
+
   Future<void> _reload() async {
     final id = _order?.id;
     if (id == null) return;
@@ -1539,6 +1578,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             label: 'Change price',
             onTap: () => _changePrice(original),
           ),
+        if (_isOwner &&
+            order.isOpen &&
+            order.archivedAt == null &&
+            BulkOrderMath.taken(original, order.takes) > 0)
+          MoreMenuItem(label: 'Undo give', onTap: () => _undoGive(original)),
         if (order.isOpen && untaken > 0 &&
             ((_isOwner && order.archivedAt == null) ||
              (BulkOrderMath.isLeftForPickup(original, order.takes) &&

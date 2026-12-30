@@ -18,7 +18,8 @@ class _FakePickups implements PickupRepository {
     required String saleItemId,
     required int quantityMilliunits,
     required String userId,
-  }) async {}
+  }) async => lastUndo = {saleItemId: quantityMilliunits};
+  Map<String, int>? lastUndo;
   List<WaitingPickupOrder> orders = [];
   List<WaitingPickupOrder> doneOrders = [];
   List<PickupHistoryRow> history = [];
@@ -734,5 +735,43 @@ void main() {
     expect(find.text('Hand over now…'), findsOneWidget);
     expect(find.text('Send to warehouse…'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the owner undoes 1 of 2 handed over', (tester) async {
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    await _openMenu(tester);
+    await tester.tap(find.text('Undo hand-over…'));
+    await tester.pumpAndSettle();
+    await _fill(tester, '1');
+    await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
+    await tester.pumpAndSettle();
+    expect(repo.lastUndo, isNull, reason: 'it asks first');
+    expect(find.text('Undo giving 1 of Sugar 50kg?'), findsOneWidget);
+    await tester.tap(find.text('Undo give').last);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(repo.lastUndo, {'item-1': 1000});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a worker sees no Undo hand-over', (tester) async {
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(
+        repository: repo,
+        currentUser: _user(role: 'CASHIER', permissions: const ['pickups']),
+      ),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    await _openMenu(tester);
+    expect(find.text('Undo hand-over…'), findsNothing);
   });
 }

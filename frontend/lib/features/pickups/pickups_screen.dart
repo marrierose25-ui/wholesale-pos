@@ -13,6 +13,7 @@ import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
 import '../../core/printing/templates/pickup_slip_print.dart';
+import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
@@ -200,6 +201,7 @@ class PickupsScreenState extends State<PickupsScreen>
         builder: (_) => HistoryScreen(
           title: 'ቀሪ እቃ history',
           source: PickupHistorySource(
+            currentUser: widget.currentUser,
             widget.repository,
             bulkOrders: _bulk,
           ),
@@ -214,8 +216,11 @@ class PickupsScreenState extends State<PickupsScreen>
     if (readOnly) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              _DonePickupDetail(order: o, repository: widget.repository),
+          builder: (_) => _DonePickupDetail(
+            order: o,
+            repository: widget.repository,
+            currentUser: widget.currentUser,
+          ),
         ),
       );
     } else {
@@ -642,10 +647,11 @@ class _RefundDetailScreen extends StatelessWidget {
 class PickupHistorySource implements HistorySource {
   final PickupRepository repository;
   final BulkOrderRepository? bulkOrders;
+  final User? currentUser;
   final Map<String, WaitingPickupOrder> _sales = {};
   final Map<String, PickupRefund> _refunds = {};
 
-  PickupHistorySource(this.repository, {this.bulkOrders});
+  PickupHistorySource(this.repository, {this.bulkOrders, this.currentUser});
 
   @override
   List<HistoryFilter> get filters => [
@@ -765,7 +771,11 @@ class PickupHistorySource implements HistorySource {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => sale != null
-            ? _DonePickupDetail(order: sale, repository: repository)
+            ? _DonePickupDetail(
+                order: sale,
+                repository: repository,
+                currentUser: currentUser,
+              )
             : HistoryPreviewScaffold(
                 title: entry.docNo,
                 chips: entry.chips,
@@ -913,6 +923,64 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     if (!mounted) return;
     await _showFresh();
     if (mounted && ok != true) widget.onChanged?.call();
+  }
+
+  Widget _named(BulkOrderLine l, Widget cell) {
+    if (widget.currentUser.role != 'OWNER' ||
+        _order.archivedAt != null ||
+        BulkOrderMath.taken(l, _order.takes) <= 0) {
+      return cell;
+    }
+    return Row(
+      children: [
+        Expanded(child: cell),
+        MoreMenu(
+          items: [
+            MoreMenuItem(label: 'Undo give', onTap: () => _undoGive(l)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _undoGive(BulkOrderLine l) async {
+    await showTakeQuantitySheet(
+      context,
+      title: l.productNameSnapshot,
+      unitLabel: l.unitLabel ?? '',
+      maxMilli: BulkOrderMath.taken(l, _order.takes),
+      confirmLabel: 'Undo give',
+      onConfirm: (milli) async {
+        final qty = _qty(l, milli);
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${l.productNameSnapshot}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final done = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.untake(
+              lineId: l.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => l.productNameSnapshot,
+          failTitle: 'Could not undo give',
+        );
+        if (done == true && mounted) {
+          widget.onChanged?.call();
+          await _showFresh();
+        }
+        return done == true;
+      },
+    );
   }
 
   /// Shows what is left after a change, and closes when nothing is.
@@ -1192,7 +1260,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
               cells: (i) {
                 final l = _lines[i];
                 return [
-                  LineItemCell(l.productNameSnapshot),
+                  _named(l, LineItemCell(l.productNameSnapshot)),
                   LineAmountCell(_qty(l, _left(l))),
                   LineAmountCell(_sold(l)),
                   if (_canGive) stepper(l) else const SizedBox.shrink(),
@@ -1203,9 +1271,13 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    LineItemCell(
-                      '${i + 1}. ${l.productNameSnapshot}',
-                      sub: 'Left ${_qty(l, _left(l))} · Sold price ${_sold(l)}',
+                    _named(
+                      l,
+                      LineItemCell(
+                        '${i + 1}. ${l.productNameSnapshot}',
+                        sub:
+                            'Left ${_qty(l, _left(l))} · Sold price ${_sold(l)}',
+                      ),
                     ),
                     if (_canGive) stepper(l),
                   ],
@@ -1736,6 +1808,46 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     if (ok != null) widget.onChanged();
   }
 
+  Future<void> _undoHandOver() async {
+    final picked = await _qtyDialog(
+      title: 'Undo hand-over',
+      confirmLabel: 'Undo hand-over',
+      maxOf: (l) => l.collectedMilliunits,
+      start: (_) => 0,
+    );
+    if (picked == null || !mounted) return;
+    final what = [
+      for (final e in picked.qty.entries)
+        '${_lineQty(e.key, e.value)} of ${_lineName(e.key)}',
+    ].join(', ');
+    final yes = await confirmAction(
+      context,
+      title: 'Undo giving $what?',
+      message: 'The list opens again.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!yes || !mounted) return;
+    await runAction<bool>(
+      context,
+      action: () async {
+        for (final e in picked.qty.entries) {
+          await widget.repository.undoPickup(
+            saleId: _order.saleId,
+            saleItemId: e.key,
+            quantityMilliunits: e.value,
+            userId: widget.currentUser.id,
+          );
+        }
+        return true;
+      },
+      successTitle: 'Give undone',
+      successDetail: (_) => what,
+      failTitle: 'Not undone',
+    );
+    widget.onChanged();
+  }
+
   Future<void> _swap() async {
     final launcher = widget.swapLauncher;
     if (launcher == null) return;
@@ -1783,6 +1895,8 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           ),
         if (_isOwner && widget.swapLauncher != null)
           MoreMenuItem(label: 'Swap item…', enabled: waitingAny, onTap: _swap),
+        if (_isOwner && _order.lines.any((l) => l.collectedMilliunits > 0))
+          MoreMenuItem(label: 'Undo hand-over…', onTap: _undoHandOver),
         MoreMenuItem(
           label: 'Print slip',
           onTap: () => printDocument(
@@ -1969,8 +2083,13 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
 class _DonePickupDetail extends StatefulWidget {
   final WaitingPickupOrder order;
   final PickupRepository repository;
+  final User? currentUser;
 
-  const _DonePickupDetail({required this.order, required this.repository});
+  const _DonePickupDetail({
+    required this.order,
+    required this.repository,
+    this.currentUser,
+  });
 
   @override
   State<_DonePickupDetail> createState() => _DonePickupDetailState();
@@ -1995,6 +2114,61 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
   void initState() {
     super.initState();
     _loadHistory();
+  }
+
+  Widget _named(WaitingPickupLine l, Widget cell) {
+    if (widget.currentUser?.role != 'OWNER' || l.collectedMilliunits <= 0) {
+      return cell;
+    }
+    return Row(
+      children: [
+        Expanded(child: cell),
+        MoreMenu(
+          items: [
+            MoreMenuItem(label: 'Undo hand-over', onTap: () => _undo(l)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _undo(WaitingPickupLine l) async {
+    var undone = false;
+    await showTakeQuantitySheet(
+      context,
+      title: l.productName,
+      unitLabel: '',
+      maxMilli: l.collectedMilliunits,
+      confirmLabel: 'Undo hand-over',
+      onConfirm: (milli) async {
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving ${l.qtyText(milli)} of ${l.productName}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final ok = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.undoPickup(
+              saleId: _order.saleId,
+              saleItemId: l.saleItemId,
+              quantityMilliunits: milli,
+              userId: widget.currentUser!.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => l.productName,
+          failTitle: 'Not undone',
+        );
+        undone = ok == true;
+        return undone;
+      },
+    );
+    if (undone && mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _loadHistory() async {
@@ -2051,7 +2225,7 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
               cells: (i) {
                 final l = o.lines[i];
                 return [
-                  LineItemCell(l.productName),
+                  _named(l, LineItemCell(l.productName)),
                   LineAmountCell(l.qtyText(l.orderedMilliunits), bold: false),
                   LineAmountCell(l.qtyText(l.collectedMilliunits), bold: false),
                   LineAmountCell(
@@ -2065,12 +2239,15 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
               },
               phoneRow: (i) {
                 final l = o.lines[i];
-                return LineItemCell(
-                  '${i + 1}. ${l.productName}',
-                  sub:
-                      'Bought ${l.qtyText(l.orderedMilliunits)} · '
-                      'Collected ${l.qtyText(l.collectedMilliunits)} · '
-                      'Cancelled ${l.qtyText(l.cancelledMilliunits)}',
+                return _named(
+                  l,
+                  LineItemCell(
+                    '${i + 1}. ${l.productName}',
+                    sub:
+                        'Bought ${l.qtyText(l.orderedMilliunits)} · '
+                        'Collected ${l.qtyText(l.collectedMilliunits)} · '
+                        'Cancelled ${l.qtyText(l.cancelledMilliunits)}',
+                  ),
                 );
               },
             ),

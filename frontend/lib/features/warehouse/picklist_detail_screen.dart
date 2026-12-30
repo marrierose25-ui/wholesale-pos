@@ -33,6 +33,9 @@ class PicklistDetailScreen extends StatefulWidget {
   /// Give quantities (fill tick, warehouse tick or owner).
   final bool canTake;
 
+  /// The owner only: take a give back.
+  final bool canUndoGive;
+
   /// Takes goods off the list of a normal sale through the sale itself: the
   /// whole sale (void) or some items (return), so the stock comes back. True =
   /// done, false = cancelled, null = not such a sale: the list just changes.
@@ -50,6 +53,7 @@ class PicklistDetailScreen extends StatefulWidget {
     this.userId,
     this.canEdit = true,
     this.canTake = true,
+    this.canUndoGive = false,
     this.onTakeOffSale,
     this.onEditSale,
   });
@@ -176,6 +180,79 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     if (_items.isEmpty) Navigator.of(context).pop(true);
   }
 
+  Future<void> _undoGive(PicklistItem item) async {
+    if (!widget.canUndoGive || item.takenQty <= 0) return;
+    await showTakeQuantitySheet(
+      context,
+      title: 'Undo give ${item.productName}',
+      unitLabel: item.unit ?? '',
+      maxMilli: item.takenQty * (1000 ~/ item.qtyScale),
+      confirmLabel: 'Undo give',
+      wholeOnly: item.qtyScale == 1,
+      onConfirm: (milli) async {
+        final n = milli ~/ (1000 ~/ item.qtyScale);
+        final qty = '${item.formatQty(n)} ${item.unit ?? ''}'.trim();
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${item.productName}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final ok = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.undoGive(
+              widget.picklist.id,
+              item.id,
+              n,
+              userId: widget.userId!,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => '${item.productName} $qty',
+          failTitle: 'Not undone',
+        );
+        return ok == true;
+      },
+    );
+    _changed = true;
+    if (mounted) await _load();
+  }
+
+  Future<void> _undoAllGives() async {
+    final given = _items.where((i) => i.takenQty > 0).toList();
+    if (!widget.canUndoGive || given.isEmpty) return;
+    final yes = await confirmAction(
+      context,
+      title: 'Undo all gives of this list?',
+      message: 'The list opens again.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!yes || !mounted) return;
+    await runAction<bool>(
+      context,
+      action: () async {
+        for (final i in given) {
+          await widget.repository.undoGive(
+            widget.picklist.id,
+            i.id,
+            i.takenQty,
+            userId: widget.userId!,
+          );
+        }
+        return true;
+      },
+      successTitle: 'Give undone',
+      failTitle: 'Not undone',
+    );
+    _changed = true;
+    if (mounted) await _load();
+  }
+
   /// Marks every not-given item as fully given (the owner's force-finish).
   Future<void> _giveAll() async {
     if (_readOnly || !widget.canTake) return;
@@ -295,6 +372,8 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                   widget.canTake &&
                   _items.any((i) => !i.isFulfilled))
                 MoreMenuItem(label: 'Give all', onTap: _giveAll),
+              if (widget.canUndoGive && _items.any((i) => i.takenQty > 0))
+                MoreMenuItem(label: 'Undo all gives', onTap: _undoAllGives),
               MoreMenuItem(
                 label: 'Print list',
                 onTap: () => printDocument(
@@ -406,6 +485,8 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     final items = <MoreMenuItem>[
       if (!_readOnly && widget.canTake && left > 0)
         MoreMenuItem(label: 'Give…', onTap: () => _give(item)),
+      if (widget.canUndoGive && item.takenQty > 0)
+        MoreMenuItem(label: 'Undo give', onTap: () => _undoGive(item)),
       if (!_readOnly && widget.canEdit && widget.onEditSale != null)
         MoreMenuItem(label: 'Edit the sale', onTap: _editSale),
       if (!_readOnly && widget.canEdit)
