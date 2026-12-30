@@ -1084,6 +1084,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",
+  "list_pickup_refunds",
   // Bulk orders: entry/edit, worker take tick, owner money actions.
   "list_bulk_orders",
   "get_bulk_order",
