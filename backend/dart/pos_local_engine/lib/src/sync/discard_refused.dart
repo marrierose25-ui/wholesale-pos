@@ -190,23 +190,39 @@ Future<void> discardRefused(
 
 /// A sale the cloud never had, with everything that hangs on it.
 Future<void> _removeSale(Transaction txn, String saleId) async {
-  final moved = await txn.query(
-    'stock_movements',
-    where: 'sale_id = ?',
-    whereArgs: [saleId],
-  );
   final lists = await _ids(txn, 'picklists', 'sale_id', saleId);
   final revisions = await _ids(txn, 'sale_revisions', 'sale_id', saleId);
-  final gone = <String>{
+  final parts = <String>{
     ...revisions,
     ...lists,
     for (final list in lists)
       ...await _ids(txn, 'picklist_items', 'picklist_id', list),
     ...await _ids(txn, 'sale_pickups', 'sale_id', saleId),
     ...await _ids(txn, 'void_requests', 'sale_id', saleId),
+  };
+  // A give between two stores and a ቀሪ እቃ refund move stock without naming
+  // the sale: they name the list line or the refund.
+  final operations = <String>{
+    for (final part in parts)
+      ...await _ids(txn, 'stock_operations', 'source_id', part),
+  };
+  final moved = [
+    ...await txn.query(
+      'stock_movements',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    ),
+    for (final operation in operations)
+      ...await txn.query(
+        'stock_movements',
+        where: 'operation_id = ? AND sale_id IS NULL',
+        whereArgs: [operation],
+      ),
+  ];
+  operations.addAll([
     for (final m in moved)
       if (m['operation_id'] != null) m['operation_id'] as String,
-  };
+  ]);
 
   for (final list in lists) {
     await _delete(txn, 'picklist_items', 'picklist_id = ?', [list]);
@@ -226,14 +242,15 @@ Future<void> _removeSale(Transaction txn, String saleId) async {
   await _delete(txn, 'inventory_stock_adjustments', 'sale_id = ?', [saleId]);
   await _delete(txn, 'inventory_sync_conflicts', 'sale_id = ?', [saleId]);
   await _delete(txn, 'stock_movements', 'sale_id = ?', [saleId]);
-  for (final id in {for (final m in moved) m['operation_id']}) {
-    if (id != null) await _delete(txn, 'stock_operations', 'id = ?', [id]);
+  for (final id in operations) {
+    await _delete(txn, 'stock_movements', 'operation_id = ?', [id]);
+    await _delete(txn, 'stock_operations', 'id = ?', [id]);
   }
   for (final table in const ['sale_payments', 'sale_items']) {
     await _delete(txn, table, 'sale_id = ?', [saleId]);
   }
   await _delete(txn, 'sales', 'id = ?', [saleId]);
-  for (final id in gone) {
+  for (final id in {...parts, ...operations}) {
     await _delete(txn, 'sync_outbox', 'entity_id = ?', [id]);
   }
 

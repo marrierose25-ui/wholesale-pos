@@ -58,6 +58,7 @@ void main() {
     String id, {
     int takeNow = 4000,
     String method = 'CASH',
+    String store = 'main',
   }) => sales.saveSale(
     Sale(
       id: id,
@@ -79,7 +80,7 @@ void main() {
           id: 'item-$id',
           saleId: id,
           productId: 'rice',
-          stockStoreId: 'main',
+          stockStoreId: store,
           productNameSnapshot: 'Rice',
           unitPriceSnapshotMinorUnits: 50000,
           quantityText: '4',
@@ -258,6 +259,64 @@ void main() {
       item.copyWith(takenQty: 1),
     ], userId: owner);
     await thrownAway('1 Warehouse list');
+  });
+
+  test('ቀሪ እቃ given from another store moves back', () async {
+    for (final d in [db, other]) {
+      await d.insert('stores', {
+        'id': 'counter',
+        'name': 'Counter',
+        'pos_direct_deduction': 1,
+        'auto_picklist': 0,
+        'created_at': at,
+        'updated_at': at,
+      });
+      await d.insert('store_inventory', {
+        'id': 'sc',
+        'store_id': 'counter',
+        'product_id': 'rice',
+        'on_hand_milliunits': 100000,
+        'cloud_on_hand_milliunits': 100000,
+        'reorder_milliunits': 5000,
+        'created_at': at,
+        'updated_at': at,
+      });
+    }
+    await sell('s1', takeNow: 0, store: 'counter');
+    await SqflitePickupRepository(db).sendToWarehouse(
+      saleId: 's1',
+      quantitiesMilliunits: {'item-s1': 4000},
+      warehouseStoreId: 'main',
+      userId: owner,
+    );
+    final lists = SqflitePicklistRepository(db);
+    final listId = (await db.query('picklists')).single['id'] as String;
+    final item = (await lists.getItems(listId)).single;
+    await lists.updateItemQuantities(listId, [
+      item.copyWith(takenQty: item.requestedQty),
+    ], userId: owner);
+    expect(
+      await db.query('stock_operations', where: "kind = 'TRANSFER'"),
+      hasLength(1),
+    );
+    await thrownAway('1 Warehouse list');
+  });
+
+  test('a ቀሪ እቃ sale partly refunded', () async {
+    await sell('s1', takeNow: 1000);
+    await SqflitePickupRepository(db).cancelRemainder(
+      saleId: 's1',
+      cancelMilliunits: {'item-s1': 2000},
+      refundMethod: 'CASH',
+      userId: owner,
+    );
+    await thrownAway('Sale REC-s1, ');
+  });
+
+  test('a voided sale', () async {
+    await sell('s1');
+    await sales.voidSale('s1', owner, 'mistake', refund: RefundWay.cash);
+    await thrownAway('Sale REC-s1, ');
   });
 
   test('a cash entry goes with its photo and workers pay', () async {
