@@ -300,18 +300,18 @@ Deno.test("deactivate_device: forged body fingerprint cannot spoof self", async 
   assertEquals(res.status, 200);
 });
 
-Deno.test("deactivate_device: missing license proof fails closed", async () => {
+Deno.test("deactivate_device: owner session without license stops a device", async () => {
   resetMockRateLimits();
   const db = seedDb();
   const res = await authed(db, "deactivate_device", {
     registration_id: "reg-other",
     device_fingerprint: FP_SELF,
   });
-  assertEquals(res.status, 403);
+  assertEquals(res.status, 200);
   const reg = db.table("device_registrations").find((r) =>
     r.id === "reg-other"
   );
-  assert(reg && reg.revoked_at == null, "unproven request must not revoke");
+  assert(reg && reg.revoked_at != null, "owner without license stops device");
 });
 
 Deno.test("deactivate_device: forged license signature rejected", async () => {
@@ -335,15 +335,13 @@ Deno.test("deactivate_device: license for another tenant rejected", async () => 
   assertEquals(res.status, 403);
 });
 
-Deno.test("deactivate_device: unbound web session (no device proof) fails closed", async () => {
+Deno.test("deactivate_device: web owner session without license stops a device", async () => {
   resetMockRateLimits();
   const db = seedDb();
-  // A web/PWA owner JWT is a valid session but carries no per-device
-  // license — the endpoint refuses rather than pretend self-protection.
   const res = await authed(db, "deactivate_device", {
     registration_id: "reg-other",
   });
-  assertEquals(res.status, 403);
+  assertEquals(res.status, 200);
 });
 
 Deno.test("deactivate_device: license whose device was revoked is not proof", async () => {
