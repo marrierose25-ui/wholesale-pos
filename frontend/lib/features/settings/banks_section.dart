@@ -79,6 +79,23 @@ class _BanksSectionState extends State<BanksSection> {
     }
   }
 
+  Future<void> _rename(String bank) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _RenameBankDialog(initial: bank),
+    );
+    if (name == null || name.isEmpty || name == bank || !mounted) return;
+    await _save((banks) {
+      if (banks.any((b) => b != bank && b.toLowerCase() == name.toLowerCase())) {
+        throw Exception('$name is already in the list.');
+      }
+      return [
+        for (final b in banks)
+          if (b == bank) name else b,
+      ];
+    }, 'Bank renamed');
+  }
+
   Future<void> _remove(String bank) async {
     final ok = await confirmAction(
       context,
@@ -117,6 +134,11 @@ class _BanksSectionState extends State<BanksSection> {
               ),
             ),
             IconButton(
+              icon: const Icon(CupertinoIcons.pencil, size: 18),
+              tooltip: 'Rename $bank',
+              onPressed: () => _rename(bank),
+            ),
+            IconButton(
               icon: const Icon(CupertinoIcons.trash, size: 18),
               color: AppDesign.amountRed,
               tooltip: 'Remove $bank',
@@ -144,6 +166,46 @@ class _BanksSectionState extends State<BanksSection> {
                 : _add,
           ),
         ],
+      ),
+    ],
+  );
+}
+
+class _RenameBankDialog extends StatefulWidget {
+  final String initial;
+  const _RenameBankDialog({required this.initial});
+
+  @override
+  State<_RenameBankDialog> createState() => _RenameBankDialogState();
+}
+
+class _RenameBankDialogState extends State<_RenameBankDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Rename bank'),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      decoration: const InputDecoration(labelText: 'Bank name'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+        child: const Text('Save'),
       ),
     ],
   );
