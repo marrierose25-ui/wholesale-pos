@@ -41,6 +41,6 @@ const List<String> kSyncTableOrder = [
 'salesman_sales',
 'salesman_payments',
 'salesman_returns',
-'salesman_adjustments',,
+'salesman_adjustments',
   'salesman_item_costs',
 ];
