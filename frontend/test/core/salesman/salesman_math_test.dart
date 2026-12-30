@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/salesman.dart';
 
 void main() {
+  test('received totals deduct refunds by payment method', () {
+    final now = DateTime(2026, 12, 30);
+    final book = SalesmanBook(sales: [
+      SalesmanSale(id: 's', saleNo: 1, itemId: 'i', itemName: 'Sugar',
+        unit: 'Piece', customerId: 'c', customerName: 'Customer',
+        quantityMilliunits: 10000, unitPriceMinorUnits: 10000, createdAt: now,
+        refundCashMinorUnits: 1000, refundBankMinorUnits: 2000,
+        payments: [
+          SalesmanPayment(id: 'p1', saleId: 's', method: 'CASH', amountMinorUnits: 60000, createdAt: now),
+          SalesmanPayment(id: 'p2', saleId: 's', method: 'BANK', amountMinorUnits: 40000, createdAt: now),
+        ],
+        returns: [SalesmanReturn(id: 'r', saleId: 's', quantityMilliunits: 1000,
+          cashMinorUnits: 3000, bankMinorUnits: 4000, reason: 'Return',
+          createdBy: 'u', createdAt: now)]),
+    ]);
+    expect(book.received('CASH'), 56000);
+    expect(book.received('BANK'), 34000);
+  });
+
   test('returned goods restore stock and reduce sales and profit', () {
     final now = DateTime(2026, 12, 30);
     final book = SalesmanBook(
