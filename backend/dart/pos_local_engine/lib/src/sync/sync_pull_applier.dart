@@ -2023,7 +2023,8 @@ class SyncPullApplier {
         'group_id': _str(row['group_id']) ?? '',
         'quantity_milliunits': qty,
         'was_pickup': _int(row['was_pickup']),
-        'refund_method': _str(row['refund_method']),
+        // Empty, not null, as the device that cancelled wrote it.
+        'refund_method': _str(row['refund_method']) ?? '',
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });

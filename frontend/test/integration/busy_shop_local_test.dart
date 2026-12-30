@@ -291,6 +291,18 @@ class _BusyShop {
     }
   }
 
+  /// Every till connected and up to date.
+  Future<void> _everybodySyncs() async {
+    for (final t in tills) {
+      t.offline = false;
+      t.line.bad = false;
+      if (t.native == null) continue;
+      t.signIn(t.user);
+      await t.native!.db.update('sync_outbox', {'next_attempt_at': null});
+      await t.native!.service.syncNow(forcePull: true);
+    }
+  }
+
   /// What the app does not show to these two (the browser refuses it).
   static const _noPage = {
     'seller-1': {
@@ -310,6 +322,10 @@ class _BusyShop {
   ) async {
     if (_noPage[till.user]?.contains(name) ?? false) return;
     final kind = till.native == null ? 'web' : 'app';
+    // Salesman is a chain (sale, release, give, undo): only the owner may
+    // do all of it, so it is pressed as the owner to get to the end of it.
+    final was = till.user;
+    if (name.startsWith('salesman')) till.user = 'owner-1';
     // Who is signed in is one variable per app, and here all apps share it.
     till.signIn(till.user);
     try {
@@ -330,6 +346,8 @@ class _BusyShop {
           '${stack.toString().split('\n').where((l) => l.contains('pos_') || l.contains('integration')).take(6).join('\n')}',
         );
       }
+    } finally {
+      till.user = was;
     }
   }
 
@@ -357,6 +375,11 @@ class _BusyShop {
     'send to warehouse': (4, _sendToWarehouse),
     'refund ቀሪ እቃ': (3, _refundRest),
     'swap': (3, _swap),
+    'undo ቀሪ እቃ': (3, _undoPickup),
+    'undo give list': (6, _undoGiveList),
+    'salesman undo give': (4, _loadUndoGive),
+    'salesman undo pay': (4, _loadUndoPay),
+    'salesman return': (4, _loadReturn),
     'give list': (7, _giveList),
     'delete list entry': (2, _deleteEntry),
     'delete list': (2, _deleteList),
@@ -374,13 +397,13 @@ class _BusyShop {
     'rest moved': (2, _restMoved),
     'city': (2, _city),
     'faktur customer': (2, _bulkCustomer),
-    'load': (2, (t) => _load(t)),
+    'load': (5, (t) => _load(t)),
     'load adjust': (1, _loadAdjust),
-    'salesman sale': (4, _loadSale),
+    'salesman sale': (9, _loadSale),
     'salesman edit': (2, _loadEdit),
-    'salesman release': (3, _loadRelease),
-    'salesman give': (3, _loadGive),
-    'salesman pay': (3, _loadPay),
+    'salesman release': (7, _loadRelease),
+    'salesman give': (7, _loadGive),
+    'salesman pay': (6, _loadPay),
     'salesman decide': (4, _loadDecide),
     'salesman cancel': (1, _loadCancel),
     'cash in or out': (4, _cash),
@@ -905,6 +928,34 @@ class _BusyShop {
     return '${list.id} all=$all';
   }
 
+  Future<Object?> _undoGiveList(_Till t) async {
+    final found = await _list(t);
+    final i = found == null ? null : any(found.$2.where((i) => i.takenQty > 0));
+    if (i == null) return null;
+    final qty = 1 + n(i.takenQty);
+    await t.app.picklists!.undoGive(i.picklistId, i.id, qty, userId: t.user);
+    return '${i.id} $qty';
+  }
+
+  Future<Object?> _undoPickup(_Till t) async {
+    final o = any([
+      ...await t.app.pickups!.listWaiting(),
+      ...await t.app.pickups!.listDone(),
+    ].where((o) => o.lines.any((l) => l.collectedMilliunits > 0)));
+    if (o == null) return null;
+    final l = any(o.lines.where((l) => l.collectedMilliunits > 0))!;
+    final qty = chance(60)
+        ? l.collectedMilliunits
+        : 1 + n(l.collectedMilliunits);
+    await t.app.pickups!.undoPickup(
+      saleId: o.saleId,
+      saleItemId: l.saleItemId,
+      quantityMilliunits: qty,
+      userId: t.user,
+    );
+    return '${o.saleId} ${l.saleItemId} $qty';
+  }
+
   Future<Object?> _deleteEntry(_Till t) async {
     final found = await _list(t);
     final i = found == null ? null : any(found.$2);
@@ -1345,6 +1396,37 @@ class _BusyShop {
     return s.id;
   }
 
+  Future<Object?> _loadUndoGive(_Till t) async {
+    final s = await _loadOf(t, (s) => s.givenAt != null);
+    if (s == null) return null;
+    await t.app.salesman!.undoGive(s.id, userId: t.user);
+    return s.id;
+  }
+
+  Future<Object?> _loadUndoPay(_Till t) async {
+    final s = await _loadOf(t, (s) => s.payments.isNotEmpty);
+    final p = any(s?.payments ?? const <SalesmanPayment>[]);
+    if (p == null) return null;
+    await t.app.salesman!.undoPayment(p, userId: t.user);
+    return p.id;
+  }
+
+  Future<Object?> _loadReturn(_Till t) async {
+    final s = await _loadOf(t, (s) => s.givenAt != null);
+    if (s == null) return null;
+    final qty = chance(50)
+        ? s.quantityMilliunits
+        : 1 + n(s.quantityMilliunits);
+    await t.app.salesman!.returnGoods(
+      s.id,
+      quantityMilliunits: qty,
+      reason: 'back',
+      refund: chance(70) ? RefundWay.cash : null,
+      userId: t.user,
+    );
+    return '${s.id} $qty';
+  }
+
   // -- register
 
   DateRange get _today {
@@ -1570,8 +1652,27 @@ class _BusyShop {
     if (t.user == 'helper-1') return null; // no such page
     final p = any(await t.app.products.getAllActive());
     if (p == null) return null;
+    // A carton may now hold another number of pieces.
+    final packs = p.packUnits.isNotEmpty && chance(25)
+        ? [
+            ProductPackUnit(
+              unit: p.packUnits.first.unit,
+              factorMilliunits: 1000 * (2 + n(60)),
+              priceMinorUnits: p.packUnits.first.priceMinorUnits,
+            ),
+            ...p.packUnits.skip(1),
+          ]
+        : null;
+    // With a till offline the server refuses its sales of the old size; that
+    // case is a question for the owner, not part of this run.
+    if (packs != null) {
+      await _everybodySyncs();
+      t.signIn(t.user);
+    }
+    try {
     await t.app.products.update(
       p.copyWith(
+        packUnits: packs,
         name: chance(20) ? 'Item r${n(100000)}' : null,
         sellingPriceMinorUnits: money(3000) + 50000,
         workersPriceMinorUnits: money(30),
@@ -1579,6 +1680,12 @@ class _BusyShop {
       ),
       actorUserId: t.user,
     );
+    } on StateError catch (e) {
+      // The page shows this one; it is not a broken app.
+      if (!e.message.contains('open stocktake')) rethrow;
+      return null;
+    }
+    if (packs != null) await _everybodySyncs();
     return p.id;
   }
 
@@ -2183,7 +2290,8 @@ class _BusyShop {
     await none('a warehouse list asks for other goods than its sale', '''
       SELECT s.receipt_number, i.product_name_snapshot,
              i.billing_quantity_milliunits / 1000 AS sold,
-             SUM(p.requested_qty) AS asked, SUM(p.taken_qty) AS given
+             SUM(p.requested_qty * 1.0 / p.qty_scale) AS asked,
+             SUM(p.taken_qty * 1.0 / p.qty_scale) AS given
         FROM picklist_items p
         JOIN picklists l ON l.id = p.picklist_id
         JOIN sales s ON s.id = l.sale_id
@@ -2204,8 +2312,9 @@ class _BusyShop {
     await none('goods given from a list still wait in ቀሪ እቃ', '''
       SELECT s.receipt_number, p.sale_item_id,
              SUM(p.pickup_milliunits * p.taken_qty / p.requested_qty) AS given,
-             (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM sale_pickups k
-               WHERE k.sale_item_id = p.sale_item_id AND k.kind = 'PICKUP')
+             (SELECT COALESCE(SUM(CASE WHEN k.kind = 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE k.quantity_milliunits END), 0) FROM sale_pickups k
+               WHERE k.sale_item_id = p.sale_item_id
+                 AND k.kind IN ('PICKUP', 'UNDO_PICKUP'))
              AS handed_over
         FROM picklist_items p
         JOIN picklists l ON l.id = p.picklist_id
@@ -2218,7 +2327,7 @@ class _BusyShop {
                - p.pickup_milliunits * p.taken_qty / p.requested_qty) AS asked,
              (i.billing_quantity_milliunits
                * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
-             - (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM sale_pickups k
+             - (SELECT COALESCE(SUM(CASE WHEN k.kind = 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE k.quantity_milliunits END), 0) FROM sale_pickups k
                  WHERE k.sale_item_id = i.id) AS waiting
         FROM picklist_items p
         JOIN picklists l ON l.id = p.picklist_id
@@ -2244,7 +2353,7 @@ class _BusyShop {
           WHERE p.picklist_id = l.id AND p.deleted_at IS NULL)''');
     await none('more was handed over or refunded than was sold', '''
       SELECT s.receipt_number, i.id, i.billing_quantity_milliunits,
-             SUM(k.quantity_milliunits) AS out
+             SUM(CASE WHEN k.kind = 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE k.quantity_milliunits END) AS out
         FROM sale_items i JOIN sales s ON s.id = i.sale_id
         JOIN sale_pickups k ON k.sale_item_id = i.id
        GROUP BY i.id
