@@ -4,7 +4,10 @@ import 'workers_pay_entry.dart';
 typedef WorkersDoublePayment = ({WorkersPayEntry first, WorkersPayEntry second});
 
 WorkersDoublePayment? possibleWorkersDoublePayment(List<WorkersPayEntry> entries) {
-  final voided = {for (final e in entries) if (e.kind == 'PAYOUT_VOID') e.sourceId};
+  final voided = {
+    for (final e in entries)
+      if (e.kind == 'PAYOUT_VOID' && e.sourceId != null) e.sourceId,
+  };
   final ordered = [...entries]..sort((a, b) {
     final time = a.createdAt.compareTo(b.createdAt);
     return time != 0 ? time : a.id.compareTo(b.id);
