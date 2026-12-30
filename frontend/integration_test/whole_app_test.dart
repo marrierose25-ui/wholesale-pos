@@ -141,8 +141,13 @@ void main() {
         await settle();
       }
 
-      await hideKeyboard();
-      for (var i = 0; i < 8 && !atHome(); i++) {
+      for (var i = 0; ; i++) {
+        await hideKeyboard();
+        // For a moment after a card opens or closes nothing can be pressed.
+        while (TapGuard.blocked) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+        if (atHome() || i == 8) break;
         await tester.binding.handlePopRoute();
         await settle();
         // A half-made form asks first.
@@ -152,7 +157,6 @@ void main() {
           await settle();
         }
       }
-      await hideKeyboard();
       expect(
         atHome(),
         isTrue,
