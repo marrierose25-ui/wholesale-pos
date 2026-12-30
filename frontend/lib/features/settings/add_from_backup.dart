@@ -19,7 +19,7 @@ Future<({int items, int customers})> addFromBackup(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
-  void Function(int done, int all)? onProgress,
+  void Function(String what, int done, int all)? onProgress,
 }) {
   Future<({int items, int customers})> add() => _add(
     backend,
@@ -42,7 +42,7 @@ Future<({int items, int customers})> _add(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
-  void Function(int done, int all)? onProgress,
+  void Function(String what, int done, int all)? onProgress,
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
   var isCloud = false;
@@ -147,7 +147,7 @@ Future<({int items, int customers})> _add(
       items++;
     }
     doneItems++;
-    onProgress?.call(doneItems, productRows.length);
+    onProgress?.call('Items', doneItems, productRows.length);
   }
 
   // Two people can have one name, so the phone counts too.
@@ -179,7 +179,7 @@ Future<({int items, int customers})> _add(
       customers[id] = people[who]!;
     }
     doneCustomers++;
-    onProgress?.call(doneCustomers, customerRows.length);
+    onProgress?.call('Customers', doneCustomers, customerRows.length);
   }
 
   final cities = {for (final c in await bulk.listCities()) key(c.name): c.id};

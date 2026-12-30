@@ -196,7 +196,11 @@ class _RenameBankDialogState extends State<_RenameBankDialog> {
     content: TextField(
       controller: _controller,
       autofocus: true,
-      decoration: const InputDecoration(labelText: 'Bank name'),
+      maxLength: 60,
+      decoration: const InputDecoration(
+        labelText: 'Bank name',
+        counterText: '',
+      ),
     ),
     actions: [
       TextButton(

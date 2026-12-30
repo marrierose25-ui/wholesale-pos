@@ -48,8 +48,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _rowsRead = 0;
   bool _isAdding = false;
   String? _addProgress;
-  int? _addDone;
-  int? _addAll;
   bool _rememberLogin = true;
   SettingsExtras? _extras;
 
@@ -162,10 +160,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _isAdding = true;
       _addProgress = null;
-      _addDone = null;
-      _addAll = null;
     });
-    var onCustomers = false;
     try {
       final added = await addFromBackup(
         widget.backend,
@@ -174,18 +169,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         userId: widget.currentUser.id,
         onProgress: _supportsLocalDataOps
             ? null
-            : (done, all) {
-                if (!mounted) return;
-                setState(() {
-                  if (!onCustomers) {
-                    _addProgress = 'Items $done of $all';
-                    if (done == all) onCustomers = true;
-                  } else {
-                    _addProgress = 'Customers $done of $all';
-                  }
-                  _addDone = done;
-                  _addAll = all;
-                });
+            : (what, done, all) {
+                if (mounted) {
+                  setState(() => _addProgress = '$what $done of $all');
+                }
               },
       );
       if (!mounted) return;
@@ -197,10 +184,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      final stopped = !_supportsLocalDataOps && _addDone != null
-          ? 'Stopped after $_addDone of $_addAll. Choose the same file again to go on.'
-          : '${friendlyError(e)} You can use the same file again: nothing is '
-                'added twice.';
+      final stopped = _addProgress == null
+          ? '${friendlyError(e)} You can use the same file again: nothing is '
+                'added twice.'
+          : '${friendlyError(e)}\nStopped after: $_addProgress. Choose the '
+                'same file again to go on.';
       await showResult(
         context,
         ok: false,

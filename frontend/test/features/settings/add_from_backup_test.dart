@@ -202,18 +202,19 @@ void main() {
   });
 
   test('onProgress ends at the last item and the last customer', () async {
-    final calls = <(int, int)>[];
+    final calls = <(String, int, int)>[];
     await addFromBackup(
       backend,
       gzip.encode(utf8.encode(jsonEncode(file))),
       schemaVersion: LocalDatabase.schemaVersion,
       userId: 'u-owner',
-      onProgress: (done, all) => calls.add((done, all)),
+      onProgress: (what, done, all) => calls.add((what, done, all)),
     );
-    final items = [for (final c in calls) if (c.$2 == 4) c];
-    final customers = [for (final c in calls) if (c.$2 != 4) c];
-    expect(items.last, (4, 4));
-    expect(customers.last, (customers.first.$2, customers.first.$2));
+    final items = [for (final c in calls) if (c.$1 == 'Items') c];
+    final customers = [for (final c in calls) if (c.$1 == 'Customers') c];
+    expect(items.last, ('Items', 4, 4));
+    final all = customers.first.$3;
+    expect(customers.last, ('Customers', all, all));
     expect(calls.indexOf(items.last), lessThan(calls.indexOf(customers.first)));
   });
 
@@ -240,7 +241,7 @@ void main() {
       'bulk_customers': const <Object?>[],
     };
     final bytes = gzip.encode(utf8.encode(jsonEncode(big)));
-    final seen = <(int, int)>[];
+    final seen = <(String, int, int)>[];
     Object? error;
     try {
       await addFromBackup(
@@ -248,14 +249,13 @@ void main() {
         bytes,
         schemaVersion: LocalDatabase.schemaVersion,
         userId: 'u-owner',
-        onProgress: (done, all) => seen.add((done, all)),
+        onProgress: (what, done, all) => seen.add((what, done, all)),
       );
     } catch (e) {
       error = e;
     }
     expect(error, isNotNull);
-    final itemsSeen = [for (final c in seen) if (c.$2 == 165) c];
-    expect(itemsSeen.last, (120, 165));
+    expect(seen.last, ('Items', 120, 165));
 
     final again = await addFromBackup(
       failBackend,

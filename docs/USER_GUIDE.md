@@ -230,7 +230,7 @@ name. **demo** is for practice; its sales do not count.
 - **Shop details** (owner): the name, phone, address, TIN and logo on prints.
 - **Banks** (owner): the banks you are paid through. Every bank payment and
   refund then asks which one. Without a list nothing is asked. A payment keeps
-  its bank's name when the bank is removed here.
+  its bank's name when the bank is renamed or removed here.
 - **Export Data (Backup)** and **Restore Data (Import)** (owner). Restore
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password
