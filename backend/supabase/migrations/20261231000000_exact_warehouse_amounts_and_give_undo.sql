@@ -1071,6 +1071,17 @@ DO $do$ BEGIN
     $new$             'sale_item_id', k.sale_item_id, 'product_id', k.product_id,
              'product_name', k.product_name_snapshot,$new$);
 END $do$;
+DO $do$ BEGIN
+  -- The cancel gave this money back already.
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$    v_undone := CASE WHEN v_owner THEN public.pos_clamp_business_time(r->>'undone_at') END;
+$old$, $new$    v_undone := CASE WHEN v_owner THEN public.pos_clamp_business_time(r->>'undone_at') END;
+    IF v_undone > s.cancelled_at AND EXISTS (SELECT 1 FROM public.salesman_payments
+        WHERE customer_id = p_customer AND id = p_id AND undone_at IS NULL) THEN
+      RETURN 'REFUSED: This sale is cancelled.';
+    END IF;
+$new$);
+END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;

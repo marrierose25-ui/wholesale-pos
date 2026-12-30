@@ -126,15 +126,28 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
     }
   }
 
-  Future<void> _undo(SalesmanPayment p) => _after(
-    undoSalesmanPayment(
+  Future<void> _undo(SalesmanPayment p) async {
+    final ok = await confirmAction(
       context,
-      repository: widget.repository,
-      sale: _sale,
-      payment: p,
-      userId: _user,
-    ),
-  );
+      title: 'Undo this payment?',
+      message:
+          '${salesmanPaymentWay(p)} ${formatMoney(p.amountMinorUnits)} of '
+          '${_sale.customerName} is owed again.'
+          '${p.method == 'CASH' ? ' The cash leaves the Register today.' : ''}',
+      confirmLabel: 'Undo payment',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await _after(
+      undoSalesmanPayment(
+        context,
+        repository: widget.repository,
+        sale: _sale,
+        payment: p,
+        userId: _user,
+      ),
+    );
+  }
 
   Future<void> _return() => _after(
     showSalesmanReturnDialog(
@@ -362,7 +375,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                     const StatusChip('Undone', tone: StatusTone.red)
                   else if (p.isWaiting)
                     const StatusChip('Waiting', tone: StatusTone.amber)
-                  else if (_owner && p.counts)
+                  else if (_owner && p.counts && !sale.isCancelled)
                     BusyButton(
                       label: 'Undo',
                       style: BusyButtonStyle.outline,

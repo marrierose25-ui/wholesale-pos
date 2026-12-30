@@ -913,7 +913,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
             onChanged: () => setState(() {}),
           ),
         ],
-        if (problem != null)
+        if (problem != null && _qty.text.isNotEmpty)
           _hint(problem, color: AppDesign.amountRed),
       ],
       actions: _buttons(

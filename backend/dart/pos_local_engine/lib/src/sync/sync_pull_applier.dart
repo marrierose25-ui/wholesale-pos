@@ -2276,6 +2276,19 @@ class SyncPullApplier {
         await _deleteFromLedger(txn, 'bulk_order_payments', 'undo:$id');
       case SyncEntities.bulkOrderCancel:
         await _deleteFromLedger(txn, 'bulk_order_cancels', id);
+      case SyncEntities.salesmanReturn:
+        // Another device had taken these goods back already.
+        await txn.delete('salesman_returns', where: 'id = ?', whereArgs: [id]);
+      case SyncEntities.salesmanSale || SyncEntities.salesmanPayment:
+        // The cloud's row did not change, so ask for it again.
+        await txn.delete(
+          'settings',
+          where: 'key IN (?, ?)',
+          whereArgs: [
+            CloudSyncPuller.cursorKeyFor('salesman_sales'),
+            CloudSyncPuller.cursorKeyFor('salesman_payments'),
+          ],
+        );
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
         await _deleteFromLedger(txn, 'bulk_order_takes', id);

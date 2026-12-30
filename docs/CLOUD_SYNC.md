@@ -70,7 +70,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   lost, brings them once more, whether it was applied or refused.
 - **A refused action is undone on its device** (`SyncPullApplier.undoRefused`):
   a sale or purchase edit, goods given or cancelled, a warehouse line, a
-  faktur's goods or payment. The entry stays in the refused list.
+  faktur's goods or payment, Salesman goods taken back or a payment undone. The
+  entry stays in the refused list.
 - **Two people change the same sale or purchase offline:** the first to arrive
   stays. **The same faktur:** both changes are kept, but goods are given once.
   The second device that gives them is refused, and an edit or a cancel that

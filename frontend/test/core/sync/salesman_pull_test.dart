@@ -241,6 +241,24 @@ void main() {
     expect(after.numberLabel, 'S-00007');
   });
 
+  test('an undo the cloud refused counts the payment again', () async {
+    cloud.tables['salesman_payments']!.single['method'] = 'BANK';
+    await sync();
+    final paid = (await repo.book(userId: 'owner')).sale('s1').payments.single;
+    await repo.undoPayment(paid, userId: 'owner');
+    expect((await repo.book(userId: 'owner')).sale('s1').paid, 0);
+    final entry = (await db.query(
+      'sync_outbox',
+      where: 'entity_type = ?',
+      whereArgs: [SyncEntities.salesmanPayment],
+    )).single;
+    await SqfliteSyncOutboxRepository(
+      db,
+    ).markQuarantined({entry['id'] as String: 'This sale is cancelled.'});
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').paid, 500);
+  });
+
   test('returns, undos and cancel refunds arrive', () async {
     cloud.tables['salesman_returns'] = [
       row('r1', {

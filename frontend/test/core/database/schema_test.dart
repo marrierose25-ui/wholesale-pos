@@ -31,6 +31,6 @@ void main() {
       );
     }
     expect(now, jsonDecode(file.readAsStringSync()));
-    expect(now.keys.where((k) => k.startsWith('table ')), hasLength(55));
+    expect(now.keys.where((k) => k.startsWith('table ')), hasLength(56));
   });
 }

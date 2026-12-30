@@ -625,6 +625,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
         throw Exception('Only a payment that counts can be undone.');
       }
       final sale = await _sale(txn, p.saleId);
+      _refuseClosed(sale);
       // A return that already gave this money back needs it to stay.
       final back = await txn.rawQuery(
         'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS n '

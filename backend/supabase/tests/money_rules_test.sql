@@ -1273,15 +1273,17 @@ BEGIN
         WHERE customer_id = t),
       'salesman', (SELECT jsonb_build_object(
           'left', (SELECT SUM(public.pos_salesman_left(t, id, NULL)) FROM public.salesman_items WHERE customer_id = t),
-          'profit', SUM(public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units)
-            - public.pos_salesman_amount(s.quantity_milliunits, k.bought_price_minor_units)),
+          'profit', SUM(public.pos_salesman_amount(s.quantity_milliunits - r.n, s.unit_price_minor_units)
+            - public.pos_salesman_amount(s.quantity_milliunits - r.n, k.bought_price_minor_units)),
           'cash', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'CASH'),
           'bank', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'BANK'),
           'done', COUNT(*) FILTER (WHERE s.given_at IS NOT NULL
-            AND public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units) =
-              (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND sale_id = s.id)))
+            AND public.pos_salesman_amount(s.quantity_milliunits - r.n, s.unit_price_minor_units) =
+              (SELECT COALESCE(SUM(amount_minor_units), 0) FROM public.salesman_payments WHERE customer_id = t AND sale_id = s.id)))
         FROM public.salesman_sales s JOIN public.salesman_item_costs k
           ON k.customer_id = t AND k.id = s.item_id
+        CROSS JOIN LATERAL (SELECT COALESCE(SUM(quantity_milliunits), 0)::bigint AS n
+          FROM public.salesman_returns WHERE customer_id = t AND sale_id = s.id) r
         WHERE s.customer_id = t AND s.cancelled_at IS NULL));
     -- The server books the week's purchases before its fakturs, the tablet in
     -- the order they happened: the last rounding of an average cost (a

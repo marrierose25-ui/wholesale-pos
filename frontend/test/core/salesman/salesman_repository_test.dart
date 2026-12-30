@@ -514,6 +514,54 @@ void main() {
     expect(outbox.first['payload'], contains('salesman_return'));
   });
 
+  test('a payment of a cancelled sale cannot be undone', () async {
+    Future<int> drawer() async =>
+        (await SqfliteShiftRepository(db)
+            .getRegisterSnapshot(DateRange.today()))['balance']!;
+    final other = await sell(await load('Other', 1, 1000), 1, 1000);
+    await pay(other, cash: 1000);
+    final sale = await sell(await load('Sosi', 900, 100), 10, 100);
+    await pay(sale, cash: 600);
+    await repo.cancel(sale, refund: RefundWay.cash, userId: 'owner');
+    expect(await drawer(), br(1000));
+    await expectLater(
+      repo.undoPayment(
+        (await book()).sale(sale).payments.single,
+        userId: 'owner',
+      ),
+      says('This sale is cancelled'),
+    );
+    expect(await drawer(), br(1000));
+  });
+
+  test('a return the cloud refused is taken back', () async {
+    final sale = await sell(await load('Sosi', 900, 100), 10, 100);
+    await repo.release(sale, userId: 'owner');
+    await repo.give(sale, userId: 'store');
+    await pay(sale, cash: 1000);
+    await repo.returnGoods(
+      sale,
+      quantityMilliunits: 3000,
+      reason: 'broken',
+      refund: RefundWay.cash,
+      userId: 'owner',
+    );
+    final entry = (await db.query(
+      'sync_outbox',
+      where: 'entity_type = ?',
+      whereArgs: [SyncEntities.salesmanReturn],
+    )).single;
+    await SqfliteSyncOutboxRepository(db).markQuarantined({
+      entry['id'] as String: 'These goods were already taken back.',
+    });
+    final s = (await book()).sale(sale);
+    expect(s.returns, isEmpty);
+    expect(s.remaining, 0);
+    final day = await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today());
+    expect(day['balance'], br(1000));
+  });
+
   test('a backup brings every Salesman row back', () async {
     final sosi = await load('Sosi', 900, 1000);
     final sale = await sell(sosi, 50, 1000);

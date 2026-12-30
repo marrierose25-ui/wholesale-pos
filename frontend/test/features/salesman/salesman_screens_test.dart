@@ -483,6 +483,61 @@ void main() {
   );
 
   testWidgets(
+    'undo asks first, and a cancelled sale has no undo',
+    (tester) => tester.runAsync(() async {
+      t = tester;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final item = await repo.saveItem(
+        name: 'Sosi',
+        unit: 'carton',
+        boughtPriceMinorUnits: br(900),
+        sellingPriceMinorUnits: br(1000),
+        quantityMilliunits: 400000,
+        userId: 'owner',
+      );
+      final sale = await repo.saveSale(
+        itemId: item,
+        customerName: 'Omer',
+        quantityMilliunits: 50000,
+        unitPriceMinorUnits: br(1000),
+        userId: 'owner',
+      );
+      for (final birr in [600, 400]) {
+        await repo.pay(
+          sale,
+          cashMinor: br(birr),
+          bankMinor: 0,
+          bankName: null,
+          userId: 'owner',
+        );
+      }
+      Future<int> paid() async =>
+          (await repo.book(userId: 'owner')).sale(sale).paid;
+      await show(salesman(owner));
+      await tapText('Sosi');
+      await tapText('Omer');
+      expect(find.text('Undo'), findsNWidgets(2));
+      await tapText('Undo');
+      expect(await paid(), br(1000), reason: 'it asks first');
+      final last = (await repo.book(userId: 'owner')).sale(sale).payments.last;
+      await tapText('Undo payment');
+      await settle(60);
+      expect(await paid(), br(1000) - last.amountMinorUnits);
+      expect(find.text('Undo'), findsOneWidget);
+
+      await repo.cancel(sale, refund: RefundWay.cash, userId: 'owner');
+      await show(salesman(owner));
+      await tapText('Sosi');
+      await tapText('Omer');
+      expect(find.textContaining('Cancelled'), findsWidgets);
+      expect(find.text('Undo'), findsNothing);
+      await page('cancelled');
+    }),
+  );
+
+  testWidgets(
     'the menu follows the rights',
     (tester) => tester.runAsync(() async {
       t = tester;

@@ -458,7 +458,8 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   await workers.payWorkers(amountMinor: br(300), userId: owner);
 
   // Salesman: sold by the seller, released by the owner, given by the
-  // helper, paid; a second sale is cancelled. It changes no other number.
+  // helper, paid; a second sale is cancelled and a third comes back whole. It
+  // changes no other number.
   final salesman = SqfliteSalesmanRepository(db);
   final load = await salesman.saveItem(
     name: 'Sosi',
@@ -492,6 +493,15 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     userId: owner,
   );
   await salesman.cancel(await sellLoad(10), userId: owner);
+  final broken = await sellLoad(5);
+  await salesman.release(broken, userId: owner);
+  await salesman.give(broken, userId: helper);
+  await salesman.returnGoods(
+    broken,
+    quantityMilliunits: 5000,
+    reason: 'broken',
+    userId: owner,
+  );
 
   final now = DateTime.now();
   final register = await shifts.getRegisterDay(
@@ -580,7 +590,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     'profit': br(5000),
     'cash': br(20000),
     'bank': br(30000),
-    'done': 1,
+    'done': 2,
   });
 
   final entries = await SqfliteSyncOutboxRepository(db).pending();

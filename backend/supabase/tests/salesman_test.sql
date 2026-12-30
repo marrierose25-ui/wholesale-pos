@@ -383,6 +383,19 @@ BEGIN
   -- Paid and undone while offline arrives as one row, and changes nothing.
   PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_payment', r || '{"id":"p2"}');
   PERFORM pg_temp.eq('in and out', pg_temp.drawer(o), '-100000/-100000/0');
+
+  -- Cancelled with 600 Br back on A. The later undo on B must not take it again.
+  r := pg_temp.sale('s9', 'i1', 'c1', 1000, now() - interval '1 hour');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', r);
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_payment', pg_temp.pay('p9', 'CASH', 60000, '{"shift_id":"d","sale_id":"s9"}'));
+  PERFORM pg_temp.eq('paid', pg_temp.drawer(o), '-40000/-40000/0');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_sale', r || jsonb_build_object('updated_at', now(),
+    'cancelled_at', now() - interval '10 minutes', 'refund_cash_minor_units', 60000, 'refund_bank_minor_units', 0));
+  PERFORM pg_temp.eq('given back', pg_temp.drawer(o), '-100000/-100000/0');
+  PERFORM pg_temp.eq('undo after a cancel', pg_temp.push(o, 'B', 'owner', 'salesman_payment',
+    pg_temp.pay('p9', 'CASH', 60000, jsonb_build_object('shift_id', 'd', 'sale_id', 's9', 'status', 'REJECTED', 'undone_at', now()))),
+    'REJECTED This sale is cancelled.');
+  PERFORM pg_temp.eq('once', pg_temp.drawer(o), '-100000/-100000/0');
 END; $$;
 
 -- 2c. The discount switch of a faktur customer syncs; an older app leaves it alone.
