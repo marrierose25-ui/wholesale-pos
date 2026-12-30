@@ -166,6 +166,7 @@ export const ACTIONS: Record<string, Handler> = {
   salesman_to_give: salesman.salesmanToGive,
   create_salesman_sale: salesman.salesmanWrite("create_salesman_sale"),
   give_salesman_sale: salesman.salesmanWrite("give_salesman_sale"),
+  undo_give_salesman_sale: salesman.salesmanWrite("undo_give_salesman_sale"),
   save_salesman_item: salesman.salesmanWrite("save_salesman_item"),
   adjust_salesman_item: salesman.salesmanWrite("adjust_salesman_item"),
   edit_salesman_sale: salesman.salesmanWrite("edit_salesman_sale"),

@@ -1081,6 +1081,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_done_pickups",
   "record_pickup",
   "undo_pickup",
+  "undo_give_salesman_sale",
   "list_warehouse_stores",
   "send_pickup_to_warehouse",
   "cancel_pickup_remainder",

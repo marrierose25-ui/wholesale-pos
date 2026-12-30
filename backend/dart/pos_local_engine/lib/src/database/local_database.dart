@@ -403,6 +403,13 @@ class LocalDatabase {
         await db.execute('ALTER TABLE picklist_items ADD COLUMN undone_qty '
             'INTEGER NOT NULL DEFAULT 0 CHECK (undone_qty >= 0)');
       }
+      final smCols = await db.rawQuery('PRAGMA table_info(salesman_sales)');
+      if (!smCols.any((c) => c['name'] == 'give_undone_at')) {
+        await db.execute('ALTER TABLE salesman_sales ADD COLUMN give_undone_at TEXT');
+      }
+      if (!smCols.any((c) => c['name'] == 'give_undone_by')) {
+        await db.execute('ALTER TABLE salesman_sales ADD COLUMN give_undone_by TEXT');
+      }
       // An older app could not store the scale of a pulled line: 1.5 kg
       // arrived as 1500 at scale 1. Fetch the lines again, and repair the
       // stored rows now so a Give made before the first sync is queued in the

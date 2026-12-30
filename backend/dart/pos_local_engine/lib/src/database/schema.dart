@@ -1123,6 +1123,8 @@ CREATE TABLE salesman_sales (
   released_by TEXT,
   given_at TEXT,
   given_by TEXT,
+  give_undone_at TEXT,
+  give_undone_by TEXT,
   cancelled_at TEXT,
   cancelled_by TEXT,
   refund_cash_minor_units INTEGER CHECK (refund_cash_minor_units >= 0),

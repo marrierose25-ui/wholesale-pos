@@ -4,6 +4,9 @@ ALTER TABLE public.picklist_items ADD COLUMN undone_qty integer NOT NULL DEFAULT
 ALTER TABLE public.sale_pickups DROP CONSTRAINT IF EXISTS sale_pickups_kind_check;
 ALTER TABLE public.sale_pickups ADD CONSTRAINT sale_pickups_kind_check
   CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL'));
+ALTER TABLE public.salesman_sales
+  ADD COLUMN IF NOT EXISTS give_undone_at timestamptz,
+  ADD COLUMN IF NOT EXISTS give_undone_by text;
 
 CREATE OR REPLACE FUNCTION public.pos_pickup_used(p_customer uuid, p_sale_item text) RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
@@ -1186,6 +1189,49 @@ DO $do$ BEGIN
       WHERE pk.customer_id = p_customer
         AND pk.sale_item_id = v_item.sale_item_id;$old$,
     $new$      v_waiting := v_line.ordered - public.pos_pickup_used(p_customer, v_item.sale_item_id);$new$);
+  -- 7d: undo give on Salesman goods
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$  IF r->>'cancelled_at' IS NOT NULL AND s.cancelled_at IS NULL AND v_owner THEN
+    v_step := 'cancel';
+  ELSIF r->>'given_at' IS NOT NULL AND s.given_at IS NULL THEN
+    v_step := 'give';
+  END IF;$old$,
+    $new$  IF r->>'cancelled_at' IS NOT NULL AND s.cancelled_at IS NULL AND v_owner THEN
+    v_step := 'cancel';
+  ELSIF r->>'give_undone_at' IS NOT NULL AND v_owner AND s.given_at IS NOT NULL
+     AND (r->>'give_undone_at')::timestamptz > s.given_at THEN
+    IF EXISTS (SELECT 1 FROM public.salesman_returns WHERE customer_id = p_customer AND sale_id = p_id) THEN
+      RETURN 'REFUSED: Some of these goods came back already.';
+    END IF;
+    v_step := 'undo_give';
+  ELSIF r->>'given_at' IS NOT NULL AND s.given_at IS NULL
+     AND (r->>'give_undone_at' IS NULL OR (r->>'given_at')::timestamptz > (r->>'give_undone_at')::timestamptz) THEN
+    v_step := 'give';
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$  ELSIF v_step = 'give' THEN
+    PERFORM public.pos_require_any_feature(p_customer, p_actor,
+      ARRAY['warehouse', 'warehouse_fill', 'bulk_orders_take']);
+    IF n.released_at IS NULL THEN RAISE EXCEPTION 'This sale is not released.'; END IF;
+    n.given_at := (r->>'given_at')::timestamptz;
+    n.given_by := p_actor;
+    PERFORM public.pos_salesman_log_sale(
+      p_customer, p_actor, 'SALESMAN_SALE_GIVEN', 'Gave', p_id);$old$,
+    $new$  ELSIF v_step = 'undo_give' THEN
+    n.given_at := NULL;
+    n.given_by := NULL;
+    n.give_undone_at := (r->>'give_undone_at')::timestamptz;
+    n.give_undone_by := p_actor;
+    PERFORM public.pos_salesman_log_sale(
+      p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Give undone', p_id);
+  ELSIF v_step = 'give' THEN
+    PERFORM public.pos_require_any_feature(p_customer, p_actor,
+      ARRAY['warehouse', 'warehouse_fill', 'bulk_orders_take']);
+    IF n.released_at IS NULL THEN RAISE EXCEPTION 'This sale is not released.'; END IF;
+    n.given_at := (r->>'given_at')::timestamptz;
+    n.given_by := p_actor;
+    PERFORM public.pos_salesman_log_sale(
+      p_customer, p_actor, 'SALESMAN_SALE_GIVEN', 'Gave', p_id);$new$);
 END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
@@ -1331,3 +1377,39 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.pos_undo_give_salesman_sale(
+  p_customer uuid,
+  p_actor text,
+  p_sale_id text
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_sale public.salesman_sales%ROWTYPE;
+  v_now timestamptz := now();
+BEGIN
+  SELECT * INTO v_sale FROM public.salesman_sales
+  WHERE customer_id = p_customer AND id = p_sale_id FOR UPDATE;
+  IF v_sale.id IS NULL THEN
+    RAISE EXCEPTION 'Sale not found.' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_sale.given_at IS NULL THEN
+    RAISE EXCEPTION 'These goods are not given yet.' USING ERRCODE = 'P0001';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.salesman_returns WHERE customer_id = p_customer AND sale_id = p_sale_id) THEN
+    RAISE EXCEPTION 'Some of these goods came back already.' USING ERRCODE = 'P0001';
+  END IF;
+  UPDATE public.salesman_sales
+  SET given_at = NULL,
+      given_by = NULL,
+      give_undone_at = v_now,
+      give_undone_by = p_actor,
+      updated_at = GREATEST(v_now, updated_at + interval '1 microsecond')
+  WHERE customer_id = p_customer AND id = p_sale_id;
+  PERFORM public.pos_salesman_log_sale(
+    p_customer, p_actor, 'SALESMAN_GIVE_UNDONE', 'Give undone', p_sale_id);
+  RETURN jsonb_build_object('id', p_sale_id, 'give_undone_at', v_now);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_undo_give_salesman_sale(uuid,text,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_undo_give_salesman_sale(uuid,text,text) TO service_role;

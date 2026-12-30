@@ -51,6 +51,7 @@ const OWNER_ONLY = new Set([
   "void_sale",
   "undo_give_picklist_item",
   "undo_pickup",
+  "undo_give_salesman_sale",
   "void_refund_amount",
   "approve_void",
   "reject_void",
