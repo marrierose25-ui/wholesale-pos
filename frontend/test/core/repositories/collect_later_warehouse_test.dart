@@ -327,6 +327,54 @@ void main() {
     expect(cancel.single['quantity_milliunits'], 500);
   });
 
+  test('refunds are listed by the day they were made with items and money', () async {
+    await saveSale(id: 'ref', storeId: 'counter', qtyBilling: 3, takeNowBilling: 0);
+    await pickups.cancelRemainder(
+      saleId: 'ref', cancelMilliunits: {'item-ref': 500},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    await pickups.cancelRemainder(
+      saleId: 'ref', cancelMilliunits: {'item-ref': 250},
+      refundMethod: 'BOTH', refundCashMinor: 100, bankName: 'CBE',
+      userId: 'owner-1',
+    );
+    // A swap writes CANCEL rows marked with SWAP:<receipt>.
+    await db.insert('sale_pickups', {
+      'id': 'swap-row', 'sale_id': 'ref', 'sale_item_id': 'item-ref',
+      'kind': 'CANCEL', 'quantity_milliunits': 100, 'refund_minor_units': 100,
+      'refund_method': 'CASH', 'created_by': 'owner-1',
+      'created_at': DateTime.now().add(const Duration(seconds: 2)).toIso8601String(),
+      'note': 'SWAP:R-99',
+    });
+    final now = DateTime.now();
+    final list = await pickups.listRefunds(
+      from: now.subtract(const Duration(days: 1)),
+      to: now.add(const Duration(days: 1)),
+    );
+    expect(list, hasLength(3));
+    final swap = list.firstWhere((r) => r.id == 'swap-row');
+    expect(swap.isSwap, isTrue);
+    final both = list.firstWhere((r) => !r.isSwap && r.refundMinorUnits == 250);
+    expect(
+      [for (final p in both.parts) (p.method, p.bankName, p.amountMinorUnits)],
+      [('CASH', null, 100), ('BANK', 'CBE', 150)],
+    );
+    expect(both.lines.single.quantityMilliunits, 250);
+    expect(both.lines.single.amountMinorUnits, 100);
+    expect(both.actorName, 'owner');
+    expect(both.receiptNumber, 'R-ref');
+    expect(both.customerName, 'Walk-in Customer');
+    final cash = list.firstWhere((r) => !r.isSwap && r.refundMinorUnits == 500);
+    expect(
+      [for (final p in cash.parts) (p.method, p.amountMinorUnits)],
+      [('CASH', 500)],
+    );
+    expect(cash.lines.single.productName, 'Flour');
+    expect(cash.lines.single.qtyText, '0.5 piece');
+    // A refund made today of an older sale is listed today.
+    expect(cash.createdAt.isAfter(cash.saleDate.subtract(const Duration(seconds: 1))), isTrue);
+  });
+
   test('half a carton is sent in kg, and a refund ends the list', () async {
     await db.update('products', {
       'unit': 'carton',

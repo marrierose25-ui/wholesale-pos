@@ -355,6 +355,150 @@ export async function pickupHistory(db: any, ctx: Ctx, body: any) {
   });
 }
 
+/** The smallest unit of a product: the last unit in its pack chain. */
+function smallestUnitLabel(unit: unknown, packUnitsJson: unknown): string {
+  let packs: any[] = [];
+  if (Array.isArray(packUnitsJson)) packs = packUnitsJson;
+  else if (typeof packUnitsJson === "string" && packUnitsJson.trim() !== "") {
+    try {
+      const parsed = JSON.parse(packUnitsJson);
+      if (Array.isArray(parsed)) packs = parsed;
+    } catch {
+      packs = [];
+    }
+  }
+  const last = packs.length > 0 ? packs[packs.length - 1] : null;
+  const label = last && typeof last.unit === "string" && last.unit.trim() !== ""
+    ? last.unit
+    : typeof unit === "string"
+    ? unit
+    : "";
+  return label;
+}
+
+/**
+ * Every refund of collect-later goods between two instants, read by the day
+ * of the refund itself. Rows that belong to one refund (a refund paid both
+ * ways is two rows, the second without goods) are shown as one.
+ */
+export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
+  const from = str(body?.from);
+  const to = str(body?.to);
+  if (!from || !to) {
+    return json({ ok: false, error: "From and to are required." }, 400);
+  }
+  const { data, error } = await db.from("sale_pickups")
+    .select(
+      "id, sale_id, sale_item_id, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
+    )
+    .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+    .gte("created_at", from).lt("created_at", to)
+    .order("created_at", { ascending: false });
+  if (error) return rpcFailure(error.message);
+  const rows: any[] = Array.isArray(data) ? data : [];
+  if (rows.length === 0) return json({ ok: true, refunds: [] });
+  const saleIds = [...new Set(rows.map((r) => str(r.sale_id)).filter(Boolean))];
+  const itemIds = [
+    ...new Set(rows.map((r) => str(r.sale_item_id)).filter(Boolean)),
+  ];
+  const actorIds = [
+    ...new Set(rows.map((r) => str(r.created_by)).filter(Boolean)),
+  ];
+  const sales = new Map<string, any>();
+  if (saleIds.length > 0) {
+    const { data: saleRows } = await db.from("sales")
+      .select("id, receipt_number, customer_name, customer_id, created_at")
+      .eq("customer_id", ctx.customerId).in("id", saleIds);
+    for (const s of saleRows ?? []) sales.set(s.id, s);
+  }
+  const items = new Map<string, any>();
+  if (itemIds.length > 0) {
+    const { data: itemRows } = await db.from("sale_items")
+      .select("id, product_name_snapshot, product_id")
+      .eq("customer_id", ctx.customerId).in("id", itemIds);
+    for (const i of itemRows ?? []) items.set(i.id, i);
+  }
+  const productIds = [
+    ...new Set(
+      [...items.values()].map((i) => str(i.product_id)).filter(Boolean),
+    ),
+  ];
+  const products = new Map<string, any>();
+  if (productIds.length > 0) {
+    const { data: productRows } = await db.from("pos_products")
+      .select("id, unit, pack_units_json")
+      .eq("customer_id", ctx.customerId).in("id", productIds);
+    for (const p of productRows ?? []) products.set(p.id, p);
+  }
+  const names = new Map<string, string>();
+  if (actorIds.length > 0) {
+    const { data: users } = await db.from("pos_users")
+      .select("id, username")
+      .eq("customer_id", ctx.customerId).in("id", actorIds);
+    for (const u of users ?? []) names.set(u.id, u.username);
+  }
+  const groups = new Map<string, any[]>();
+  for (const row of rows) {
+    const key = `${row.sale_id}|${row.created_at}|${row.created_by}`;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const refunds: any[] = [];
+  for (const group of groups.values()) {
+    const first = group[0];
+    const sale = sales.get(first.sale_id) ?? {};
+    const parts: any[] = [];
+    const refundLines: any[] = [];
+    let total = 0;
+    for (const row of group) {
+      const amount = Number(row.refund_minor_units ?? 0);
+      total += amount;
+      if (amount > 0) {
+        parts.push({
+          method: row.refund_method ?? "CASH",
+          bank_name: row.bank_name ?? null,
+          amount_minor_units: amount,
+        });
+      }
+      const qty = Number(row.quantity_milliunits ?? 0);
+      if (qty > 0) {
+        const item = items.get(row.sale_item_id) ?? {};
+        const product = products.get(item.product_id) ?? null;
+        refundLines.push({
+          sale_item_id: row.sale_item_id,
+          product_name: item.product_name_snapshot ?? "",
+          stock_unit: product
+            ? smallestUnitLabel(product.unit, product.pack_units_json)
+            : "",
+          quantity_milliunits: qty,
+          amount_minor_units: amount,
+        });
+      }
+    }
+    // One order of the parts for every device: cash, bank, loan.
+    const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
+    parts.sort((a, b) => rank(a.method) - rank(b.method));
+    const customer = str(sale.customer_name).trim();
+    refunds.push({
+      id: first.id,
+      sale_id: first.sale_id,
+      receipt_number: sale.receipt_number ?? "",
+      customer_name: customer === "" ? "Walk-in customer" : customer,
+      customer_id: sale.customer_id ?? null,
+      sale_date: sale.created_at ?? first.created_at,
+      created_at: first.created_at,
+      created_by: first.created_by,
+      actor_name: names.get(first.created_by) ?? null,
+      note: first.note ?? null,
+      refund_minor_units: total,
+      parts,
+      lines: refundLines,
+    });
+  }
+  return json({ ok: true, refunds });
+}
+
 export async function swapCollectLater(db: any, ctx: Ctx, body: any) {
   const saleId = str(body?.sale_id);
   const rows = cancelLines(body);

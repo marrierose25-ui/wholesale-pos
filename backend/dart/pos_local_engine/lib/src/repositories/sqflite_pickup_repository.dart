@@ -466,8 +466,88 @@ class SqflitePickupRepository implements PickupRepository {
     ];
   }
 
-  /// [firstId] and [lines] tell the cloud which cancellations belong together:
-  /// they are accepted or refused as one.
+  @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    // One query for the whole range, read by the day of the refund itself.
+    final rows = await _db.rawQuery(
+      '''
+      SELECT sp.id, sp.sale_id, sp.sale_item_id, sp.quantity_milliunits,
+             sp.refund_minor_units, sp.refund_method, sp.bank_name,
+             sp.created_by, sp.created_at, sp.note,
+             s.receipt_number, s.customer_name, s.customer_id,
+             s.created_at AS sale_created_at,
+             u.username AS actor_name,
+             si.product_name_snapshot, si.product_id
+      FROM sale_pickups sp
+      JOIN sales s ON s.id = sp.sale_id
+      LEFT JOIN users u ON u.id = sp.created_by
+      LEFT JOIN sale_items si ON si.id = sp.sale_item_id
+      WHERE sp.kind = 'CANCEL' AND sp.created_at >= ? AND sp.created_at < ?
+      ORDER BY sp.created_at DESC, sp.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String()],
+    );
+    final groups = <String, List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      final key = '${row['sale_id']}|${row['created_at']}|${row['created_by']}';
+      groups.putIfAbsent(key, () => []).add(row);
+    }
+    final result = <PickupRefund>[];
+    for (final group in groups.values) {
+      final first = group.first;
+      final parts = <PickupRefundPart>[];
+      final lines = <PickupRefundLine>[];
+      var total = 0;
+      for (final row in group) {
+        final amount = _int(row['refund_minor_units']);
+        total += amount;
+        if (amount > 0) {
+          parts.add(PickupRefundPart(
+            method: row['refund_method'] as String? ?? 'CASH',
+            bankName: row['bank_name'] as String?,
+            amountMinorUnits: amount,
+          ));
+        }
+        final qty = _int(row['quantity_milliunits']);
+        if (qty > 0) {
+          final productId = row['product_id'] as String?;
+          lines.add(PickupRefundLine(
+            saleItemId: row['sale_item_id'] as String,
+            productName: row['product_name_snapshot'] as String? ?? '',
+            stockUnit: productId == null ? '' : await _stockUnit(productId),
+            quantityMilliunits: qty,
+            amountMinorUnits: amount,
+          ));
+        }
+      }
+      // One order of the parts for every device: cash, bank, loan.
+      int rank(String m) => m == 'CASH' ? 0 : (m == 'BANK' ? 1 : 2);
+      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)));
+      final customer = (first['customer_name'] as String?)?.trim();
+      result.add(PickupRefund(
+        id: first['id'] as String,
+        saleId: first['sale_id'] as String,
+        receiptNumber: first['receipt_number'] as String,
+        customerName:
+            (customer == null || customer.isEmpty) ? 'Walk-in customer' : customer,
+        customerId: first['customer_id'] as String?,
+        saleDate: DateTime.parse(first['sale_created_at'] as String),
+        createdAt: DateTime.parse(first['created_at'] as String),
+        createdBy: first['created_by'] as String,
+        actorName: first['actor_name'] as String?,
+        note: first['note'] as String?,
+        refundMinorUnits: total,
+        parts: parts,
+        lines: lines,
+      ));
+    }
+    return result;
+  }
+
+  /// [firstId] and [lines] tell the cloud which cancellations belong together:  /// they are accepted or refused as one.
   Future<void> _enqueuePickup(
     Transaction txn,
     String pickupId,

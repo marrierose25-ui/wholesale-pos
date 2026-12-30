@@ -488,30 +488,199 @@ bool _pickupTake(BulkOrder order, BulkOrderTake take) =>
           !take.createdAt.isBefore(later.createdAt),
     );
 
+String _refundMethodText(PickupRefund r) {
+  String one(PickupRefundPart p) => switch (p.method) {
+    'BANK' => p.bankName == null ? 'Bank' : 'Bank · ${p.bankName}',
+    'LOAN' => 'Loan',
+    _ => 'Cash',
+  };
+  if (r.parts.isEmpty) return 'No money back';
+  if (r.parts.length == 1) return one(r.parts.single);
+  return r.parts
+      .map((p) => '${one(p)} ${formatMoney(p.amountMinorUnits)}')
+      .join(' + ');
+}
+
+HistoryEntry _refundEntry(PickupRefund r) {
+  final time = toAddisAbabaTime(r.createdAt);
+  final method = _refundMethodText(r);
+  return HistoryEntry(
+    id: 'refund_${r.id}',
+    partyName: r.customerName,
+    partyInitial: r.customerName.characters.first.toUpperCase(),
+    partySub: r.actorName == null ? '' : 'by ${r.actorName}',
+    docNo: r.receiptNumber,
+    time: time,
+    lines: [
+      for (final l in r.lines)
+        HistoryLine(
+          label: l.productName,
+          qtyText: l.qtyText,
+          amountMinor: l.amountMinorUnits,
+        ),
+    ],
+    chips: [
+      if (r.isSwap)
+        const StatusChipData('Swapped', tone: StatusTone.amber)
+      else
+        const StatusChipData('Refunded', tone: StatusTone.red),
+      if (method.isNotEmpty && !r.isSwap)
+        StatusChipData(method, tone: StatusTone.grey),
+    ],
+    totalMinor: r.refundMinorUnits > 0 ? r.refundMinorUnits : null,
+    totalTone: HistoryTotalTone.red,
+    voidNote: r.refundMinorUnits == 0 ? 'No money back' : null,
+    filterKeys: const {'refunds'},
+    searchText: [
+      r.customerName,
+      r.receiptNumber,
+      r.actorName ?? '',
+      for (final l in r.lines) l.productName,
+    ].join(' ').toLowerCase(),
+    day: DateTime(time.year, time.month, time.day),
+  );
+}
+
+/// One refund opened from the history: its items, money, method, person,
+/// time and the sale it belongs to.
+class _RefundDetailScreen extends StatelessWidget {
+  final PickupRefund refund;
+
+  const _RefundDetailScreen({required this.refund});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = refund;
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: r.customerName,
+        chips: [
+          if (r.isSwap)
+            const StatusChip('Swapped', tone: StatusTone.amber)
+          else
+            const StatusChip('Refunded', tone: StatusTone.red),
+        ],
+      ),
+      body: AppBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+          children: [
+            KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SummaryRow('Customer', r.customerName),
+                  SummaryRow('Receipt', r.receiptNumber),
+                  SummaryRow('Sale date', formatAddisDateTime(r.saleDate)),
+                  SummaryRow('Refunded', formatAddisDateTime(r.createdAt)),
+                  SummaryRow('By', r.actorName ?? r.createdBy),
+                  if (r.isSwap)
+                    SummaryRow(
+                      'Swapped for',
+                      r.note!.substring('SWAP:'.length),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const KitCardTitle('Items'),
+                  if (r.lines.isEmpty)
+                    Text(
+                      'No goods were recorded on this refund.',
+                      style: TextStyle(
+                        color: AppDesign.textMuted,
+                        fontSize: 13,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  for (final l in r.lines)
+                    SummaryRow(
+                      l.productName,
+                      '${l.qtyText} · ${formatMoney(l.amountMinorUnits)}',
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const KitCardTitle('Money back'),
+                  if (r.parts.isEmpty)
+                    const SummaryRow('Given back', 'No money back'),
+                  for (final p in r.parts)
+                    SummaryRow(
+                      switch (p.method) {
+                        'BANK' => p.bankName == null
+                            ? 'Bank'
+                            : 'Bank · ${p.bankName}',
+                        'LOAN' => 'Loan',
+                        _ => 'Cash',
+                      },
+                      formatMoney(p.amountMinorUnits),
+                    ),
+                  SummaryRow('Total', formatMoney(r.refundMinorUnits)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class PickupHistorySource implements HistorySource {
   final PickupRepository repository;
   final BulkOrderRepository? bulkOrders;
   final Map<String, WaitingPickupOrder> _sales = {};
+  final Map<String, PickupRefund> _refunds = {};
 
   PickupHistorySource(this.repository, {this.bulkOrders});
 
   @override
-  List<HistoryFilter> get filters => bulkOrders == null
-      ? const []
-      : const [
+  List<HistoryFilter> get filters => [
+        if (bulkOrders != null) ...const [
           HistoryFilter('normal', 'Normal'),
           HistoryFilter('faktur', 'Faktur'),
-        ];
+        ],
+        const HistoryFilter('refunds', 'Refunds'),
+      ];
 
   @override
   Future<List<HistoryEntry>> load(DateRange range) async {
     _sales.clear();
+    _refunds.clear();
     final entries = <HistoryEntry>[];
+    // Refunds are listed on the day they were made, not the day of the sale.
+    try {
+      for (final refund in await repository.listRefunds(
+        from: range.start,
+        to: range.end,
+      )) {
+        final entry = _refundEntry(refund);
+        _refunds[entry.id] = refund;
+        entries.add(entry);
+      }
+    } catch (_) {
+      // The history still shows sales and fakturs if refunds can not be read.
+    }
     for (final sale in await repository.listDone(from: range.start)) {
       if (sale.saleDate.isBefore(range.start) ||
           !sale.saleDate.isBefore(range.end)) {
         continue;
       }
+      // Goods all refunded and none collected: the refund is its own entry.
+      final allRefunded =
+          sale.lines.any((l) => l.cancelledMilliunits > 0) &&
+          sale.lines.every((l) => l.collectedMilliunits == 0);
+      if (allRefunded) continue;
       _sales[sale.saleId] = sale;
       entries.add(_doneEntry(sale));
     }
@@ -578,6 +747,13 @@ class PickupHistorySource implements HistorySource {
 
   @override
   Future<void> open(BuildContext context, HistoryEntry entry) async {
+    final refund = _refunds[entry.id];
+    if (refund != null) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => _RefundDetailScreen(refund: refund)),
+      );
+      return;
+    }
     final sale = _sales[entry.id];
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -1924,7 +2100,9 @@ class PickupHistoryCard extends StatelessWidget {
                     height: 10,
                     decoration: BoxDecoration(
                       color: row.kind == 'CANCEL'
-                          ? AppDesign.amountRed
+                          ? (row.note != null && row.note!.startsWith('SWAP:')
+                                ? AppDesign.amountAmber
+                                : AppDesign.amountRed)
                           : AppDesign.amountGreen,
                       shape: BoxShape.circle,
                     ),
@@ -1935,7 +2113,7 @@ class PickupHistoryCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${row.kind == 'CANCEL' ? 'Cancelled' : 'Handed over'} '
+                          '${row.kind == 'CANCEL' ? (row.note != null && row.note!.startsWith('SWAP:') ? 'Swapped' : 'Cancelled') : 'Handed over'} '
                           '${nameOf(row.saleItemId)} '
                           // The bank part of a refund that was paid both ways
                           // is a row without goods.

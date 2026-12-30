@@ -35,6 +35,11 @@ class _FakePickups implements PickupRepository {
   Future<List<PickupHistoryRow>> listHistory({required String saleId}) async =>
       const [];
   @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async => const [];
+  @override
   Future<List<PickupWarehouseStore>> listWarehouseStores() async => const [];
   @override
   dynamic noSuchMethod(Invocation invocation) =>

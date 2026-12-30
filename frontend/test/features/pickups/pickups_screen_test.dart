@@ -15,6 +15,7 @@ class _FakePickups implements PickupRepository {
   List<WaitingPickupOrder> orders = [];
   List<WaitingPickupOrder> doneOrders = [];
   List<PickupHistoryRow> history = [];
+  List<PickupRefund> refunds = [];
   Map<String, int>? lastPickup;
   Map<String, int>? lastSend;
   String? lastSendStore;
@@ -89,6 +90,13 @@ class _FakePickups implements PickupRepository {
   @override
   Future<List<PickupHistoryRow>> listHistory({required String saleId}) async =>
       history;
+  @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async => refunds
+      .where((r) => !r.createdAt.isBefore(from) && r.createdAt.isBefore(to))
+      .toList();
 }
 
 User _user({String role = 'OWNER', List<String> permissions = const []}) => User(
@@ -535,6 +543,92 @@ void main() {
     expect(find.text('Handed over Flour 25kg 6'), findsOneWidget);
     expect(find.text('Hand over'), findsNothing);
     expect(find.byType(QtyStepper), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('History lists each refund on its own day with its items and money', (
+    tester,
+  ) async {
+    final fullyRefunded = WaitingPickupOrder(
+      saleId: 'sale-3',
+      receiptNumber: 'R-3',
+      customerName: 'Refunded Only',
+      saleDate: DateTime(2026, 11, 12),
+      waitingItemCount: 0,
+      lines: const [
+        WaitingPickupLine(
+          saleItemId: 'item-3',
+          productName: 'Flour 25kg',
+          orderedMilliunits: 6000,
+          collectedMilliunits: 0,
+          cancelledMilliunits: 6000,
+          waitingMilliunits: 0,
+          revenueMinorUnits: 12000,
+        ),
+      ],
+    );
+    final repo = _FakePickups()
+      ..doneOrders = [_doneOrder(), fullyRefunded]
+      ..refunds = [
+        PickupRefund(
+          id: 'rf-1',
+          saleId: 'sale-1',
+          receiptNumber: 'R-1',
+          customerName: 'Abebe Kebede',
+          saleDate: DateTime(2026, 11, 10),
+          createdAt: DateTime(2026, 11, 12, 10, 30),
+          createdBy: 'u2',
+          actorName: 'Dawit',
+          refundMinorUnits: 500,
+          parts: const [
+            PickupRefundPart(method: 'CASH', amountMinorUnits: 500),
+          ],
+          lines: const [
+            PickupRefundLine(
+              saleItemId: 'item-1',
+              productName: 'Sugar 50kg',
+              stockUnit: 'kg',
+              quantityMilliunits: 500,
+              amountMinorUnits: 500,
+            ),
+          ],
+        ),
+      ];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await tester.tap(find.byTooltip('ቀሪ እቃ options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('This month'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Last month'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('12 Nov').first);
+    await tester.pumpAndSettle();
+
+    // The refund is its own entry with a Refunded chip and how it was paid.
+    expect(find.text('Abebe Kebede'), findsOneWidget);
+    expect(find.text('Refunded'), findsWidgets);
+    expect(find.text('Cash'), findsWidgets);
+    expect(find.textContaining('0.5 kg'), findsOneWidget);
+    expect(find.textContaining('by Dawit'), findsOneWidget);
+    // A sale all refunded and none collected is not also a Done entry.
+    expect(find.text('Refunded Only'), findsNothing);
+    expect(find.text('Selam Trading'), findsOneWidget);
+    // The Refunds filter pill exists beside Normal and Faktur.
+    expect(find.text('Refunds'), findsOneWidget);
+
+    await tester.tap(find.text('Abebe Kebede'));
+    await tester.pumpAndSettle();
+    expect(find.text('Items'), findsOneWidget);
+    expect(find.text('Money back'), findsOneWidget);
+    expect(find.text('Dawit'), findsOneWidget);
+    expect(find.textContaining('0.5 kg'), findsWidgets);
+    expect(find.text('R-1'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
