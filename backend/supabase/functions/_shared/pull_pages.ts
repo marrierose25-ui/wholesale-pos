@@ -1,4 +1,16 @@
-// Shared pull helpers (moved from sync/index.ts).
+// Reads the shop's rows page by page, for `sync` (devices) and for the backup
+// of `pos-api` (browser).
+
+// Operational tables a pull may read, keyed by the name the client uses. A
+// push cannot touch them: it only appends to `sync_mirror` and lets
+// pos_sync_apply decide.
+//
+// `users` is `pos_users` behind an EXPLICIT column list. Sign-in is verified
+// offline against the local PBKDF2 hash, so the salt/hash have to travel or a
+// till that never created the account can never sign it in. The row is only
+// released to a device holding a valid signed license for the same tenant —
+// the same trust boundary the till's own SQLite file already sits behind — and
+// `token_version` (nor any column added later) does not leak with it.
 export const PULL_TABLES: Record<
   string,
   { from: string; select: string; keys?: string[]; ownerOnly?: boolean }
@@ -172,6 +184,10 @@ export function isValidCursor(cursor: Record<string, any>): boolean {
   return true;
 }
 
+/// A row is stamped when its transaction STARTS but appears when it commits, so
+/// a slow writer can surface a row older than one already handed out. The last
+/// page therefore never moves the cursor past the newest [SETTLE]: those
+/// rows are simply sent again (every applier is idempotent) until they settle.
 export const SETTLE = { ms: 15_000 };
 
 export async function pullPage(
@@ -262,6 +278,10 @@ export async function pullPage(
   };
 }
 
+/// A cursor key value: any string the server itself can mint — ids like
+/// 'inventory-conflict:<movement_id>', 'reconcile:<id>' or the 81-char
+/// 'si-sync-<uuid>-<uuid>' — bounded by length and free of control
+/// characters, which is everything PostgREST quoting cannot express anyway.
 export function isCursorValue(value: unknown): value is string {
   if (typeof value !== "string" || value.length < 1 || value.length > 200) {
     return false;
@@ -276,7 +296,6 @@ export function isCursorValue(value: unknown): value is string {
 /// filter expression: wrapped in double quotes, with backslash and
 /// double-quote backslash-escaped, so commas, parentheses, dots and quotes
 /// inside the value are data, never syntax.
-
 export function pgrstQuote(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
@@ -287,7 +306,6 @@ export function pgrstQuote(value: string): string {
 ///   OR (received_at = cAt AND k1 = v1 AND k2 > v2) ...
 /// Every cursor value goes through [pgrstQuote]; the tenant filter stays a
 /// separate `.eq`, never inside this string.
-
 export function keysetFilter(
   cAt: string,
   keys: string[],
@@ -304,45 +322,67 @@ export function keysetFilter(
   return [`received_at.gt.${pgrstQuote(cAt)}`, ...ors].join(",");
 }
 
-// ---------------------------------------------------------------------------
-// Abuse-control helpers
-// ---------------------------------------------------------------------------
+/// Why this list of pages can not be read, or null when it can.
+export function pagesError(pages: any[]): string | null {
+  const names = pages.map((p) => String(p?.table ?? ""));
+  if (
+    pages.length === 0 || new Set(names).size !== names.length ||
+    !names.every((t) => Object.hasOwn(PULL_TABLES, t))
+  ) {
+    return `pages must name each table once: ${
+      Object.keys(PULL_TABLES).join(", ")
+    }`;
+  }
+  for (const p of pages) {
+    if (p.cursor == null) continue;
+    if (typeof p.cursor !== "object" || !isValidCursor(p.cursor)) {
+      return "Invalid cursor.";
+    }
+  }
+  return null;
+}
 
-/// Read the request body incrementally, refusing anything over [maxBytes].
-/// `Content-Length` is checked first as a cheap rejection, but the streaming
-/// count is the real bound (a chunked request may omit or lie about it).
+const PULL_MANY_ROWS = 2000;
 
+/// The tables with rows, in the order asked. It stops after a table with more
+/// pages (its children must wait) or once the answer is large; `next` then
+/// names the first table not looked at. Check [pages] with [pagesError] first.
+/// [smaller] holds the tables with big rows: at most so many of them a page.
 export async function pullPages(
   db: any,
-  opts: { customerId: string; pages: any[]; limit?: number; owner?: boolean },
-): Promise<{ ok: boolean; pages: any[]; next: string | null }> {
-  const { customerId, pages, limit = 1000, owner = false } = opts;
-  const pageLimit = Math.min(Math.max(Number(limit) || 1000, 1), 1000);
-  const names = pages.map((p: any) => String(p?.table ?? ""));
-  const asked = owner
-    ? pages
-    : pages.filter((p: any) => !(PULL_TABLES[p.table]?.ownerOnly));
-  // changed check via pos_sync_changed
+  opts: {
+    customerId: string;
+    pages: any[];
+    limit?: unknown;
+    owner: boolean;
+    smaller?: Record<string, number>;
+  },
+): Promise<{ pages: any[]; next: string | null }> {
+  const pageLimit = Math.min(Math.max(Number(opts.limit) || 1000, 1), 1000);
+  const asked = opts.pages.filter((p) =>
+    opts.owner || !PULL_TABLES[p.table].ownerOnly
+  );
+
+  // One query finds the tables with news; on a quiet round that is all.
   const { data, error } = await db.rpc("pos_sync_changed", {
-    p_customer: customerId,
-    p_pages: asked.map((p: any) => {
-      const spec = PULL_TABLES[p.table];
-      const keys = spec.keys ?? ["id"];
+    p_customer: opts.customerId,
+    p_pages: asked.map((p) => {
+      const keys = PULL_TABLES[p.table].keys ?? ["id"];
       const c = p.cursor ?? {};
-      const values = keys.map((key: string) =>
-        keys.length === 1 ? c[key] : c.k?.[key]
-      );
+      const values = keys.map((key) => keys.length === 1 ? c[key] : c.k?.[key]);
       return {
         table: p.table,
-        from: spec.from,
+        from: PULL_TABLES[p.table].from,
         seq: p.table === "stock_movements" ? String(c.seq ?? "0") : null,
         at: c.received_at ?? null,
+        // A cursor of another shape restarts at its time, like pullPage does.
         ...(values.every(isCursorValue) ? { keys, values } : {}),
       };
     }),
   });
   if (error) throw new Error(`pull_many: ${error.message}`);
   const changed = new Set<string>(data ?? []);
+
   const out: any[] = [];
   let total = 0;
   let next: string | null = null;
@@ -350,18 +390,18 @@ export async function pullPages(
     if (!changed.has(p.table)) continue;
     const page = await pullPage(
       db,
-      customerId,
+      opts.customerId,
       p.table,
       p.cursor ?? null,
       "1970-01-01T00:00:00Z",
-      pageLimit,
+      Math.min(pageLimit, opts.smaller?.[p.table] ?? pageLimit),
     );
     out.push({ table: p.table, ...page });
     total += page.rows.length;
-    if (page.has_more || total >= 2000) {
+    if (page.has_more || total >= PULL_MANY_ROWS) {
       next = asked[i + 1]?.table ?? null;
       break;
     }
   }
-  return { ok: true, pages: out, next };
+  return { pages: out, next };
 }

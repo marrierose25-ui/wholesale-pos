@@ -151,6 +151,35 @@ void main() {
     expect(queued, isNot(contains('mine')));
   });
 
+  test('a backup saved in a browser gives the same', () async {
+    List<Map<String, Object?>> rows(String table) =>
+        (file[table] as List).cast();
+    final added = await add({
+      'kind': 'cloud',
+      'format': 1,
+      'tables': {
+        ...file,
+        'stores': [
+          for (final r in rows('stores'))
+            {...r, 'pos_direct_deduction': true, 'auto_picklist': false},
+        ],
+        'bulk_customers': [
+          for (final r in rows('bulk_customers'))
+            {'pos_customer_id': r['customer_id'], 'city_id': r['city_id']},
+        ],
+      },
+    });
+    expect(added, (items: 2, customers: 2));
+    final store = (await db.query('stores', where: "name = 'Main Store'"))
+        .single;
+    expect(store['pos_direct_deduction'], 1);
+    expect(store['auto_picklist'], 0);
+    expect(
+      [for (final b in await backend.bulkOrders.listBulkCustomers()) b.customer.id],
+      unorderedEquals(['own', 'c-1']),
+    );
+  });
+
   test('the same file again adds nothing', () async {
     await add();
     await db.delete('sync_outbox');
@@ -162,6 +191,8 @@ void main() {
     for (final bad in [
       'hello',
       {'version': LocalDatabase.schemaVersion},
+      {'kind': 'cloud', 'format': 1, 'tables': <String, Object?>{}},
+      {'kind': 'cloud', 'format': 2, 'tables': file},
       {...file, 'version': LocalDatabase.schemaVersion + 1},
     ]) {
       await expectLater(add(bad), throwsException);

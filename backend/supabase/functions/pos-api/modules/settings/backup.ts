@@ -1,69 +1,66 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json } from "../../shared/helpers.ts";
-import { pullPages } from "../../../_shared/pull_pages.ts";
+import { audit, json } from "../../shared/helpers.ts";
+import {
+  isValidCursor,
+  pagesError,
+  pgrstQuote,
+  pullPages,
+} from "../../../_shared/pull_pages.ts";
 
+// The backup a browser saves. All three are OWNER_ONLY.
+
+/// Body and answer like `pull_many` of `sync`, without any password.
 export async function backupPull(db: any, ctx: Ctx, body: any) {
-  const pages = Array.isArray(body?.pages) ? body.pages : [];
-  const limit = body?.limit;
-  const result = await pullPages(db, {
+  const pages: any[] = Array.isArray(body.pages) ? body.pages : [];
+  const wrong = pagesError(pages);
+  if (wrong) return json({ ok: false, error: wrong }, 400);
+  const answer = await pullPages(db, {
     customerId: ctx.customerId,
     pages,
-    limit,
+    limit: body.limit,
     owner: true,
+    // Their photos are big.
+    smaller: { product_images: 50, cash_movements: 50 },
   });
-  // Remove pw_salt/pw_hash from users rows.
-  for (const p of result.pages) {
-    if (p.table === "users") {
-      for (const r of p.rows ?? []) {
-        delete r.pw_salt;
-        delete r.pw_hash;
-      }
-    }
-    // product_images and cash_movements at most 50 rows a page
-    if (p.table === "product_images" || p.table === "cash_movements") {
-      if (Array.isArray(p.rows) && p.rows.length > 50) {
-        p.rows = p.rows.slice(0, 50);
-        p.has_more = true;
-      }
-    } else {
-      if (Array.isArray(p.rows) && p.rows.length > 1000) {
-        p.rows = p.rows.slice(0, 1000);
-        p.has_more = true;
-      }
-    }
+  for (const page of answer.pages) {
+    if (page.table !== "users") continue;
+    page.rows = page.rows.map((
+      { pw_salt: _salt, pw_hash: _hash, ...row }: any,
+    ) => row);
   }
-  return json(result);
+  return json({ ok: true, ...answer });
 }
 
+/// 1000 rows of the audit log after `{created_at, id}`, oldest first.
 export async function backupAuditLogs(db: any, ctx: Ctx, body: any) {
-  const after = body?.after ?? null;
-  let q = db
-    .from("pos_audit_logs")
-    .select("*")
-    .eq("customer_id", ctx.customerId)
-    .order("created_at", { ascending: true })
-    .order("id", { ascending: true })
-    .limit(1000);
-  if (after && after.created_at) {
-    // keyset: created_at > after.created_at OR (created_at == and id >)
+  const after = body.after;
+  let q = db.from("pos_audit_logs")
+    .select("id, user_id, action, details, created_at")
+    .eq("customer_id", ctx.customerId);
+  if (after != null) {
+    if (!isValidCursor({ received_at: after.created_at, id: after.id })) {
+      return json({ ok: false, error: "Invalid cursor." }, 400);
+    }
+    const at = pgrstQuote(String(after.created_at));
     q = q.or(
-      `created_at.gt.${after.created_at},and(created_at.eq.${after.created_at},id.gt.${after.id})`,
+      `created_at.gt.${at},and(created_at.eq.${at},id.gt.${
+        pgrstQuote(after.id)
+      })`,
     );
   }
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
+  const { data, error } = await q.order("created_at", { ascending: true })
+    .order("id", { ascending: true }).limit(1000);
+  if (error) throw new Error(`backup audit log: ${error.message}`);
   return json({ ok: true, rows: data ?? [] });
 }
 
-export async function backupDone(db: any, ctx: Ctx, _body: any) {
-  // write audit row BACKUP_EXPORTED
-  const now = new Date().toISOString();
-  await db.from("pos_audit_logs").insert({
-    customer_id: ctx.customerId,
-    user_id: ctx.userId,
-    action: "BACKUP_EXPORTED",
-    details: "Backup saved in a browser",
-    created_at: now,
-  });
+export async function backupDone(db: any, ctx: Ctx) {
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "BACKUP_EXPORTED",
+    "Backup saved in a browser",
+  );
   return json({ ok: true });
 }

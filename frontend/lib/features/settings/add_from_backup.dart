@@ -49,20 +49,17 @@ Future<({int items, int customers})> _add(
       raw = await gunzip(bytes);
     }
     final data = jsonDecode(utf8.decode(raw)) as Map;
-    final kind = data['kind'];
-    isCloud = kind == 'cloud';
-    if (kind == 'cloud') {
-      final format = data['format'];
-      if (format != 1) throw const FormatException();
+    isCloud = data['kind'] == 'cloud';
+    if (isCloud) {
+      if (data['format'] != 1) throw const FormatException();
     } else {
+      // An older file has every table this reads.
       final version = data['version'] as int;
       if (version < 1 || version > schemaVersion) throw const FormatException();
     }
-    final tables = (kind == 'cloud')
-        ? (data['tables'] as Map? ?? const {})
-        : data;
+    final tables = isCloud ? data['tables'] as Map : data;
     table = (name) => [
-      for (final row in (tables[name] as List? ?? const []))
+      for (final row in tables[name] as List)
         if ((row as Map)['deleted_at'] == null) row.cast<String, dynamic>(),
     ];
     for (final name in const [
@@ -103,10 +100,11 @@ Future<({int items, int customers})> _add(
       await inventory.createStore(name);
       id = (await find())!;
       final flags = inventory as StorePosConfigurationRepository;
-      if (isCloud ? row['pos_direct_deduction'] == true : row['pos_direct_deduction'] == 1) {
+      final on = isCloud ? true : 1;
+      if (row['pos_direct_deduction'] == on) {
         await flags.setStorePosDirectDeductionAsOwner(id, true, userId: userId);
       }
-      if (isCloud ? row['auto_picklist'] == true : row['auto_picklist'] == 1) {
+      if (row['auto_picklist'] == on) {
         await flags.setStoreAutoPicklistAsOwner(id, true, userId: userId);
       }
     }

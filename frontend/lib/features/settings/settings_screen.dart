@@ -64,7 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     if (widget.backend.supportsLocalDataOps) {
-      // ONE sqflite round-trip for both values â two initState queries
+      // ONE sqflite round-trip for both values — two initState queries
       // serialize on the ffi isolate and the second leaks a pending timer
       // during widget-test teardown.
       _loadBootstrap();
@@ -72,7 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _loadRememberPreference();
     }
     // The NativeBackend path already loaded pending status inside
-    // settingsBootstrap â a second initState query would leak an ffi timer.
+    // settingsBootstrap — a second initState query would leak an ffi timer.
   }
 
   Future<void> _loadBootstrap() async {
@@ -88,11 +88,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Persistent owner recovery entry point. Loads the durable
   /// pending-transition count (and corruption state) so the owner can retry
-  /// authorization any time â after restart, deferral, or a missing cloud
+  /// authorization any time — after restart, deferral, or a missing cloud
   /// target that has since synced.
   Future<void> _refreshPendingOwnerActions() async {
     if (!_isOwner ||
-        !_supportsLocalDataOps ||
         !_supportsLocalDataOps) {
       return;
     }
@@ -106,7 +105,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       });
     } catch (_) {
       // The database can be closed while this refresh is in flight during
-      // widget teardown â a missing count is harmless, never crash the UI.
+      // widget teardown — a missing count is harmless, never crash the UI.
     }
   }
 
@@ -270,9 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final added = await addFromBackup(
         widget.backend,
         await file.readAsBytes(),
-        schemaVersion: (widget.backend as LocalDataOpsProvider)
-            .localDataOps
-            .schemaVersion,
+        schemaVersion: kLocalSchemaVersion,
         userId: widget.currentUser.id,
       );
       if (!mounted) return;
@@ -280,7 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context,
         ok: true,
         title: 'Added',
-        detail: '${added.items} items Â· ${added.customers} customers',
+        detail: '${added.items} items · ${added.customers} customers',
       );
     } catch (e) {
       if (!mounted) return;
@@ -445,7 +442,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ok: true,
         title: 'Device activated',
         detail: applied > 0
-            ? 'This device is activated Â· $applied record(s) downloaded from your other devices.'
+            ? 'This device is activated · $applied record(s) downloaded from your other devices.'
             : 'This device is activated for cloud sync.',
       );
     } finally {
@@ -454,8 +451,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   /// Operator surface for quarantined sync records: the cloud
-  /// permanently refused these rows, so they are kept â payload, identity,
-  /// error and timestamps intact â until the operator retries or discards
+  /// permanently refused these rows, so they are kept — payload, identity,
+  /// error and timestamps intact — until the operator retries or discards
   /// each one deliberately. Nothing here ever deletes automatically.
   Future<void> _reviewQuarantined() async {
     final service = widget.syncRuntime?.service;
@@ -527,7 +524,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Rejected sync records'),
               subtitle: Text(
                 '$quarantined record${quarantined == 1 ? '' : 's'} the cloud '
-                'refused permanently. They are kept safely on this device â '
+                'refused permanently. They are kept safely on this device — '
                 'review, retry, or discard them here.',
               ),
               isThreeLine: true,
@@ -777,7 +774,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Pending Owner Approvals'),
                 subtitle: Text(
                   _pendingStoreCorrupt
-                      ? 'Recovery record needs attention â '
+                      ? 'Recovery record needs attention — '
                             'raw data preserved.'
                       : _pendingOwnerActions > 0
                       ? '$_pendingOwnerActions offline void'
@@ -785,7 +782,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             'waiting for cloud authorization.'
                       : _pendingOwnerActions == 0
                       ? 'No pending owner actions.'
-                      : 'Checkingâ¦',
+                      : 'Checking…',
                 ),
                 trailing: _isReconcilingOwnerActions
                     ? const SizedBox(
@@ -819,6 +816,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const Divider(height: 1, indent: 56),
               ],
+              if (_supportsLocalDataOps) ...[
               ListTile(
                 leading: Icon(
                   CupertinoIcons.square_arrow_down,
@@ -838,7 +836,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : const Icon(CupertinoIcons.chevron_right),
                 onTap: _isExporting ? null : _exportData,
               ),
-              const Divider(height: 1, indent: 56),
+                const Divider(height: 1, indent: 56),
+              ],
               ListTile(
                 key: const Key('settings_add_from_file'),
                 leading: Icon(
@@ -897,7 +896,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.only(top: 18),
                   child: Center(
                     child: Text(
-                      'Wholesale POS â¢ Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}',
+                      'Wholesale POS • Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}',
                       style: TextStyle(color: AppTheme.muted, fontSize: 12),
                     ),
                   ),
@@ -957,7 +956,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 /// Asks for the shop's activation code. The value is returned to the caller,
-/// which redeems it â a code is a credential, so nothing is logged or shown
+/// which redeems it — a code is a credential, so nothing is logged or shown
 /// again once the device is activated.
 class _ActivationCodeDialog extends StatefulWidget {
   const _ActivationCodeDialog();
@@ -1217,7 +1216,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
     if (!report.supported) {
       message =
           'This build cannot ask the cloud to re-check refused records. '
-          'The record stays quarantined â keep it for review or discard it.';
+          'The record stays quarantined — keep it for review or discard it.';
     } else if (report.applied > 0) {
       message = 'The cloud accepted the record.';
     } else if (report.requeued > 0) {
@@ -1227,7 +1226,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
           'The cloud has no staged copy of this record, so it stays '
           'quarantined. The owner can discard it.';
     } else {
-      message = 'The cloud refused it again â see the reason below.';
+      message = 'The cloud refused it again — see the reason below.';
     }
     await showResult(
       context,
@@ -1297,7 +1296,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
                       CupertinoIcons.exclamationmark_triangle,
                       color: AppDesign.warning,
                     ),
-                    title: Text('${e.entityType} Â· ${e.entityId}'),
+                    title: Text('${e.entityType} · ${e.entityId}'),
                     subtitle: Text(
                       '${e.lastError ?? 'rejected by server'}\n'
                       'queued ${e.createdAt.toLocal().toString().substring(0, 16)}',

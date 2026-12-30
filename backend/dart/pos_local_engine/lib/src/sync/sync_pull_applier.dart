@@ -5296,7 +5296,7 @@ class CloudSyncPuller {
       // re-read and applied then.
       final skipCursor = orphanRow == null
           ? null
-          : _cursorForRow(table, orphanRow);
+          : cursorForRow(table, orphanRow);
       if (skipCursor != null) await _writeCursor(table, skipCursor);
       await _clearOrphanStrikes(table);
       // ignore: avoid_print -- pos_local_engine has no logger; this is the
@@ -5310,7 +5310,7 @@ class CloudSyncPuller {
     // Save the cursor of the last applied row. Index 0 means nothing on the
     // page was applicable — keep the stored cursor so the whole page retries.
     if (stop.index > 0) {
-      final lastCursor = _cursorForRow(table, rows[stop.index - 1]);
+      final lastCursor = cursorForRow(table, rows[stop.index - 1]);
       if (lastCursor != null) await _writeCursor(table, lastCursor);
     }
     return true;
@@ -5325,7 +5325,7 @@ class CloudSyncPuller {
   /// Cloud tables whose pull cursor is not `{received_at, id}`: the two
   /// multi-key tables mirror the server's PULL_TABLES `keys`, and
   /// stock_movements keeps its `{seq}` cloud_seq cursor.
-  static Map<String, dynamic>? _cursorForRow(
+  static Map<String, dynamic>? cursorForRow(
     String table,
     Map<String, dynamic> row,
   ) {

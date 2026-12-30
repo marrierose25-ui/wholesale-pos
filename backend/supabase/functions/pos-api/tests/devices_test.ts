@@ -314,6 +314,29 @@ Deno.test("deactivate_device: owner session without license stops a device", asy
   assert(reg && reg.revoked_at != null, "owner without license stops device");
 });
 
+Deno.test("deactivate_device and the backup: a cashier gets 403, nothing changes", async () => {
+  resetMockRateLimits();
+  const db = seedDb();
+  for (
+    const action of [
+      "deactivate_device",
+      "backup_pull",
+      "backup_audit_logs",
+      "backup_done",
+    ]
+  ) {
+    const res = await authed(db, action, {
+      registration_id: "reg-other",
+      pages: [{ table: "users" }],
+    }, { userId: CASHIER_ID, role: "CASHIER" });
+    assertEquals(res.status, 403, action);
+  }
+  const reg = db.table("device_registrations").find((r) =>
+    r.id === "reg-other"
+  );
+  assertEquals(reg?.revoked_at ?? null, null);
+});
+
 Deno.test("deactivate_device: forged license signature rejected", async () => {
   resetMockRateLimits();
   const db = seedDb();

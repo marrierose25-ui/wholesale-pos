@@ -3,20 +3,12 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+/// The Response reads while the blob is written, so a big file can't wait on itself.
 Future<List<int>> gunzip(List<int> bytes) async {
-  final stream = web.DecompressionStream('gzip');
-  final writer = stream.writable.getWriter();
-  await writer.write(Uint8List.fromList(bytes).toJS).toDart;
-  await writer.close().toDart;
-  final reader = stream.readable.getReader() as web.ReadableStreamDefaultReader;
-  final chunks = <int>[];
-  while (true) {
-    final result = await reader.read().toDart;
-    if (result.done) break;
-    final value = result.value;
-    if (value != null) {
-      chunks.addAll((value as JSUint8Array).toDart);
-    }
-  }
-  return chunks;
+  final zipped = web.Blob([Uint8List.fromList(bytes).toJS].toJS);
+  final stream = zipped.stream().pipeThrough(
+    web.DecompressionStream('gzip') as web.ReadableWritablePair,
+  );
+  final buffer = await web.Response(stream).arrayBuffer().toDart;
+  return buffer.toDart.asUint8List();
 }

@@ -156,7 +156,6 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   @override
   final SyncRuntime? syncRuntime;
   @override
-  @override
   final DriveBackup? driveBackup;
 
   NativeBackend({
