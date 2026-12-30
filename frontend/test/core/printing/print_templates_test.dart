@@ -397,7 +397,7 @@ void main() {
     expect(model.isGiveaway, isTrue);
     expect(model.isPaidGiveaway, isTrue);
     expect(model.freeReason, 'home');
-    expect(model.bankName, 'CBE');
+    expect(model.banks, [('CBE', '90 Br')]);
     expect(model.tenders['BANK'], '90 Br');
   });
 

@@ -7,6 +7,7 @@ import '../licensing/device_fingerprint.dart';
 import '../utils/data_exporter.dart';
 import '../utils/data_importer.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import '../repositories/audit_changes.dart';
 
 /// [LocalDataOps] backed by the app's single shared [Database]. All safeguards
 /// live in the underlying statics (pre-restore validation, owner check,
@@ -15,6 +16,27 @@ class SqliteLocalDataOps implements LocalDataOps {
   final Database db;
 
   SqliteLocalDataOps(this.db);
+
+  @override
+  Future<({int items, int customers})> importFromFile(
+    String userId,
+    Future<({int items, int customers})> Function() add,
+  ) async {
+    final ({int items, int customers}) added;
+    AuditChanges.importing = true;
+    try {
+      added = await add();
+    } finally {
+      AuditChanges.importing = false;
+    }
+    await AuditChanges.imported(
+      db,
+      items: added.items,
+      customers: added.customers,
+      userId: userId,
+    );
+    return added;
+  }
 
   @override
   int get schemaVersion => LocalDatabase.schemaVersion;

@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/backend/app_backend.dart';
+import 'settings_screen.dart' show LocalDataOpsProvider;
 
 /// Adds the items, their stores and stock, the customers and the faktur cities
 /// of a backup file to this shop. Unlike a restore it replaces nothing, and
@@ -18,13 +19,36 @@ Future<({int items, int customers})> addFromBackup(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
+}) {
+  Future<({int items, int customers})> add() => _add(
+    backend,
+    bytes,
+    schemaVersion: schemaVersion,
+    userId: userId,
+  );
+  // A till writes one audit row for the whole file.
+  return backend is LocalDataOpsProvider
+      ? (backend as LocalDataOpsProvider).localDataOps.importFromFile(
+          userId,
+          add,
+        )
+      : add();
+}
+
+Future<({int items, int customers})> _add(
+  AppBackend backend,
+  List<int> bytes, {
+  required int schemaVersion,
+  required String userId,
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
   try {
     final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
     final data =
         jsonDecode(utf8.decode(zipped ? gzip.decode(bytes) : bytes)) as Map;
-    if (data['version'] != schemaVersion) throw const FormatException();
+    // An older file has every table this reads.
+    final version = data['version'] as int;
+    if (version < 1 || version > schemaVersion) throw const FormatException();
     table = (name) => [
       for (final row in data[name] as List)
         if ((row as Map)['deleted_at'] == null) row.cast<String, dynamic>(),

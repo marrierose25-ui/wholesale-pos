@@ -4,6 +4,7 @@ import 'package:pos_core/salesman.dart';
 
 import '../../core/feedback/feedback.dart';
 import '../../core/payments/bank_picker.dart';
+import '../../core/payments/money_back.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
@@ -30,9 +31,16 @@ Future<bool> showSalesmanItemDialog(
   required SalesmanBook book,
   required String userId,
   SalesmanItem? item,
+  ProductRepository? products,
 }) => _show(
   context,
-  _ItemDialog(repository: repository, book: book, userId: userId, item: item),
+  _ItemDialog(
+    repository: repository,
+    book: book,
+    userId: userId,
+    item: item,
+    products: products,
+  ),
 );
 
 /// New sale on [item], or edit of [sale].
@@ -70,14 +78,75 @@ Future<bool> showSalesmanAdjustDialog(
   ),
 );
 
-Future<bool> showSalesmanPayDialog(
+String salesmanPaymentWay(SalesmanPayment p) =>
+    p.method == 'CASH' ? 'Cash' : bankLabel(p.bankName);
+
+/// The owner's answer to a payment that waits. True when it was saved.
+Future<bool> decideSalesmanPayment(
+  BuildContext context, {
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required SalesmanPayment payment,
+  required String userId,
+  required bool approve,
+}) async =>
+    await runAction<bool>(
+      context,
+      action: () async {
+        await (approve ? repository.approvePayment : repository.rejectPayment)(
+          payment,
+          userId: userId,
+        );
+        return true;
+      },
+      successTitle: approve ? 'Payment approved' : 'Payment rejected',
+      successDetail: (_) =>
+          '${sale.numberLabel} · ${formatMoney(payment.amountMinorUnits)}',
+      failTitle: approve ? 'Payment not approved' : 'Payment not rejected',
+    ) ==
+    true;
+
+/// The owner's undo of a payment that counts. True when it was saved.
+Future<bool> undoSalesmanPayment(
+  BuildContext context, {
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required SalesmanPayment payment,
+  required String userId,
+}) async =>
+    await runAction<bool>(
+      context,
+      action: () async {
+        await repository.undoPayment(payment, userId: userId);
+        return true;
+      },
+      successTitle: 'Payment undone',
+      successDetail: (_) =>
+          '${sale.numberLabel} · ${formatMoney(payment.amountMinorUnits)}',
+      failTitle: 'Payment not undone',
+    ) ==
+    true;
+
+/// Goods of a given sale that come back. Owner only. True when saved.
+Future<bool> showSalesmanReturnDialog(
   BuildContext context, {
   required SalesmanRepository repository,
   required SalesmanSale sale,
   required String userId,
 }) => _show(
   context,
-  _PayDialog(repository: repository, sale: sale, userId: userId),
+  _ReturnDialog(repository: repository, sale: sale, userId: userId),
+);
+
+Future<bool> showSalesmanPayDialog(
+  BuildContext context, {
+  required bool owner,
+  required SalesmanRepository repository,
+  required SalesmanSale sale,
+  required String userId,
+}) => _show(
+  context,
+  _PayDialog(repository: repository, sale: sale, userId: userId, owner: owner),
 );
 
 Widget _gap() => const SizedBox(height: 12);
@@ -131,11 +200,15 @@ class _ItemDialog extends StatefulWidget {
   final String userId;
   final SalesmanItem? item;
 
+  /// The Inventory, for name suggestions.
+  final ProductRepository? products;
+
   const _ItemDialog({
     required this.repository,
     required this.book,
     required this.userId,
     this.item,
+    this.products,
   });
 
   @override
@@ -157,6 +230,44 @@ class _ItemDialogState extends State<_ItemDialog> {
         ? ''
         : MoneyUtils.milliunitsToString(_old.quantityMilliunits),
   );
+
+  /// Every name already in use here or in Inventory, with its unit.
+  late final Map<String, String> _known = {
+    for (final i in widget.book.items) i.baseName: i.unit,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    if (_old == null) _loadInventory();
+  }
+
+  Future<void> _loadInventory() async {
+    try {
+      final products = await widget.products?.getAllActive() ?? const [];
+      final have = {for (final n in _known.keys) n.toLowerCase()};
+      if (!mounted) return;
+      setState(() {
+        for (final p in products) {
+          if (have.add(p.name.toLowerCase())) _known[p.name] = p.unit;
+        }
+      });
+    } catch (_) {
+      // Only suggestions: the name can still be typed.
+    }
+  }
+
+  /// Names that hold every typed word: "indo 50" finds "Indomie 50g".
+  List<String> get _suggestions {
+    final typed = _name.text.trim().toLowerCase();
+    if (_old != null || typed.isEmpty) return const [];
+    final words = typed.split(RegExp(r'\s+'));
+    if (_known.keys.any((n) => n.toLowerCase() == typed)) return const [];
+    return _known.keys
+        .where((n) => words.every(n.toLowerCase().contains))
+        .take(6)
+        .toList();
+  }
 
   @override
   void dispose() {
@@ -222,6 +333,24 @@ class _ItemDialogState extends State<_ItemDialog> {
             onChanged: changed,
           ),
         ),
+        if (_suggestions.isNotEmpty) ...[
+          _hint('Already in the app:'),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final n in _suggestions)
+                TopBarPill(
+                  label: n,
+                  onTap: () => setState(() {
+                    _name.text = n;
+                    _unit.text = _known[n]!;
+                  }),
+                ),
+            ],
+          ),
+        ],
         if (_savedAs != null) _hint('Saved as $_savedAs'),
         _gap(),
         _pair(
@@ -324,7 +453,7 @@ class _SaleDialogState extends State<_SaleDialog> {
   }
 
   int get _total => SalesmanMath.amount(_milli(_qty), _money(_price));
-  int get _paid => widget.sale?.paid ?? 0;
+  int get _paid => (widget.sale?.paid ?? 0) + (widget.sale?.waiting ?? 0);
 
   String? get _problem {
     if (_milli(_qty) > _left) {
@@ -561,8 +690,10 @@ class _PayDialog extends StatefulWidget {
   final SalesmanRepository repository;
   final SalesmanSale sale;
   final String userId;
+  final bool owner;
 
   const _PayDialog({
+    required this.owner,
     required this.repository,
     required this.sale,
     required this.userId,
@@ -586,7 +717,7 @@ class _PayDialogState extends State<_PayDialog> {
   }
 
   int get _paying => _money(_cash) + _money(_bank);
-  int get _after => widget.sale.remaining - _paying;
+  int get _after => widget.sale.payable - _paying;
 
   Future<void> _save() async {
     final navigator = Navigator.of(context);
@@ -602,9 +733,10 @@ class _PayDialogState extends State<_PayDialog> {
         );
         return true;
       },
-      successTitle: 'Payment saved',
-      successDetail: (_) =>
-          _after == 0 ? 'Paid' : '${formatMoney(_after)} remaining',
+      successTitle: widget.owner ? 'Payment saved' : 'Sent to the owner',
+      successDetail: (_) => !widget.owner
+          ? 'It counts when the owner approves it.'
+          : _after == 0 ? 'Paid' : '${formatMoney(_after)} remaining',
       failTitle: 'Payment not saved',
     );
     if (done == true) navigator.pop(true);
@@ -617,7 +749,13 @@ class _PayDialogState extends State<_PayDialog> {
       title: 'Mark as paid',
       badge: StatusChip(widget.sale.numberLabel, tone: StatusTone.blue),
       body: [
-        SummaryRow('Remaining', formatMoney(widget.sale.remaining), bold: true),
+        SummaryRow('Remaining', formatMoney(widget.sale.payable), bold: true),
+        if (widget.sale.waiting > 0)
+          SummaryRow(
+            'Waiting for the owner',
+            formatMoney(widget.sale.waiting),
+            tone: SummaryTone.amber,
+          ),
         _gap(),
         _pair(
           _labelled(
@@ -651,14 +789,140 @@ class _PayDialogState extends State<_PayDialog> {
               : '${formatMoney(_after)} remaining after this',
           color: _after < 0 ? AppDesign.amountRed : null,
         ),
+        if (!widget.owner) _hint('The owner approves it before it counts.'),
       ],
       actions: _buttons(
         context,
-        label: 'Save payment',
+        label: widget.owner ? 'Save payment' : 'Send to the owner',
         onSave:
             _paying > 0 &&
                 _after >= 0 &&
                 !(_money(_bank) > 0 && _bankChoice.missing)
+            ? _save
+            : null,
+      ),
+    );
+  }
+}
+
+class _ReturnDialog extends StatefulWidget {
+  final SalesmanRepository repository;
+  final SalesmanSale sale;
+  final String userId;
+
+  const _ReturnDialog({
+    required this.repository,
+    required this.sale,
+    required this.userId,
+  });
+
+  @override
+  State<_ReturnDialog> createState() => _ReturnDialogState();
+}
+
+class _ReturnDialogState extends State<_ReturnDialog> {
+  final _qty = TextEditingController();
+  final _reason = TextEditingController();
+  final _way = MoneyBackChoice();
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _reason.dispose();
+    _way.cash.dispose();
+    _way.bank.dispose();
+    super.dispose();
+  }
+
+  int get _qtyMilli => _milli(_qty);
+  int get _back => _qtyMilli > 0 ? widget.sale.refundForReturn(_qtyMilli) : 0;
+
+  String? get _problem {
+    if (_qtyMilli <= 0 || _qtyMilli > widget.sale.returnableMilliunits) {
+      return 'The customer has only '
+          '${formatQty(widget.sale.returnableMilliunits, widget.sale.unit)}.';
+    }
+    if (_reason.text.trim().isEmpty) return 'Write the reason.';
+    return null;
+  }
+
+  Future<void> _save() async {
+    final navigator = Navigator.of(context);
+    final sale = widget.sale;
+    final back = _back;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.returnGoods(
+          sale.id,
+          quantityMilliunits: _qtyMilli,
+          reason: _reason.text.trim(),
+          refund: back > 0 ? _way.way : null,
+          userId: widget.userId,
+        );
+        return true;
+      },
+      successTitle: 'Goods returned',
+      successDetail: (_) =>
+          '${formatQty(_qtyMilli, sale.unit)} of ${sale.numberLabel}',
+      failTitle: 'Return not saved',
+    );
+    if (done == true) navigator.pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    void changed(String _) => setState(() {});
+    final sale = widget.sale;
+    final back = _back;
+    final problem = _problem;
+    return KitDialog(
+      title: 'Return goods',
+      badge: StatusChip(sale.numberLabel, tone: StatusTone.blue),
+      body: [
+        SummaryRow('Still with the customer',
+            formatQty(sale.returnableMilliunits, sale.unit)),
+        _gap(),
+        _labelled(
+          'Quantity (${sale.unit})',
+          KitTextField(
+            fieldKey: const ValueKey('salesman_return_qty'),
+            controller: _qty,
+            numeric: true,
+            hint: '0',
+            onChanged: changed,
+          ),
+        ),
+        _gap(),
+        _labelled(
+          'Reason',
+          KitTextField(
+            fieldKey: const ValueKey('salesman_return_reason'),
+            controller: _reason,
+            hint: 'Damaged',
+            onChanged: changed,
+          ),
+        ),
+        if (back > 0) ...[
+          const KitDivider(),
+          SummaryRow('Money back', formatMoney(back), bold: true),
+          const SizedBox(height: 6),
+          MoneyBackPicker(
+            choice: _way,
+            total: back,
+            onChanged: () => setState(() {}),
+          ),
+        ],
+        if (problem != null && _qty.text.isNotEmpty)
+          _hint(problem, color: AppDesign.amountRed),
+      ],
+      actions: _buttons(
+        context,
+        label: 'Return goods',
+        onSave: problem == null &&
+                _qtyMilli > 0 &&
+                _reason.text.trim().isNotEmpty &&
+                (back == 0 || _way.ready(back))
             ? _save
             : null,
       ),

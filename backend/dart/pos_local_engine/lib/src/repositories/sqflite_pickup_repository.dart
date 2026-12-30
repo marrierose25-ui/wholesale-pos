@@ -10,6 +10,9 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'sqflite_sale_repository.dart';
 import 'stock_posting.dart';
+import 'reopen_stores.dart';
+import 'sale_stock_quantity.dart';
+import 'sqflite_shift_repository.dart';
 
 /// SQLite implementation of the collect-later ledger.
 ///
@@ -20,9 +23,10 @@ import 'stock_posting.dart';
 class SqflitePickupRepository implements PickupRepository {
   static const _uuid = Uuid();
   final Database _db;
+  final SqfliteShiftRepository _shifts;
   final StockPosting _posting = StockPosting();
 
-  SqflitePickupRepository(this._db);
+  SqflitePickupRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
   Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
     final rows = await txn.query(
@@ -69,8 +73,11 @@ class SqflitePickupRepository implements PickupRepository {
   ) async {
     final rows = await txn.rawQuery(
       '''
-      SELECT sale_item_id, kind, SUM(quantity_milliunits) AS qty
-      FROM sale_pickups WHERE sale_id = ? GROUP BY sale_item_id, kind
+      SELECT sale_item_id,
+        CASE WHEN kind = 'UNDO_PICKUP' THEN 'PICKUP' ELSE kind END AS kind,
+        SUM(CASE WHEN kind = 'UNDO_PICKUP' THEN -quantity_milliunits ELSE quantity_milliunits END) AS qty
+      FROM sale_pickups WHERE sale_id = ? GROUP BY sale_item_id,
+        CASE WHEN kind = 'UNDO_PICKUP' THEN 'PICKUP' ELSE kind END
       ''',
       [saleId],
     );
@@ -100,7 +107,7 @@ class SqflitePickupRepository implements PickupRepository {
   /// What a list asks for [qty] of a sale line: the sold unit when it is a
   /// whole number of them, otherwise the smallest unit. Half a carton is never
   /// "1 carton". Same rule as the server's `pos_warehouse_ask`.
-  Future<({int qty, String? unit, int total})> _warehouseAsk(
+  Future<({int qty, int scale, String? unit, int total})> _warehouseAsk(
     DatabaseExecutor txn,
     Map<String, Object?> saleItem,
     int qty,
@@ -109,10 +116,16 @@ class SqflitePickupRepository implements PickupRepository {
     final factor = item.unitFactorMilliunits ?? 1000;
     final total =
         (item.unitPriceSnapshotMinorUnits * qty + factor ~/ 2) ~/ factor;
+    final q = WarehouseQuantity.forSale(
+      billedMilliunits: qty,
+      unitFactorMilliunits: 1000,
+      billedUnitAvailable: false,
+    );
     if (qty % factor == 0) {
       final space = item.quantityText.indexOf(' ');
       return (
         qty: qty ~/ factor,
+        scale: 1,
         unit: space < 0 ? null : item.quantityText.substring(space + 1).trim(),
         total: total,
       );
@@ -128,7 +141,8 @@ class SqflitePickupRepository implements PickupRepository {
       products.firstOrNull?['pack_units_json'],
     );
     return (
-      qty: (qty + 999) ~/ 1000,
+      qty: q.qty,
+      scale: q.scale,
       unit: packUnits.lastOrNull?.unit ??
           products.firstOrNull?['unit'] as String?,
       total: total,
@@ -150,7 +164,7 @@ class SqflitePickupRepository implements PickupRepository {
     final rows = await txn.rawQuery(
       '''
       SELECT pi.id, pi.picklist_id, pi.pickup_milliunits, pi.taken_qty,
-             pi.requested_qty, pi.pickup_milliunits
+             pi.requested_qty, pi.qty_scale, pi.pickup_milliunits
                - pi.pickup_milliunits * pi.taken_qty / pi.requested_qty
                AS untaken
       FROM picklist_items pi
@@ -178,10 +192,20 @@ class SqflitePickupRepository implements PickupRepository {
       final given = _int(row['taken_qty']);
       final take = untaken < left ? untaken : left;
       // What was given must stay what it is, so a list that was partly given
-      // gets smaller by whole pieces of it only.
+      // gets smaller by whole pieces of it only. Thousandths hold a part
+      // amount that whole units can't: promote the row to scale 1000 first.
       final sent = _int(row['pickup_milliunits']);
-      final requested = _int(row['requested_qty']);
-      if (given > 0 && take < untaken && take * requested % sent != 0) continue;
+      var requested = _int(row['requested_qty']);
+      var givenStored = given;
+      var scale = _int(row['qty_scale'] ?? 1);
+      if (given > 0 && take < untaken && take * requested % sent != 0) {
+        if (scale == 1) {
+          requested *= 1000;
+          givenStored *= 1000;
+          scale = 1000;
+        }
+        if (take * requested % sent != 0) continue;
+      }
       final remain = sent - take;
       final ask = await _warehouseAsk(txn, saleItem, remain);
       await txn.update(
@@ -189,12 +213,15 @@ class SqflitePickupRepository implements PickupRepository {
         {
           'pickup_milliunits': remain,
           'line_total_minor_units': ask.total,
-          if (given > 0)
+          if (given > 0) ...{
             'requested_qty': take == untaken
-                ? given
-                : requested - take * requested ~/ sent
-          else if (remain > 0) ...{
+                ? givenStored
+                : requested - take * requested ~/ sent,
+            'taken_qty': givenStored,
+            'qty_scale': scale,
+          } else if (remain > 0) ...{
             'requested_qty': ask.qty,
+            'qty_scale': ask.scale,
             'unit': ask.unit,
           } else
             'deleted_at': nowText,
@@ -286,7 +313,7 @@ class SqflitePickupRepository implements PickupRepository {
             SELECT 1 FROM sale_items i WHERE i.sale_id = sales.id
                AND (i.billing_quantity_milliunits
                     * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
-                   > (SELECT COALESCE(SUM(p.quantity_milliunits), 0)
+                   > (SELECT COALESCE(SUM(CASE WHEN p.kind = 'UNDO_PICKUP' THEN -p.quantity_milliunits ELSE p.quantity_milliunits END), 0)
                         FROM sale_pickups p WHERE p.sale_item_id = i.id))"""}",
       whereArgs: [if (done) cutoff.toIso8601String()],
       orderBy: 'created_at DESC',
@@ -358,6 +385,7 @@ class SqflitePickupRepository implements PickupRepository {
         final atWarehouse = waiting <= 0 ? 0 : await _atWarehouseMilliunits(_db, itemId);
         lines.add(WaitingPickupLine(
           saleItemId: itemId,
+          productId: item['product_id'] as String?,
           productName: item['product_name_snapshot'] as String,
           orderedMilliunits: ordered,
           collectedMilliunits: collected,
@@ -444,6 +472,267 @@ class SqflitePickupRepository implements PickupRepository {
           note: row['note'] as String?,
         ),
     ];
+  }
+
+  @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    // One query for the whole range, read by the day of the refund itself.
+    final rows = await _db.rawQuery(
+      '''
+      SELECT sp.id, sp.sale_id, sp.sale_item_id, sp.quantity_milliunits,
+             sp.refund_minor_units, sp.refund_method, sp.bank_name,
+             sp.created_by, sp.created_at, sp.note,
+             s.receipt_number, s.customer_name, s.customer_id,
+             s.created_at AS sale_created_at,
+             u.username AS actor_name,
+             si.product_name_snapshot, si.product_id
+      FROM sale_pickups sp
+      JOIN sales s ON s.id = sp.sale_id
+      LEFT JOIN users u ON u.id = sp.created_by
+      LEFT JOIN sale_items si ON si.id = sp.sale_item_id
+      WHERE sp.kind = 'CANCEL' AND sp.created_at >= ? AND sp.created_at < ?
+      ORDER BY sp.created_at DESC, sp.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String()],
+    );
+    final groups = <String, List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      final key = '${row['sale_id']}|${row['created_at']}|${row['created_by']}';
+      groups.putIfAbsent(key, () => []).add(row);
+    }
+    final result = <PickupRefund>[];
+    for (final group in groups.values) {
+      final first = group.first;
+      final partAmounts = <String, int>{};
+      final partDetails = <String, (String, String?)>{};
+      final itemAmounts = <String, int>{};
+      final itemQuantities = <String, int>{};
+      final itemDetails = <String, Map<String, Object?>>{};
+      var total = 0;
+      for (final row in group) {
+        final amount = _int(row['refund_minor_units']);
+        total += amount;
+        if (amount > 0) {
+          final method = row['refund_method'] as String? ?? 'CASH';
+          final bank = row['bank_name'] as String?;
+          final key = '$method|${bank ?? ''}';
+          partDetails[key] = (method, bank);
+          partAmounts.update(key, (value) => value + amount, ifAbsent: () => amount);
+        }
+        final qty = _int(row['quantity_milliunits']);
+        final itemId = row['sale_item_id'] as String;
+        itemQuantities.update(itemId, (value) => value + qty, ifAbsent: () => qty);
+        itemAmounts.update(itemId, (value) => value + amount, ifAbsent: () => amount);
+        itemDetails[itemId] = row;
+      }
+      final parts = partAmounts.entries.map((entry) {
+        final detail = partDetails[entry.key]!;
+        return PickupRefundPart(method: detail.$1, bankName: detail.$2,
+            amountMinorUnits: entry.value);
+      }).toList();
+      final lines = <PickupRefundLine>[];
+      for (final itemId in itemQuantities.keys) {
+        final qty = itemQuantities[itemId]!;
+        if (qty <= 0) continue;
+        final row = itemDetails[itemId]!;
+        final productId = row['product_id'] as String?;
+        lines.add(PickupRefundLine(saleItemId: itemId,
+            productName: row['product_name_snapshot'] as String? ?? '',
+            stockUnit: productId == null ? '' : await _stockUnit(productId),
+            quantityMilliunits: qty, amountMinorUnits: itemAmounts[itemId]!));
+      }
+      // One order of the parts for every device: cash, bank, loan.
+      int rank(String m) => m == 'CASH' ? 0 : (m == 'BANK' ? 1 : 2);
+      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)) != 0
+          ? rank(a.method).compareTo(rank(b.method))
+          : (a.bankName ?? '').compareTo(b.bankName ?? ''));
+      final customer = (first['customer_name'] as String?)?.trim();
+      result.add(PickupRefund(
+        id: first['id'] as String,
+        saleId: first['sale_id'] as String,
+        receiptNumber: first['receipt_number'] as String,
+        customerName:
+            (customer == null || customer.isEmpty) ? 'Walk-in customer' : customer,
+        customerId: first['customer_id'] as String?,
+        saleDate: DateTime.parse(first['sale_created_at'] as String),
+        createdAt: DateTime.parse(first['created_at'] as String),
+        createdBy: first['created_by'] as String,
+        actorName: first['actor_name'] as String?,
+        note: first['note'] as String?,
+        refundMinorUnits: total,
+        parts: parts,
+        lines: lines,
+      ));
+    }
+    return result;
+  }
+
+  @override
+  Future<List<PickupRefund>> listFakturRefunds({
+    required DateTime from,
+    required DateTime to,
+    String? orderId,
+  }) async {
+    final cancelRows = await _db.rawQuery(
+      '''
+      SELECT bc.id, bc.order_id, bc.line_id, bc.group_id,
+             bc.quantity_milliunits, bc.was_pickup, bc.refund_method,
+             bc.created_by, bc.created_at,
+             bo.order_no, bo.customer_id, bo.created_by AS order_created_by,
+             u.username AS actor_name,
+             bl.product_name_snapshot, bl.product_id
+      FROM bulk_order_cancels bc
+      JOIN bulk_orders bo ON bo.id = bc.order_id
+      LEFT JOIN bulk_order_lines bl ON bl.id = bc.line_id
+      LEFT JOIN users u ON u.id = bc.created_by
+      WHERE bc.created_at >= ? AND bc.created_at < ?
+        AND (? IS NULL OR bc.order_id = ?)
+      ORDER BY bc.created_at DESC, bc.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String(), orderId, orderId],
+    );
+    final groups = <String, List<Map<String, Object?>>>{};
+    for (final row in cancelRows) {
+      groups.putIfAbsent(row['group_id'] as String, () => []).add(row);
+    }
+    final result = <PickupRefund>[];
+    for (final entry in groups.entries) {
+      final groupId = entry.key;
+      final group = entry.value;
+      final pickupRows = group.where((r) => _int(r['was_pickup']) == 1).toList();
+      if (pickupRows.isEmpty) continue;
+      final first = pickupRows.first;
+      final payRows = await _db.rawQuery(
+        '''
+        SELECT method, bank_name, amount_minor_units, created_at, created_by
+        FROM bulk_order_payments
+        WHERE kind = 'REFUND' AND group_id = ?
+        ''',
+        [groupId],
+      );
+      final partAmounts = <String, int>{};
+      final partDetails = <String, (String, String?)>{};
+      var total = 0;
+      for (final pay in payRows) {
+        final amount = _int(pay['amount_minor_units']);
+        if (amount <= 0) continue;
+        total += amount;
+        final method = pay['method'] as String? ?? 'CASH';
+        final bank = pay['bank_name'] as String?;
+        final key = '$method|${bank ?? ''}';
+        partDetails[key] = (method, bank);
+        partAmounts.update(key, (value) => value + amount, ifAbsent: () => amount);
+      }
+      final parts = partAmounts.entries.map((e) {
+        final detail = partDetails[e.key]!;
+        return PickupRefundPart(
+            method: detail.$1, bankName: detail.$2, amountMinorUnits: e.value);
+      }).toList();
+      int rank(String m) => m == 'CASH' ? 0 : (m == 'BANK' ? 1 : 2);
+      parts.sort((a, b) => rank(a.method).compareTo(rank(b.method)) != 0
+          ? rank(a.method).compareTo(rank(b.method))
+          : (a.bankName ?? '').compareTo(b.bankName ?? ''));
+      pickupRows.sort((a, b) => (a['line_id'] as String).compareTo(b['line_id'] as String));
+      final lines = <PickupRefundLine>[];
+      for (final row in pickupRows) {
+        final productId = row['product_id'] as String?;
+        lines.add(PickupRefundLine(
+          saleItemId: row['line_id'] as String,
+          productName: row['product_name_snapshot'] as String? ?? '',
+          stockUnit: productId == null ? '' : await _stockUnit(productId),
+          quantityMilliunits: _int(row['quantity_milliunits']),
+          amountMinorUnits: 0,
+        ));
+      }
+      final chosen = (first['refund_method'] as String?) ?? '';
+      final note = total > 0
+          ? null
+          : (chosen == 'REST' ? 'Taken off the unpaid rest' : 'No money back');
+      final no = (first['order_no'] as num?)?.toInt();
+      final receipt = no != null ? 'F-${no.toString().padLeft(5, '0')}' : '';
+      final customer = await _fakturCustomerName(first['customer_id'] as String?);
+      result.add(PickupRefund(
+        id: 'faktur:$groupId',
+        saleId: first['order_id'] as String,
+        receiptNumber: receipt,
+        customerName: customer,
+        customerId: first['customer_id'] as String?,
+        saleDate: DateTime.parse(first['created_at'] as String),
+        createdAt: DateTime.parse(first['created_at'] as String),
+        createdBy: first['created_by'] as String,
+        actorName: first['actor_name'] as String?,
+        note: note,
+        refundMinorUnits: total,
+        parts: parts,
+        lines: lines,
+        isFaktur: true,
+      ));
+    }
+    // Old REFUND payments without a group_id, on a faktur with a LATER take.
+    final oldRows = await _db.rawQuery(
+      '''
+      SELECT bp.id, bp.order_id, bp.method, bp.bank_name,
+             bp.amount_minor_units, bp.created_by, bp.created_at,
+             bo.order_no, bo.customer_id, u.username AS actor_name
+      FROM bulk_order_payments bp
+      JOIN bulk_orders bo ON bo.id = bp.order_id
+      LEFT JOIN users u ON u.id = bp.created_by
+      WHERE bp.kind = 'REFUND' AND (bp.group_id IS NULL OR bp.group_id = '')
+        AND bp.created_at >= ? AND bp.created_at < ?
+        AND (? IS NULL OR bp.order_id = ?)
+        AND EXISTS (
+          SELECT 1 FROM bulk_order_takes t
+          JOIN bulk_order_lines l ON l.id = t.line_id
+          WHERE t.order_id = bp.order_id AND t.kind = 'LATER'
+        )
+      ORDER BY bp.created_at DESC, bp.id DESC
+      ''',
+      [from.toIso8601String(), to.toIso8601String(), orderId, orderId],
+    );
+    for (final row in oldRows) {
+      final amount = _int(row['amount_minor_units']);
+      if (amount <= 0) continue;
+      final method = row['method'] as String? ?? 'CASH';
+      final bank = row['bank_name'] as String?;
+      final no = (row['order_no'] as num?)?.toInt();
+      final receipt = no != null ? 'F-${no.toString().padLeft(5, '0')}' : '';
+      final customer = await _fakturCustomerName(row['customer_id'] as String?);
+      result.add(PickupRefund(
+        id: 'faktur-old:${row['id']}',
+        saleId: row['order_id'] as String,
+        receiptNumber: receipt,
+        customerName: customer,
+        customerId: row['customer_id'] as String?,
+        saleDate: DateTime.parse(row['created_at'] as String),
+        createdAt: DateTime.parse(row['created_at'] as String),
+        createdBy: row['created_by'] as String,
+        actorName: row['actor_name'] as String?,
+        note: 'Items were not recorded then',
+        refundMinorUnits: amount,
+        parts: [PickupRefundPart(method: method, bankName: bank, amountMinorUnits: amount)],
+        isFaktur: true,
+      ));
+    }
+    result.sort((a, b) => b.createdAt.compareTo(a.createdAt) != 0
+        ? b.createdAt.compareTo(a.createdAt)
+        : b.id.compareTo(a.id));
+    return result;
+  }
+
+  Future<String> _fakturCustomerName(String? customerId) async {
+    if (customerId == null) return 'Walk-in customer';
+    final rows = await _db.query(
+      'pos_customers',
+      columns: ['name'],
+      where: 'id = ?',
+      whereArgs: [customerId],
+      limit: 1,
+    );
+    final name = rows.isEmpty ? '' : (rows.first['name'] as String? ?? '');
+    return name.trim().isEmpty ? customerId : name.trim();
   }
 
   /// [firstId] and [lines] tell the cloud which cancellations belong together:
@@ -601,6 +890,7 @@ class SqflitePickupRepository implements PickupRepository {
     );
     if (saleRows.isEmpty) throw Exception('Waiting sale not found.');
     final sale = saleRows.first;
+    await reopenStoresOfSale(txn, saleId, userId);
     final items = await txn.query(
       'sale_items',
       where: 'sale_id = ?',
@@ -815,18 +1105,23 @@ class SqflitePickupRepository implements PickupRepository {
       final storeId = storeByItem[itemId];
       if (storeId == null) continue;
       final productId = item['product_id'] as String;
+      final storedFactor = (item['unit_factor_milliunits'] as num?)?.toInt() ?? 1000;
+      final currentFactor = await currentSaleUnitFactor(txn, item);
+      final stockQty = CostMath.stockQty(qty, storedFactor, currentFactor);
+      if (stockQty <= 0) continue;
+      final cost = (item['unit_cost_mm'] as num?)?.toInt();
       final stock = await _posting.stockRow(txn, storeId, productId);
       await _posting.applyBalanceDelta(
         txn,
         stock: stock,
-        deltaMilliunits: qty,
+        deltaMilliunits: stockQty,
         kind: 'ADJUSTMENT_IN',
-        quantityMilliunits: qty,
+        quantityMilliunits: stockQty,
         operationId: operationId,
         seq: ++seq,
         userId: userId,
         occurredAt: now,
-        inboundUnitCostMm: (item['unit_cost_mm'] as num?)?.toInt(),
+        inboundUnitCostMm: cost == null ? null : CostMath.scaleByRatio(cost, storedFactor, currentFactor),
       );
     }
 
@@ -853,7 +1148,7 @@ class SqflitePickupRepository implements PickupRepository {
     String? bankName,
     required String userId,
   }) =>
-      _db.transaction((txn) => _cancelInTransaction(
+      _db.transaction((txn) => _shifts.keepDrawer(txn, () => _cancelInTransaction(
         txn,
         saleId: saleId,
         cancelMilliunits: cancelMilliunits,
@@ -861,7 +1156,7 @@ class SqflitePickupRepository implements PickupRepository {
         refundCashMinor: refundCashMinor,
         bankName: bankName,
         userId: userId,
-      ));
+      )));
 
   @override
   Future<SwapResult> swap({
@@ -875,43 +1170,45 @@ class SqflitePickupRepository implements PickupRepository {
       throw Exception('A swap replacement must be collect-later.');
     }
     return _db.transaction((txn) async {
-      final old = await txn.query(
-        'sales',
-        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
-        whereArgs: [saleId],
-        limit: 1,
-      );
-      if (old.isEmpty) throw Exception('Waiting sale not found.');
-      if (newSale.customerId != old.first['customer_id'] ||
-          (newSale.customerName ?? '') !=
-              (old.first['customer_name'] as String? ?? '')) {
-        throw Exception('A swap must keep the same customer.');
-      }
-      final shift = await _openShift(txn);
-      if (newSale.shiftId != shift['id']) {
-        throw Exception('A swap replacement uses the caller’s open shift.');
-      }
-      final refund = await _cancelInTransaction(
-        txn,
-        saleId: saleId,
-        cancelMilliunits: cancelMilliunits,
-        refundMethod: 'CASH',
-        userId: userId,
-        note: 'SWAP:${newSale.receiptNumber}',
-      );
-      await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
-      await _posting.audit(
-        txn,
-        userId,
-        'PICKUP_SWAP',
-        'Swapped ${old.first['receipt_number']} -> '
-        '${newSale.receiptNumber}, refund ${MoneyUtils.formatBr(refund)}.',
-      );
-      return SwapResult(
-        refundMinor: refund,
-        newSaleId: newSale.id,
-        newReceiptNumber: newSale.receiptNumber,
-      );
+      return _shifts.keepDrawer(txn, () async {
+        final old = await txn.query(
+          'sales',
+          where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+          whereArgs: [saleId],
+          limit: 1,
+        );
+        if (old.isEmpty) throw Exception('Waiting sale not found.');
+        if (newSale.customerId != old.first['customer_id'] ||
+            (newSale.customerName ?? '') !=
+                (old.first['customer_name'] as String? ?? '')) {
+          throw Exception('A swap must keep the same customer.');
+        }
+        final shift = await _openShift(txn);
+        if (newSale.shiftId != shift['id']) {
+          throw Exception('A swap replacement uses the caller’s open shift.');
+        }
+        final refund = await _cancelInTransaction(
+          txn,
+          saleId: saleId,
+          cancelMilliunits: cancelMilliunits,
+          refundMethod: 'CASH',
+          userId: userId,
+          note: 'SWAP:${newSale.receiptNumber}',
+        );
+        await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
+        await _posting.audit(
+          txn,
+          userId,
+          'PICKUP_SWAP',
+          'Swapped ${old.first['receipt_number']} -> '
+          '${newSale.receiptNumber}, refund ${MoneyUtils.formatBr(refund)}.',
+        );
+        return SwapResult(
+          refundMinor: refund,
+          newSaleId: newSale.id,
+          newReceiptNumber: newSale.receiptNumber,
+        );
+      });
     });
   }
 
@@ -1005,6 +1302,7 @@ class SqflitePickupRepository implements PickupRepository {
           'sale_item_id': entry.key,
           'product_name': item['product_name_snapshot'] as String,
           'requested_qty': ask.qty,
+          'qty_scale': ask.scale,
           'taken_qty': 0,
           'unit': ask.unit,
           'unit_price_minor_units': item['unit_price_snapshot_minor_units'],
@@ -1055,6 +1353,92 @@ class SqflitePickupRepository implements PickupRepository {
           )).single,
         );
       }
+    });
+  }
+
+  @override
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  }) async {
+    if (quantityMilliunits <= 0) {
+      throw Exception('Enter a quantity above zero.');
+    }
+    await _db.transaction((txn) async {
+      await requireOwner(txn, userId);
+      final saleRows = await txn.query(
+        'sales',
+        columns: ['status', 'customer_name'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (saleRows.isEmpty) {
+        throw Exception('Sale not found.');
+      }
+      final itemRows = await txn.query(
+        'sale_items',
+        columns: ['product_name_snapshot'],
+        where: 'id = ? AND sale_id = ?',
+        whereArgs: [saleItemId, saleId],
+      );
+      if (itemRows.isEmpty) throw Exception('Sale line not found.');
+      if (saleRows.first['status'] == 'VOIDED') {
+        throw Exception('This sale is voided.');
+      }
+      final pickedRows = await txn.rawQuery(
+        "SELECT COALESCE(SUM(CASE kind WHEN 'PICKUP' THEN quantity_milliunits WHEN 'UNDO_PICKUP' THEN -quantity_milliunits ELSE 0 END), 0) AS qty "
+        'FROM sale_pickups WHERE sale_item_id = ?',
+        [saleItemId],
+      );
+      final picked = _int(pickedRows.first['qty']);
+      final whRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(pickup_milliunits * taken_qty / requested_qty), 0) AS qty '
+        'FROM picklist_items WHERE sale_item_id = ? AND deleted_at IS NULL AND pickup_milliunits > 0 AND requested_qty > 0',
+        [saleItemId],
+      );
+      final whGiven = _int(whRows.first['qty']);
+      final hand = picked > whGiven ? picked - whGiven : 0;
+      if (quantityMilliunits > hand) {
+        if (whGiven > 0) {
+          throw Exception(
+            '${MoneyUtils.milliunitsToString(whGiven)} were given from the Warehouse list. Undo them there.',
+          );
+        }
+        throw Exception(
+          'Only ${MoneyUtils.milliunitsToString(hand)} can be undone.',
+        );
+      }
+      final id = const Uuid().v4();
+      final nowText = DateTime.now().toIso8601String();
+      final row = <String, Object?>{
+        'id': id,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'kind': 'UNDO_PICKUP',
+        'quantity_milliunits': quantityMilliunits,
+        'refund_minor_units': 0,
+        'refund_method': null,
+        'bank_name': null,
+        'shift_id': null,
+        'created_by': userId,
+        'created_at': nowText,
+        'note': null,
+      };
+      await txn.insert('sale_pickups', row);
+      await _enqueuePickup(txn, id, userId);
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'user_id': userId,
+        'action': 'PICKUP_UNDONE',
+        'details':
+            'Undid handing over ${MoneyUtils.milliunitsToString(quantityMilliunits)} of '
+            '${itemRows.single['product_name_snapshot']} to '
+            '${saleRows.first['customer_name'] ?? 'the customer'}.',
+        'created_at': nowText,
+      });
     });
   }
 }

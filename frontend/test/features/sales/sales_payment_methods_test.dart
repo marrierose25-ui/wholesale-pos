@@ -132,18 +132,15 @@ void main() {
     await tester.tap(find.text('Sugar').last);
     await pumpFrames(tester, 5);
     await tester.enterText(
-      find.descendant(
-        of: find.byType(QtyStepper),
-        matching: find.byType(TextField),
-      ),
+      find
+          .descendant(
+            of: find.byWidgetPredicate((w) => w is QtyStepper || w is PhoneLine),
+            matching: find.byType(TextField),
+          )
+          .first,
       '2',
     );
     await tester.pump();
-    // Phone redesign (Dec 2026): the picked line is filled in a sheet.
-    if (find.text('Done').evaluate().isNotEmpty) {
-      await tester.tap(find.text('Done'));
-      await pumpFrames(tester, 10);
-    }
     // Pick Walk-in customer so the form is complete (no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
@@ -381,6 +378,102 @@ void main() {
       expect(await edited('CBE'), 'CBE');
     });
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a sale goes into two banks and an edit keeps both', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+    await tester.runAsync(() async {
+      Future<void> choose(String field, String bank) async {
+        await tester.ensureVisible(find.byKey(Key(field)));
+        await tester.tap(find.byKey(Key(field)));
+        await pumpFrames(tester);
+        await tester.tap(find.text(bank).last);
+        await pumpFrames(tester);
+      }
+
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openFilledForm(tester);
+      await nextStep(tester);
+      await tester.enterText(find.byKey(const Key('pos_bank')), '600');
+      await pumpFrames(tester, 3);
+      await choose('bank_picker', 'Awash');
+      await tester.ensureVisible(find.byKey(const Key('bank_add')));
+      await tester.tap(find.byKey(const Key('bank_add')));
+      await pumpFrames(tester);
+      await tester.enterText(find.byKey(const Key('bank_amount_1')), '400');
+      await pumpFrames(tester, 3);
+      // Without its bank the second part cannot be saved.
+      final repo = SqfliteSaleRepository(db);
+      await tester.tap(find.text('Complete sale').last);
+      await pumpFrames(tester, 10);
+      expect(await repo.getSales(), isEmpty);
+      await choose('bank_picker_1', 'CBE');
+      await tester.tap(find.text('Complete sale').last);
+      for (var i = 0; i < 60 && (await repo.getSales()).isEmpty; i++) {
+        await pumpFrames(tester, 1);
+      }
+      Future<Map<String?, int>> banks() async => {
+        for (final p in (await repo.getSales()).single.payments)
+          if (p.method == 'BANK') p.bankName: p.amountMinorUnits,
+      };
+      expect(await banks(), {'Awash': 60000, 'CBE': 40000});
+
+      final sale = (await repo.getSales()).single;
+      await repo.editSale(
+        SaleEdit(
+          saleId: sale.id,
+          expectedRevision: sale.editCount,
+          newLines: const [
+            SaleEditLine(
+              productId: 'prod-1',
+              unitIndex: 0,
+              quantityMilliunits: 1000,
+              unitPriceMinorUnits: 90000,
+            ),
+          ],
+          newPayments: const SalePaymentSplit(cash: 0, bank: 90000, loan: 0),
+          kind: 'ITEMS',
+        ),
+        userId: 'u-1',
+      );
+      expect(await banks(), {'Awash': 60000, 'CBE': 30000});
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the second bank box stays while its amount is typed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openFilledForm(tester);
+      await nextStep(tester);
+      await tester.enterText(find.byKey(const Key('pos_bank')), '600');
+      await pumpFrames(tester, 3);
+      await tester.ensureVisible(find.byKey(const Key('bank_add')));
+      await tester.tap(find.byKey(const Key('bank_add')));
+      await pumpFrames(tester);
+      final box = find.byKey(const Key('bank_amount_1'));
+      for (final typed in ['4', '400.', '.', '1.2.3', '4,00', '400 ']) {
+        await tester.enterText(box, typed);
+        await pumpFrames(tester, 2);
+        expect(box, findsOneWidget, reason: 'typed "$typed"');
+      }
+    });
   });
 
   testWidgets('a Loan sale saves with no change and the reason on the line', (

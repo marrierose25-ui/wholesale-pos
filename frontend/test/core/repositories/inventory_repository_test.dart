@@ -100,6 +100,37 @@ void main() {
       expect(rows.single['deleted_at'], isNotNull);
     });
 
+    test('keeps stores with unfinished fakturs, pickups and Warehouse lists', () async {
+      final store = await makeStore('Waiting');
+      await repository.createProductWithStock(product: draft(), storeId: store,
+          onHandMilliunits: 0, reorderMilliunits: 0);
+      final product = (await db.query('products')).single['id'] as String;
+      final now = DateTime.now().toIso8601String();
+      await db.insert('pos_customers', {'id': 'c', 'name': 'Customer', 'created_at': now});
+      await db.insert('bulk_orders', {'id': 'o', 'customer_id': 'c', 'store_id': store,
+        'created_by': 'owner-1', 'created_at': now, 'updated_at': now});
+      await db.insert('bulk_order_lines', {'id': 'l', 'order_id': 'o', 'line_no': 1,
+        'product_id': product, 'product_name_snapshot': 'Berbere', 'unit_factor_milliunits': 1000,
+        'quantity_milliunits': 1000, 'list_price_minor_units': 100,
+        'unit_price_minor_units': 100, 'created_at': now, 'updated_at': now});
+      Future<void> refused(String message) => expectLater(repository.deleteStore(store),
+          throwsA(predicate((e) => '$e'.contains(message))));
+      await refused('1 faktur that is not finished');
+      await db.update('bulk_orders', {'archived_at': now}, where: 'id = ?', whereArgs: ['o']);
+      await db.insert('bulk_order_takes', {'id': 'later', 'order_id': 'o', 'line_id': 'l',
+        'kind': 'LATER', 'quantity_milliunits': 1000, 'created_by': 'owner-1', 'created_at': now});
+      await refused('1 customer still has');
+      await db.insert('bulk_order_takes', {'id': 'take', 'order_id': 'o', 'line_id': 'l',
+        'kind': 'TAKE', 'quantity_milliunits': 1000, 'created_by': 'owner-1', 'created_at': now});
+      await db.insert('picklists', {'id': 'p', 'customer_name': 'Customer', 'created_by': 'owner-1',
+        'created_at': now, 'updated_at': now});
+      await db.insert('picklist_items', {'id': 'pi', 'picklist_id': 'p', 'product_name': 'Berbere',
+        'requested_qty': 1, 'pickup_store_id': store, 'updated_at': now});
+      await refused('A Warehouse list still has goods');
+      await db.update('picklist_items', {'taken_qty': 1}, where: 'id = ?', whereArgs: ['pi']);
+      await repository.deleteStore(store);
+    });
+
     test('refuses to delete a store holding stock', () async {
       final storeId = await makeStore('Stocked');
       await repository.createProductWithStock(

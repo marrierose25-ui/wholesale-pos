@@ -8,6 +8,7 @@ import {
   str,
   strip,
 } from "../../shared/helpers.ts";
+import { logChange, rowOf } from "../../shared/audit_changes.ts";
 
 // POS customer directory. Loan history remains in the sales and repayment tables.
 
@@ -91,10 +92,13 @@ export async function saveCreditCustomer(
     // balance). A client-sent deleted_at is ignored here, and omitting the
     // column keeps an existing row's value on upsert.
   };
+  const before = await rowOf(db, ctx, "pos_customers", id);
   const { error } = await db.from("pos_customers").upsert(values, {
     onConflict: "customer_id,id",
   });
   if (error) throw new Error(error.message);
+  const after = await rowOf(db, ctx, "pos_customers", id);
+  await logChange(db, ctx, "pos_log_customer", before, after);
   return json({ ok: true, id, ...(warning ? { warning } : {}) });
 }
 
@@ -123,11 +127,14 @@ export async function deleteCreditCustomer(
       409,
     );
   }
+  const before = await rowOf(db, ctx, "pos_customers", id);
   const { error } = await db.from("pos_customers").update({
     deleted_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }).eq("customer_id", ctx.customerId).eq("id", id);
   if (error) throw new Error(error.message);
+  const after = await rowOf(db, ctx, "pos_customers", id);
+  await logChange(db, ctx, "pos_log_customer", before, after);
   return json({ ok: true });
 }
 

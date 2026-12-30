@@ -43,9 +43,9 @@ and `backend/supabase/migrations/`.
 | `pos_customers`, `credit_repayments` | `CreditRepository`; balances are worked out, never stored | Customers |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` | Register |
 | `workers_pay_entries` | `WorkersPayRepository` | Register > Workers' pay |
-| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `faktur_cities`, `bulk_customers`, `bulk_customer_prices` | `BulkOrderRepository` | Faktur |
+| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `bulk_order_cancels`, `faktur_cities`, `bulk_customers`, `bulk_customer_prices` | `BulkOrderRepository` | Faktur |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` | Warehouse |
-| `salesman_*` | `SalesmanRepository`; rules in `pos_core` `salesman.dart` | Salesman. Bought prices never reach a worker's device or browser. |
+| `salesman_*` | `SalesmanRepository`; rules in `pos_core` `salesman.dart` | Salesman; the Register reads its cash and waiting payments. Bought prices never reach a worker's device or browser. |
 | `shop_profile` | `ShopProfileRepository` | Settings > Shop details, Settings > Banks |
 | `audit_logs` | Every repository writes its own | Audit Logs |
 | `settings` | `LocalDatabase` | On the device only |
@@ -102,7 +102,7 @@ tick. Writes are not, and costs stay hidden without `cost_profit`.
 | Part | Where |
 | --- | --- |
 | Colours, sizes, font | `core/theme/app_design.dart` |
-| Buttons, bars, chips, phone rows | `core/theme/ui_kit/` |
+| Buttons, bars, chips, phone rows | `core/theme/ui_kit/`; `phone_line.dart` is the phone's items table of POS, faktur, purchase and edit items |
 | Periods, tiles, tables, charts | `core/theme/data_kit/` |
 | Result windows and plain error texts | `core/feedback/`: no raw error is ever shown |
 | History lists and previews | `core/history/` |

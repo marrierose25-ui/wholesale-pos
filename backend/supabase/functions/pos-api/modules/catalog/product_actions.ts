@@ -1,5 +1,6 @@
 import type { Ctx } from "../../shared/types.ts";
 import { json, tenantRow } from "../../shared/helpers.ts";
+import { logChange, rowOf } from "../../shared/audit_changes.ts";
 
 export async function ensureCategory(db: any, ctx: Ctx, category: unknown) {
   const name = String(category ?? "").trim();
@@ -49,6 +50,7 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
     }
     throw new Error(ins.error.message);
   }
+  await logChange(db, ctx, "pos_log_product", null, row);
   return json({
     ok: true,
     id: row.id,
@@ -66,6 +68,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
   }
   const pack = parsePackUnits(p);
   if (pack.error) return json({ ok: false, error: pack.error }, 400);
+  const before = await rowOf(db, ctx, "pos_products", String(p.id));
   // Only touch pack units when the caller sent the key. An older
   // cached web bundle (or any caller) that omits it must not wipe them.
   const patch: Record<string, unknown> = {
@@ -114,6 +117,8 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     }
     throw new Error(up.error.message);
   }
+  const after = await rowOf(db, ctx, "pos_products", String(p.id));
+  await logChange(db, ctx, "pos_log_product", before, after);
   const workersPrice = Number(p.workers_price_minor_units ?? 0);
   if (adjustedStores !== null) {
     return json({
@@ -131,11 +136,15 @@ export async function setProductActive(
   body: any,
   active: number,
 ) {
+  const id = String(body.id ?? "");
+  const before = await rowOf(db, ctx, "pos_products", id);
   const up = await db.from("pos_products").update({
     is_active: active,
     updated_at: new Date().toISOString(),
-  }).eq("customer_id", ctx.customerId).eq("id", String(body.id ?? ""));
+  }).eq("customer_id", ctx.customerId).eq("id", id);
   if (up.error) throw new Error(up.error.message);
+  const after = await rowOf(db, ctx, "pos_products", id);
+  await logChange(db, ctx, "pos_log_product", before, after);
   return json({ ok: true });
 }
 

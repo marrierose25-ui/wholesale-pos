@@ -5,6 +5,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 
@@ -347,6 +348,120 @@ void main() {
       expect(find.text('Abdi'), findsOneWidget);
       expect(find.text('Faktur'), findsNothing);
       expect(find.textContaining('denied'), findsNothing);
+    });
+  });
+
+  testWidgets('the owner undoes 2 of 6 given on a faktur line', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      Future<void> frames([int n = 20]) async {
+        for (var i = 0; i < n; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+      }
+
+      Future<void> tapOn(Finder f) async {
+        await tester.tap(f);
+        await frames();
+      }
+
+      await bulk.cancelLines(orderId: 'order', userId: 'owner');
+      await bulk.save(
+        order: BulkOrder(
+          id: 'ten',
+          customerId: 'customer',
+          storeId: 'store',
+          createdBy: 'owner',
+          createdAt: now,
+          updatedAt: now,
+          lines: [
+            BulkOrderLine(
+              id: 'line-ten',
+              orderId: 'ten',
+              lineNo: 1,
+              productId: 'product',
+              productNameSnapshot: 'Cement',
+              unitLabel: 'bag',
+              quantityMilliunits: 10000,
+              listPriceMinorUnits: 5000,
+              unitPriceMinorUnits: 5000,
+              workersPriceMinorUnits: 100,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ],
+        ),
+        userId: 'owner',
+      );
+      await bulk.release('ten', userId: 'owner');
+      await bulk.take(
+        lineId: 'line-ten',
+        quantityMilliunits: 6000,
+        userId: 'owner',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: WarehouseScreen(
+            repository: lists,
+            bulkOrders: bulk,
+            currentUser: owner,
+          ),
+        ),
+      );
+      await frames();
+      await tapOn(find.textContaining('Faktur').first);
+      await tapOn(find.text('Jigjiga'));
+      await tapOn(find.text('Almaz'));
+      // The line's menu is there on a computer and on a phone.
+      for (final width in [1400.0, 400.0]) {
+        tester.view.physicalSize = Size(width, 900);
+        await frames();
+        await tapOn(
+          find.byWidgetPredicate(
+            (w) => w is MoreMenu && w.tooltip != 'Faktur options',
+          ),
+        );
+        expect(find.text('Undo give'), findsOneWidget, reason: '$width');
+        if (width == 1400) {
+          await tester.tapAt(const Offset(5, 895));
+          await frames();
+        }
+      }
+      await tapOn(find.text('Undo give'));
+      await tester.enterText(find.byKey(const Key('take_qty_field')), '2');
+      await frames();
+      await tapOn(find.byKey(const Key('take_confirm')));
+      expect(find.text('Undo giving 2 bag of Cement?'), findsOneWidget);
+      await tapOn(find.text('Undo give').last);
+      await frames(80);
+      final order = await bulk.get('ten');
+      expect(BulkOrderMath.taken(order.lines.single, order.takes), 4000);
+      final pay = await db.rawQuery(
+        "SELECT SUM(amount_minor_units) AS s FROM workers_pay_entries",
+      );
+      expect(pay.single['s'], 400);
+
+      // In history there is nothing to press.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: AppTheme.dark(),
+          home: WarehouseHistoryScreen(
+            repository: lists,
+            bulkOrders: bulk,
+            currentUser: owner,
+          ),
+        ),
+      );
+      await frames(40);
+      await tapOn(find.textContaining('Today'));
+      await tapOn(find.textContaining('Almaz').first);
+      expect(find.text('Undo give'), findsNothing);
+      expect(find.byType(MoreMenu), findsNothing);
     });
   });
 }

@@ -113,7 +113,17 @@ Future<pw.Document> buildDayReportPrint({
         totals: [
           MapEntry('Start', MoneyUtils.formatBr(r.drawerStart)),
           MapEntry('Cash in', MoneyUtils.formatBr(cashIn)),
+          if (r.salesmanCash > 0)
+            MapEntry(
+              'Salesman cash (in Cash in)',
+              MoneyUtils.formatBr(r.salesmanCash),
+            ),
           MapEntry('Cash out', MoneyUtils.formatBr(cashOut)),
+          if (r.salesmanCash < 0)
+            MapEntry(
+              'Salesman cash given back (in Cash out)',
+              MoneyUtils.formatBr(-r.salesmanCash),
+            ),
           if (refundsCash != 0)
             MapEntry(
               'Refunds in cash (in Cash out)',

@@ -398,4 +398,78 @@ void main() {
       await db.close();
     }
   });
+
+  test('a 1.5 kg Warehouse list survives export and restore', () async {
+    final db = await LocalDatabase.openAt(dbPath);
+    final now = DateTime.now().toIso8601String();
+    await seedOwner(db);
+    await db.insert('picklists', {
+      'id': 'p1', 'customer_name': 'Aymen', 'status': 'PARTIAL',
+      'created_by': 'owner-1', 'created_at': now, 'updated_at': now,
+    });
+    await db.insert('picklist_items', {
+      'id': 'i1', 'picklist_id': 'p1', 'product_name': 'Rice',
+      'requested_qty': 1500, 'taken_qty': 500, 'qty_scale': 1000,
+      'unit': 'kg', 'updated_at': now,
+    });
+    final exported = await DataExporter.exportToJson(
+      db, requestingUserId: 'owner-1',
+    );
+    await db.close();
+    final restored = await LocalDatabase.openAt(p.join(tempDir.path, 'r.db'));
+    try {
+      await seedOwner(restored);
+      await DataImporter.importFromJson(
+        restored, exported, requestingUserId: 'owner-1',
+      );
+      final item = (await restored.query('picklist_items')).single;
+      expect(
+        (item['requested_qty'], item['taken_qty'], item['qty_scale']),
+        (1500, 500, 1000),
+      );
+    } finally {
+      await restored.close();
+    }
+  });
+
+  test('an old backup without qty_scale restores the list at scale 1', () async {
+    final now = DateTime.now().toIso8601String();
+    final data = backupWith({
+      'users': [
+        {
+          'id': 'owner-1', 'username': 'owner', 'role': 'OWNER',
+          'is_active': 1, 'created_at': now,
+        },
+      ],
+      'picklists': [
+        {
+          'id': 'p1', 'customer_name': 'Aymen', 'status': 'PARTIAL',
+          'created_by': 'owner-1', 'created_at': now, 'updated_at': now,
+        },
+      ],
+      'picklist_items': [
+        {
+          'id': 'i1', 'picklist_id': 'p1', 'product_name': 'Rice',
+          'requested_qty': 12, 'taken_qty': 3, 'unit': 'kg',
+          'updated_at': now,
+        },
+      ],
+    });
+    data['version'] = 2;
+    final path = await writeBackup(data);
+    final db = await LocalDatabase.openAt(dbPath);
+    try {
+      await seedOwner(db);
+      await DataImporter.importFromJson(
+        db, path, requestingUserId: 'owner-1',
+      );
+      final item = (await db.query('picklist_items')).single;
+      expect(
+        (item['requested_qty'], item['taken_qty'], item['qty_scale']),
+        (12, 3, 1),
+      );
+    } finally {
+      await db.close();
+    }
+  });
 }

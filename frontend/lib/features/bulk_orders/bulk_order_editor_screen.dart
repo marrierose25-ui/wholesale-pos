@@ -203,6 +203,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       } else {
         _customer = widget.customer;
         if (_customer != null) {
+          // Not caught here: a wrong price is worse than no page.
+          final onList = await widget.repository.listBulkCustomers();
+          _discountOn = onList.any(
+            (b) => b.customer.id == _customer!.id && b.discountOn,
+          );
           await _loadCustomerOrders(_customer!.id);
           await _loadCityName(_customer!.id);
         }
@@ -578,6 +583,45 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   // ------------------------------------------------------- order actions --
+  Future<void> _undoGive(BulkOrderLine line) async {
+    await showTakeQuantitySheet(
+      context,
+      title: line.productNameSnapshot,
+      unitLabel: line.unitLabel ?? '',
+      maxMilli: BulkOrderMath.taken(line, _order!.takes),
+      confirmLabel: 'Undo give',
+      onConfirm: (milli) async {
+        final qty =
+            '${MoneyUtils.milliunitsToString(milli)} ${line.unitLabel ?? ''}'
+                .trim();
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${line.productNameSnapshot}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final done = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.untake(
+              lineId: line.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => line.productNameSnapshot,
+          failTitle: 'Could not undo give',
+        );
+        if (done == true && mounted) await _reload();
+        return done == true;
+      },
+    );
+  }
+
   Future<void> _reload() async {
     final id = _order?.id;
     if (id == null) return;
@@ -1095,12 +1139,17 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         _totalsCard(order),
       ],
       bottomBar: editable && (order == null || _dirty)
-          ? EditorBottomBar(
-              caption: 'Total',
-              value: MoneyUtils.formatBr(grand),
-              button: BusyButton(
-                label: saveLabel,
-                onPressed: canSave ? () => _save() : null,
+          ? PhoneEntryBar(
+              count: _lines.length,
+              totalMinorUnits: grand,
+              search: _searchFocus,
+              child: EditorBottomBar(
+                caption: 'Total',
+                value: MoneyUtils.formatBr(grand),
+                button: BusyButton(
+                  label: saveLabel,
+                  onPressed: canSave ? () => _save() : null,
+                ),
               ),
             )
           : order == null
@@ -1304,7 +1353,21 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  String _itemSub(_LineEdit e) {
+  /// "4 sent to ቀሪ እቃ", or null when nothing of the line was sent there.
+  String? _sentToPickup(_LineEdit e) {
+    final original = e.original;
+    var sent = 0;
+    for (final t in _order?.takes ?? const <BulkOrderTake>[]) {
+      if (t.isLater && t.lineId == original?.id) sent += t.quantityMilliunits;
+    }
+    return sent == 0
+        ? null
+        : '${MoneyUtils.milliunitsToString(sent)} sent to ቀሪ እቃ';
+  }
+
+  /// [withSent] false leaves the ቀሪ እቃ amount out, for a row that shows it
+  /// on its own line.
+  String _itemSub(_LineEdit e, {bool withSent = true}) {
     final order = _order;
     final original = e.original;
     final parts = <String>[];
@@ -1312,8 +1375,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (order != null && original != null) {
       final taken = BulkOrderMath.taken(original, order.takes);
       final live = BulkOrderMath.activeQty(original);
-      if (BulkOrderMath.isLeftForPickup(original, order.takes)) {
-        parts.add('Sent to ቀሪ እቃ');
+      final sent = _sentToPickup(e);
+      if (sent != null) {
+        if (withSent) parts.add(sent);
       } else if (taken >= live && live > 0) {
         parts.add('Given ✓');
       } else {
@@ -1351,6 +1415,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     return BulkOrderMath.taken(original, order.takes) > 0;
   }
 
+  List<KitOption<int>> _unitOptions(Product product) => [
+    for (var i = 0; i < product.unitOptionCount; i++)
+      KitOption(
+        i,
+        product.unitLabelAt(i),
+        sub: formatMoney(product.priceForUnitIndex(i)),
+      ),
+  ];
+
   Widget _unitCell(_LineEdit e, bool editable) {
     final product = e.product;
     if (product == null || !editable || _lineLocked(e)) {
@@ -1359,14 +1432,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     return KitSelect<int>(
       value: e.billedUnitIndex,
       hint: 'Pick unit',
-      options: [
-        for (var i = 0; i < product.unitOptionCount; i++)
-          KitOption(
-            i,
-            product.unitLabelAt(i),
-            sub: formatMoney(product.priceForUnitIndex(i)),
-          ),
-      ],
+      options: _unitOptions(product),
       onChanged: product.unitOptionCount <= 1 ? null : (i) => _setUnit(e, i),
     );
   }
@@ -1389,8 +1455,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final hasDiscount = product != null && (product.discountPriceMinorUnits ?? 0) > 0;
     return Container(
       key: ValueKey('bulk_price_$index'),
-      constraints: const BoxConstraints(minHeight: 36),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      constraints: BoxConstraints(minHeight: isPhone(context) ? 42 : 36),
+      padding: EdgeInsets.symmetric(horizontal: isPhone(context) ? 6 : 10),
       alignment: Alignment.centerRight,
       decoration: BoxDecoration(
         color: AppDesign.fieldFill,
@@ -1403,8 +1469,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             Text(hasDiscount ? formatMoney(normal) : 'no discount price',
               style: TextStyle(fontSize: 10, color: AppDesign.textMuted,
                 decoration: hasDiscount ? TextDecoration.lineThrough : null)),
-          Text(e.billedUnitIndex == null ? '–' : formatMoney(e.unitPriceMinor),
-            style: TextStyle(color: AppDesign.textSecondary, fontSize: 13, fontFamily: AppDesign.fontBody)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(e.billedUnitIndex == null ? '–' : formatMoney(e.unitPriceMinor),
+              style: TextStyle(color: AppDesign.textSecondary, fontSize: 13, fontFamily: AppDesign.fontBody)),
+          ),
         ]),
     );
   }
@@ -1524,6 +1593,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             label: 'Change price',
             onTap: () => _changePrice(original),
           ),
+        if (_isOwner &&
+            order.isOpen &&
+            order.archivedAt == null &&
+            BulkOrderMath.taken(original, order.takes) > 0)
+          MoreMenuItem(label: 'Undo give', onTap: () => _undoGive(original)),
         if (order.isOpen && untaken > 0 &&
             ((_isOwner && order.archivedAt == null) ||
              (BulkOrderMath.isLeftForPickup(original, order.takes) &&
@@ -1559,6 +1633,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             onPicked: _addProduct,
           )
         : null;
+    if (isPhone(context)) {
+      return PhoneLines(
+        lines: [
+          for (var i = 0; i < _lines.length; i++)
+            _compactLine(_lines[i], i, editable),
+        ],
+        search: search,
+      );
+    }
     return LinesTable(
       rowCount: _lines.length,
       emptyText: editable ? '' : 'No items',
@@ -1578,7 +1661,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           LineItemCell(
             e.name,
             sub: _itemSub(e),
-            subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+            subColor: _lineOverStock(e) || _sentToPickup(e) != null
+                ? AppDesign.amountRed
+                : null,
           ),
           _unitCell(e, rowEditable),
           _qtyCell(e, rowEditable, i),
@@ -1590,10 +1675,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           _rowAction(e, editable),
         ];
       },
-      flushPhoneRows: true,
       phoneRow: (i) {
         final e = _lines[i];
-        if (isPhone(context)) return _compactLine(e, i, editable);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1604,7 +1687,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   child: LineItemCell(
                     '${i + 1}. ${e.name}',
                     sub: _itemSub(e),
-                    subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+                    subColor: _lineOverStock(e) || _sentToPickup(e) != null
+                        ? AppDesign.amountRed
+                        : null,
                   ),
                 ),
                 LineAmountCell(
@@ -1642,55 +1727,38 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  /// Phone: one short row per item. A new faktur's rows open in a sheet; a
-  /// saved line keeps its own menu (change price, cancel untaken, ...).
+  /// Phone: a saved line keeps its own menu (change price, cancel untaken...).
   Widget _compactLine(_LineEdit e, int i, bool editable) {
-    final qty = e.qty.text.trim();
     final noUnit = e.billedUnitIndex == null;
     final over = _lineOverStock(e);
     final saved = _order != null && e.original != null;
     final info = _itemSub(e);
-    final product = e.product;
-    final discounted = _discountOn &&
-        product != null &&
-        (product.discountPriceMinorUnits ?? 0) > 0;
-    return KeyedSubtree(
+    final sent = _sentToPickup(e);
+    return PhoneLine(
       key: ObjectKey(e),
-      child: PhoneLine(
-        name: e.name,
-        detail: [
-          '${qty.isEmpty ? '0' : qty} ${e.unitLabel} × '
-              '${formatMoney(e.unitPriceMinor)}',
-          if (_discountOn && product != null)
-            discounted
-                ? 'normal ${formatMoney(product.priceForUnitIndex(e.billedUnitIndex ?? 0))}'
-                : 'no discount price',
-          if (saved) info,
-        ].join(' · '),
-        total: noUnit ? '–' : formatMoney(e.lineTotalMinor),
-        totalKey: ValueKey('bulk_row_total_$i'),
-        stock: noUnit ? '' : info,
-        warning: noUnit || over ? info : null,
-        color: over ? AppDesign.amountRed : null,
-        openNow: !saved && qty.isEmpty,
-        unit: product == null || product.unitOptionCount <= 1 || _lineLocked(e)
-            ? null
-            : _unitCell(e, editable),
-        qty: !editable
-            ? null
-            : QtyStepper(
-                fieldKey: ValueKey('bulk_qty_$i'),
-                controller: e.qty,
-                hint: '0',
-                fieldWidth: 110,
-                autofocus: qty.isEmpty && !noUnit,
-                onChanged: (_) => setState(() {}),
-              ),
-        priceLabel: noUnit ? 'Price' : 'Price for 1 ${e.unitLabel}',
-        price: _priceCell(e, editable, i),
-        onRemove: editable && !saved ? () => _removeLine(e) : null,
-        trailing: saved ? _rowAction(e, editable) : null,
-      ),
+      number: i + 1,
+      name: e.name,
+      detail: saved ? _itemSub(e, withSent: false) : '',
+      note: sent,
+      stock: saved || noUnit ? '' : info,
+      warning: saved
+          ? null
+          : noUnit
+          ? 'Pick the unit of ${e.name} to go on.'
+          : over
+          ? info
+          : e.qty.text.trim().isEmpty
+          ? 'Enter a quantity'
+          : null,
+      color: over ? AppDesign.amountRed : null,
+      choices: noUnit && e.product != null ? _unitOptions(e.product!) : const [],
+      onChoose: (unit) => _setUnit(e, unit),
+      unit: _unitCell(e, editable),
+      qty: _qtyCell(e, editable, i),
+      price: _priceCell(e, editable, i),
+      total: noUnit ? '–' : formatMoney(e.lineTotalMinor),
+      totalKey: ValueKey('bulk_row_total_$i'),
+      trailing: _rowAction(e, editable),
     );
   }
 
@@ -1723,19 +1791,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 ),
               ),
             ),
-          Material(type: MaterialType.transparency, child: SwitchListTile(
-            contentPadding: EdgeInsets.zero, title: const Text('Discount'),
-            subtitle: const Text("Uses each item's discount price"), value: _discountOn,
-            onChanged: !_canEdit ? null : (value) => setState(() {
-              _discountOn = value;
-              for (final line in _lines) {
-                final product = line.product;
-                if (product == null || !line.priceIsAuto) continue;
-                line.basePriceMinor = _basePriceFor(product, line.billedUnitIndex ?? 0);
-                line.price.text = MoneyUtils.minorUnitsToString(line.basePriceMinor);
-              }
-            }),
-          )),
+          if (_discountOn) const SummaryRow('Discount', 'On'),
           const KitLabel('የፊት ቀሪ'),
           if (_order == null)
             for (final prior in _customerOrders.where((o) => !o.isCancelled && o.archivedAt == null && o.balance > 0).take(1))

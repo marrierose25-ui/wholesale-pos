@@ -4,6 +4,7 @@ import 'package:pos_core/sales.dart';
 /// One sale line still waiting for a collect-later customer.
 class WaitingPickupLine {
   final String saleItemId;
+  final String? productId;
   final String productName;
   final int orderedMilliunits;
   final int collectedMilliunits;
@@ -33,6 +34,7 @@ class WaitingPickupLine {
 
   const WaitingPickupLine({
     required this.saleItemId,
+    this.productId,
     required this.productName,
     required this.orderedMilliunits,
     required this.collectedMilliunits,
@@ -135,6 +137,84 @@ class PickupHistoryRow {
   });
 }
 
+/// One item of a collect-later refund: how much came back and its value.
+class PickupRefundLine {
+  final String saleItemId;
+  final String productName;
+
+  /// The item's smallest unit, the one [quantityMilliunits] counts in.
+  final String stockUnit;
+  final int quantityMilliunits;
+  final int amountMinorUnits;
+
+  const PickupRefundLine({
+    required this.saleItemId,
+    required this.productName,
+    this.stockUnit = '',
+    required this.quantityMilliunits,
+    required this.amountMinorUnits,
+  });
+
+  String get qtyText =>
+      '${MoneyUtils.milliunitsToString(quantityMilliunits)} $stockUnit'.trim();
+}
+
+/// One part of the money given back: cash, bank (with its name) or loan.
+class PickupRefundPart {
+  final String method;
+  final String? bankName;
+  final int amountMinorUnits;
+
+  const PickupRefundPart({
+    required this.method,
+    this.bankName,
+    required this.amountMinorUnits,
+  });
+}
+
+/// One refund of collect-later goods, on the day it was made. A refund paid
+/// both ways is one refund with two parts; its rows in `sale_pickups` are
+/// grouped by the moment and the person who made it.
+class PickupRefund {
+  /// The first row's id: stable across devices.
+  final String id;
+  final String saleId;
+  final String receiptNumber;
+  final String customerName;
+  final String? customerId;
+  final DateTime saleDate;
+  final DateTime createdAt;
+  final String createdBy;
+  final String? actorName;
+  final String? note;
+  final int refundMinorUnits;
+  final List<PickupRefundPart> parts;
+  final List<PickupRefundLine> lines;
+
+  const PickupRefund({
+    required this.id,
+    required this.saleId,
+    required this.receiptNumber,
+    required this.customerName,
+    this.customerId,
+    required this.saleDate,
+    required this.createdAt,
+    required this.createdBy,
+    this.actorName,
+    this.note,
+    required this.refundMinorUnits,
+    this.parts = const [],
+    this.lines = const [],
+    this.isFaktur = false,
+  });
+
+  /// True for a refund of a faktur's ቀሪ እቃ lines.
+  final bool isFaktur;
+
+  /// A swap writes CANCEL rows too, marked with `SWAP:<new receipt>`.
+  bool get isSwap => note != null && note!.startsWith('SWAP:');
+}
+
 /// Result of an atomic collect-later swap.
 class SwapResult {
   final int refundMinor;
@@ -168,6 +248,14 @@ abstract class PickupRepository {
     required String userId,
   });
 
+  /// Undoes a hand pickup (OWNER_ONLY). No stock movement — stock left at sale time.
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  });
+
   /// Records CANCEL rows, returns stock at the line's sale cost and refunds
   /// the customer. Quantities are in each line's SMALLEST unit (milliunits).
   /// [refundMethod] is CASH, BANK, BOTH or LOAN; [refundCashMinor] is the cash
@@ -193,6 +281,21 @@ abstract class PickupRepository {
 
   /// Append-only history shown on the pickup detail screen.
   Future<List<PickupHistoryRow>> listHistory({required String saleId});
+
+  /// Every refund of collect-later goods made on or after [from] and before
+  /// [to], newest first, each with its items, money and how it was given.
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  });
+
+  /// Every refund of a faktur's ቀሪ እቃ goods made on or after [from] and
+  /// before [to], newest first.
+  Future<List<PickupRefund>> listFakturRefunds({
+    required DateTime from,
+    required DateTime to,
+    String? orderId,
+  });
 
   /// Warehouse stores (auto-picklist) available for "Send to warehouse".
   Future<List<PickupWarehouseStore>> listWarehouseStores();

@@ -52,6 +52,7 @@ export async function listBulkCustomers(
       updated_at: c.updated_at ?? null,
       deleted_at: c.deleted_at ?? null,
       city_id: link.city_id ?? null,
+      discount_on: link.discount_on === true,
       open_orders: openByCustomer.get(c.id) ?? 0,
     });
   }
@@ -246,6 +247,31 @@ export async function deleteFakturCity(
     .eq("customer_id", ctx.customerId)
     .eq("id", cityId);
   if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
+export async function setBulkCustomerDiscount(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const customerId = str(body?.customer_id);
+  if (!customerId || typeof body?.on !== "boolean") {
+    return json({ ok: false, error: "Customer required." }, 400);
+  }
+  const { data, error } = await db.from("bulk_customers")
+    .update({ discount_on: body.on, updated_at: nowIso() })
+    .eq("customer_id", ctx.customerId)
+    .eq("pos_customer_id", customerId)
+    .is("deleted_at", null)
+    .select("id");
+  if (error) return rpcFailure(error.message);
+  if ((data ?? []).length === 0) {
+    return json({
+      ok: false,
+      error: "This customer is not on the faktur list.",
+    }, 400);
+  }
   return json({ ok: true });
 }
 

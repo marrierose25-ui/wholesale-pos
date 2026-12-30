@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
+import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
@@ -12,6 +13,14 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.
 import '../../helpers/sale_fixtures.dart';
 
 class _FakeBulk implements BulkOrderRepository {
+  bool discountOn = false;
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {}
+
   List<BulkOrder> orders = [];
   BulkOrder? saved;
   bool loseAnswer = false;
@@ -53,6 +62,7 @@ class _FakeBulk implements BulkOrderRepository {
         createdAt: _now,
       ),
       cityId: 'city-1',
+      discountOn: discountOn,
     ),
   ];
 
@@ -255,8 +265,10 @@ BulkOrderLine _line(String id, String name, int qty, int price, int workers,
 BulkOrder _order({
   DateTime? archivedAt,
   List<BulkOrderPayment> payments = const [],
+  List<BulkOrderTake> takes = const [],
 }) => BulkOrder(
   payments: payments,
+  takes: takes,
   id: 'f2',
   orderNo: 12,
   customerId: 'c-1',
@@ -421,13 +433,13 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('a new faktur on a phone has the front balance and Discount', (
+  testWidgets("a new faktur on a phone takes the customer's Discount", (
     tester,
   ) async {
     await _pump(
       tester,
       BulkOrderEditorScreen(
-        repository: _FakeBulk(),
+        repository: _FakeBulk()..discountOn = true,
         currentUser: _owner,
         creditRepository: FakeCreditRepository(),
         posInventory: FakePosInventoryRepository(),
@@ -447,7 +459,9 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    // It says so, with no switch here: the switch is in the customer's menu.
     expect(find.text('Discount'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
     await tester.enterText(front, '1234');
     await tester.pumpAndSettle();
     expect(find.textContaining('1,234'), findsWidgets);
@@ -555,6 +569,46 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(repo.paid, (cash: 10000, bank: 0, name: null, full: false));
       await tester.pump(const Duration(seconds: 3));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final width in [390.0, 1200.0]) {
+    testWidgets('an item says in red how many went to ቀሪ እቃ at $width', (
+      tester,
+    ) async {
+      BulkOrderTake take(String id, String kind, int milli) => BulkOrderTake(
+        id: id,
+        orderId: 'f2',
+        lineId: 'sugar',
+        kind: kind,
+        quantityMilliunits: milli,
+        createdBy: 'owner-1',
+        createdAt: _now,
+      );
+      final order = _order(
+        takes: [
+          take('t1', 'TAKE', 46000),
+          take('t2', 'LATER', 4000),
+          // Given later from ቀሪ እቃ: what was sent stays the same.
+          take('t3', 'TAKE', 1000),
+        ],
+      );
+      await _pump(
+        tester,
+        BulkOrderEditorScreen(
+          repository: _FakeBulk()..orders = [order],
+          currentUser: _owner,
+          creditRepository: FakeCreditRepository(),
+          posInventory: FakePosInventoryRepository(),
+          order: order,
+        ),
+        width: width,
+      );
+      final sent = find.text('4 sent to ቀሪ እቃ');
+      expect(sent, findsOneWidget);
+      expect(tester.widget<Text>(sent).style?.color, AppDesign.amountRed);
+      expect(find.textContaining(RegExp(r'\d sent to ቀሪ እቃ')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

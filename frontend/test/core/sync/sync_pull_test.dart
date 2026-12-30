@@ -1027,6 +1027,54 @@ void main() {
       },
     );
 
+    test('keeps every bank of a sale, and swaps in the ids of an edit',
+        () async {
+      Map<String, dynamic> bank(String id, String name, int amount) => {
+        'id': id,
+        'sale_id': 'sale-1',
+        'method': 'BANK',
+        'bank_name': name,
+        'amount_minor_units': amount,
+        'created_at': '2026-12-01T00:00:00+00:00',
+      };
+      final cloud = <Map<String, dynamic>>[];
+      final puller = CloudSyncPuller(
+        backend: PagingBackend({
+          'users': [cloudUser(id: 'user-1')],
+          'shifts': [cloudShift(id: 'shift-1', status: 'OPEN')],
+          'sales': [
+            {
+              ...cloudSale(id: 'sale-1', shiftId: 'shift-1'),
+              'payment_method': 'BANK',
+              'total_minor_units': 1000,
+              'amount_paid_minor_units': 1000,
+            },
+          ],
+          'sale_payments': cloud,
+        }),
+        db: db,
+      );
+      Future<List<Object?>> pull(List<Map<String, dynamic>> payments) async {
+        cloud.addAll(payments);
+        await puller.pullNow();
+        return [
+          for (final p in await db.query('sale_payments', orderBy: 'id'))
+            p['id'],
+        ];
+      }
+
+      // One bank, then the other: a page can end between them.
+      expect(await pull([bank('a', 'CBE', 400)]), ['a']);
+      expect(await pull([bank('b', 'Awash', 600)]), ['a', 'b']);
+      // The same payments under new ids.
+      expect(
+        await pull([bank('c', 'CBE', 400), bank('d', 'Awash', 600)]),
+        ['c', 'd'],
+      );
+      // The sale moved to one other bank.
+      expect(await pull([bank('e', 'Dashen', 1000)]), ['e']);
+    });
+
     test(
       'pulls customers and sale payments in dependency order',
       () async {

@@ -1,5 +1,35 @@
 import 'workers_pay_entry.dart';
 
+/// Two payouts that may have paid the same balance on separate devices.
+typedef WorkersDoublePayment = ({WorkersPayEntry first, WorkersPayEntry second});
+
+WorkersDoublePayment? possibleWorkersDoublePayment(List<WorkersPayEntry> entries) {
+  final voided = {
+    for (final e in entries)
+      if (e.kind == 'PAYOUT_VOID' && e.sourceId != null) e.sourceId,
+  };
+  final ordered = [...entries]..sort((a, b) {
+    final time = a.createdAt.compareTo(b.createdAt);
+    return time != 0 ? time : a.id.compareTo(b.id);
+  });
+  var balance = 0;
+  WorkersPayEntry? previous;
+  WorkersDoublePayment? pair;
+  for (final e in ordered) {
+    if (e.kind == 'PAYOUT_VOID' || (e.kind == 'PAYOUT' && voided.contains(e.sourceId))) continue;
+    if (e.kind == 'PAYOUT') {
+      final amount = -e.amountMinorUnits;
+      if (previous != null && balance - amount < 0 &&
+          balance - previous.amountMinorUnits >= amount) {
+        pair = (first: previous, second: e);
+      }
+      previous = e;
+    }
+    balance += e.amountMinorUnits;
+  }
+  return balance < 0 ? pair : null;
+}
+
 /// Entries are newest first. Stop at the last zero balance, before expanding
 /// purchases into display rows.
 List<WorkersPayEntry> workersPayWindow(List<WorkersPayEntry> entries, int balance) {

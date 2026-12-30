@@ -96,6 +96,18 @@ void main() {
     });
   });
 
+  Future<void> addCashIn([int amount = 100000]) async {
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': 'shift-1',
+      'user_id': 'owner-1',
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
   tearDown(() async => db.close());
 
   BulkOrderLine line({
@@ -344,6 +356,18 @@ void main() {
     },
   );
 
+  test('release cannot be removed until all given goods are undone', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'owner-1');
+    await bulk.take(lineId: 'line-1', quantityMilliunits: 800, userId: 'taker-1');
+    await expectLater(bulk.unrelease('bo-1', userId: 'owner-1'),
+        throwsA(predicate((e) => '$e'.contains('1 item was already given'))));
+    expect((await fresh('bo-1')).isReleased, isTrue);
+    await bulk.untake(lineId: 'line-1', quantityMilliunits: 800, userId: 'owner-1');
+    await bulk.unrelease('bo-1', userId: 'owner-1');
+    expect((await fresh('bo-1')).isReleased, isFalse);
+  });
+
   test('untake moves no stock; cancel returns it at line cost', () async {
     await bulk.save(order: order(), userId: 'worker-1');
     await bulk.release('bo-1', userId: 'owner-1');
@@ -491,6 +515,7 @@ void main() {
   );
 
   test('cancel after partial payment requires refund rows', () async {
+    await addCashIn();
     await bulk.save(order: order(), userId: 'worker-1');
     await bulk.payFaktur(orderId: 'bo-1',
       cashMinor: 15000,

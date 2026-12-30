@@ -4,10 +4,12 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/reporting.dart';
+import 'package:pos_core/pos_core.dart' show BulkOrder, BulkOrderLine;
 
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/auth/features.dart';
 import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 
 /// Minimal fakes: `noSuchMethod` satisfies the unused contract members so
@@ -57,6 +59,38 @@ class _FakeDirectPurchases implements DirectPurchaseRepository {
   @override
   Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId) async =>
       const [];
+}
+
+class _DeleteProducts implements ProductRepository {
+  String? deleted;
+
+  @override
+  Future<void> deactivate(String id) async => deleted = id;
+
+  @override
+  Future<Product?> getById(String id) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+class _WaitingPickups implements PickupRepository {
+  _WaitingPickups(this.orders);
+  final List<WaitingPickupOrder> orders;
+  @override
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) async => orders;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _WaitingFakturs implements BulkOrderRepository {
+  _WaitingFakturs(this.orders);
+  final List<BulkOrder> orders;
+  @override
+  Future<List<BulkOrder>> list({String? status, String? search}) async => orders;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeStockOps implements StockOperationsRepository {
@@ -151,6 +185,94 @@ Widget _screen({
 }
 
 void main() {
+  for (final faktur in [false, true]) {
+    testWidgets('Deleting an item warns about ${faktur ? "open fakturs" : "leftover goods"}', (tester) async {
+      final product = _product();
+      final products = _DeleteProducts();
+      final now = DateTime(2026, 1, 1);
+      await tester.pumpWidget(MaterialApp(
+        home: ItemDetailScreen(
+          product: product,
+          repository: _FakeInventory([_item(product, onHandMilliunits: 0)], [_store()]),
+          productRepository: products,
+          currentUser: _user(),
+          pickupRepository: _WaitingPickups(faktur ? [] : [
+            WaitingPickupOrder(saleId: 'sale', receiptNumber: '1', customerName: 'Customer',
+              customerId: 'customer', saleDate: now, waitingItemCount: 1, lines: const [
+                WaitingPickupLine(saleItemId: 'line', productId: 'p1', productName: 'Sugar',
+                  orderedMilliunits: 1000, collectedMilliunits: 0, cancelledMilliunits: 0,
+                  waitingMilliunits: 1000),
+              ]),
+          ]),
+          bulkOrderRepository: _WaitingFakturs(faktur ? [
+            BulkOrder(id: 'order', customerId: 'customer', storeId: 's1', createdBy: 'u1',
+              createdAt: now, updatedAt: now, lines: [
+                BulkOrderLine(id: 'line', orderId: 'order', lineNo: 1, productId: 'p1',
+                  productNameSnapshot: 'Sugar', quantityMilliunits: 1000,
+                  listPriceMinorUnits: 100, unitPriceMinorUnits: 100, createdAt: now, updatedAt: now),
+              ]),
+          ] : []),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(MoreMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete item'));
+      await tester.pumpAndSettle();
+      expect(find.text(faktur ? 'It is on 1 faktur that is not finished. Delete anyway?'
+          : '1 customer still has ቀሪ እቃ of it. Delete anyway?'), findsOneWidget);
+      await tester.tap(find.text('Delete anyway'));
+      await tester.pumpAndSettle();
+      expect(products.deleted, product.id);
+    });
+  }
+
+  testWidgets('Deleting an item shows stock in each store', (tester) async {
+    final product = _product();
+    final products = _DeleteProducts();
+    await tester.pumpWidget(MaterialApp(
+      home: ItemDetailScreen(
+        product: product,
+        repository: _FakeInventory([
+          InventoryItem(product: product, stocks: const [
+            StoreStock(storeId: 's1', storeName: 'Main', onHandMilliunits: 12000, reorderMilliunits: 0),
+            StoreStock(storeId: 's2', storeName: 'Shop', onHandMilliunits: 3000, reorderMilliunits: 0),
+          ]),
+        ], [_store()]),
+        productRepository: products,
+        currentUser: _user(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MoreMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Main 12 kg, Shop 3 kg. Delete anyway?'), findsOneWidget);
+    await tester.tap(find.text('Delete anyway'));
+    await tester.pumpAndSettle();
+    expect(products.deleted, product.id);
+  });
+
+  testWidgets('Deleting an item without stock uses the normal confirmation', (tester) async {
+    final product = _product();
+    await tester.pumpWidget(MaterialApp(
+      home: ItemDetailScreen(
+        product: product,
+        repository: _FakeInventory([_item(product, onHandMilliunits: 0)], [_store()]),
+        productRepository: _DeleteProducts(),
+        currentUser: _user(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(MoreMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete item'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('hidden from inventory and sales'), findsOneWidget);
+    expect(find.text('Delete anyway'), findsNothing);
+  });
+
   // avgCostMm 8,000,000 = 80.00 minor per smallest unit (kg here).
   // Selling 999.00 -> margin (99900-8000)/99900 = 92.0%.
   // Stock: 5000 milliunits = 5 kg -> value 5 * 80.00 = 400.00.

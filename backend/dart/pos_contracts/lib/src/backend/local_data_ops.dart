@@ -5,6 +5,12 @@ import '../licensing/device_activation.dart';
 /// operations. Implemented by [SqliteLocalDataOps] on native; the UI never sees
 /// SQLite.
 abstract class LocalDataOps {
+  /// Runs an import from a file, writing one audit row for all of it.
+  Future<({int items, int customers})> importFromFile(
+    String userId,
+    Future<({int items, int customers})> Function() add,
+  );
+
   /// Schema version reported in the About footer.
   int get schemaVersion;
 

@@ -41,6 +41,13 @@ void main() {
     await addUser('seller', 'CASHIER', '["salesman"]');
     await addUser('store', 'CASHIER', '["warehouse"]');
     await addUser('other', 'CASHIER', '["pos"]');
+    await db.insert('shifts', {
+      'id': 'shift',
+      'cashier_id': 'owner',
+      'opening_cash_minor_units': 0,
+      'opened_at': DateTime.now().toIso8601String(),
+      'status': 'OPEN',
+    });
   });
   tearDown(() => db.close());
 
@@ -233,6 +240,65 @@ void main() {
     expect((await book()).item(again).name, 'Sosi 2');
   });
 
+  test('a payment by a seller waits for the owner', () async {
+    Future<int> drawer() async => (await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today()))['balance']!;
+    final sosi = await load('Sosi', 900, 1000);
+    final sale = await sell(sosi, 50, 1000);
+    Future<void> ask(int cash, int bank) => repo.pay(
+      sale,
+      cashMinor: br(cash),
+      bankMinor: br(bank),
+      bankName: 'CBE',
+      userId: 'seller',
+    );
+    await repo.release(sale, userId: 'seller');
+    await ask(20000, 10000);
+    var s = (await book()).sale(sale);
+    expect((s.paid, s.waiting, s.payable), (0, br(30000), br(20000)));
+    expect((await book()).received('CASH'), 0);
+    expect(await drawer(), 0);
+    await expectLater(ask(20001, 0), says('Only 20,000 Br'));
+    await expectLater(pay(sale, cash: 20001), says('Only 20,000 Br'));
+
+    final [cash, bank] = s.waitingPayments.toList()
+      ..sort((a, b) => b.method.compareTo(a.method));
+    await expectLater(
+      repo.approvePayment(cash, userId: 'seller'),
+      says('Only the owner'),
+    );
+    await repo.approvePayment(cash, userId: 'owner');
+    await repo.rejectPayment(bank, userId: 'owner');
+    // The first answer stands.
+    await expectLater(
+      repo.approvePayment(bank, userId: 'owner'),
+      says('already decided'),
+    );
+    await expectLater(
+      repo.rejectPayment(cash, userId: 'owner'),
+      says('already decided'),
+    );
+    s = (await book()).sale(sale);
+    expect((s.paid, s.waiting, s.payable), (br(20000), 0, br(30000)));
+    expect(await drawer(), br(20000));
+
+    // The owner's own money counts at once, and only its cash is in the drawer.
+    await pay(sale, cash: 5000, bank: 25000);
+    expect((await book()).sale(sale).isPaid, isTrue);
+    expect(await drawer(), br(25000));
+    // Cancelled: the cash goes back out.
+    await repo.cancel(sale, userId: 'owner');
+    expect(await drawer(), 0);
+  });
+
+  test('cash needs an open drawer, bank money does not', () async {
+    final sale = await sell(await load('Sosi', 900, 1000), 50, 1000);
+    await db.update('shifts', {'status': 'CLOSED'});
+    await expectLater(pay(sale, cash: 1), says('Open the Register once'));
+    await pay(sale, bank: 1);
+    expect((await book()).sale(sale).paid, br(1));
+  });
+
   test('a seller sees no cost and does only the first step', () async {
     final sosi = await load('Sosi', 900, 1000);
     final sale = await sell(sosi, 50, 1000);
@@ -240,9 +306,7 @@ void main() {
     expect(seen.costs, isEmpty);
     expect(seen.totalsOf(seen.items.single).profitMinor, isNull);
     for (final refused in [
-      () => repo.release(sale, userId: 'seller'),
       () => repo.cancel(sale, userId: 'seller'),
-      () => repo.pay(sale, cashMinor: 1, bankMinor: 0, userId: 'seller'),
       () => sell(sosi, 10, 1000, edit: sale),
       () => repo.adjustItem(
         itemId: sosi,
@@ -286,6 +350,262 @@ void main() {
     await db.update('sync_outbox', {'synced_at': 'x'});
     await repo.forgetCosts();
     expect((await book()).costs, isEmpty);
+  });
+
+  test('undo give: waits in the Warehouse again, the money stays', () async {
+    final item = await load('Sosi', 900, 100);
+    final sale = await sell(item, 10, 100);
+    await repo.release(sale, userId: 'owner');
+    await expectLater(
+      repo.undoGive(sale, userId: 'owner'),
+      says('The goods are not given yet.'),
+    );
+    await repo.give(sale, userId: 'store');
+    await pay(sale, cash: 600);
+    await expectLater(
+      repo.undoGive(sale, userId: 'store'),
+      says('Only the owner'),
+    );
+    await repo.undoGive(sale, userId: 'owner');
+    var s = (await book()).sale(sale);
+    expect(s.givenAt, isNull);
+    expect(s.paid, br(600));
+    expect(await toGive(), 1);
+    final row = (await db.query('salesman_sales')).single;
+    expect(row['given_by'], isNull);
+    expect(row['give_undone_by'], 'owner');
+    expect(row['give_undone_at'], isNotNull);
+    expect(
+      (await db.query(
+        'audit_logs',
+        where: "action = 'SALESMAN_GIVE_UNDONE'",
+      )).single['details'],
+      contains('10 carton of Sosi'),
+    );
+
+    await repo.give(sale, userId: 'store');
+    expect(await toGive(), 0);
+    await repo.returnGoods(
+      sale,
+      quantityMilliunits: 1000,
+      reason: 'broken',
+      refund: RefundWay.cash,
+      userId: 'owner',
+    );
+    await expectLater(
+      repo.undoGive(sale, userId: 'owner'),
+      says('Some of these goods came back already.'),
+    );
+  });
+
+  test('cancel with money back, undo a payment, return goods', () async {
+    Future<int> drawer() async => (await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today()))['balance']!;
+    Future<String> given() async {
+      final item = await load('Sosi', 900, 100);
+      final sale = await sell(item, 10, 100);
+      await repo.release(sale, userId: 'owner');
+      await repo.give(sale, userId: 'store');
+      return sale;
+    }
+
+    // Not given yet, paid 600 cash, cancelled by cash: the Register is whole
+    // and the 10 units are back.
+    var item = await load('Sosi', 900, 100);
+    var sale = await sell(item, 10, 100);
+    await pay(sale, cash: 600);
+    expect(await drawer(), br(600));
+    await repo.cancel(sale, refund: RefundWay.cash, userId: 'owner');
+    expect(await drawer(), 0);
+    var b = await book();
+    expect(b.leftOf(b.item(item)), 400000);
+    expect(b.sale(sale).refundCashMinorUnits, br(600));
+    expect(b.sale(sale).refundBankMinorUnits, 0);
+
+    // A given sale still cannot be cancelled.
+    final given1 = await given();
+    await expectLater(
+      repo.cancel(given1, refund: RefundWay.cash, userId: 'owner'),
+      says('already given'),
+    );
+
+    // Paid 600, undone: 1,000 Br owed again and the cash leaves today.
+    final given2 = await given();
+    await pay(given2, cash: 600);
+    var s = (await book()).sale(given2);
+    await repo.undoPayment(s.payments.single, userId: 'owner');
+    s = (await book()).sale(given2);
+    expect(s.remaining, br(1000));
+    expect(s.payments.single.undoneAt, isNotNull);
+    expect(await drawer(), 0);
+    await expectLater(
+      repo.undoPayment(s.payments.single, userId: 'owner'),
+      says('Only a payment that counts'),
+    );
+    await expectLater(
+      repo.undoPayment(s.payments.single, userId: 'seller'),
+      says('Only the owner'),
+    );
+
+    // Paid 1,000, return 3: 300 back, nothing owed, 3 units back.
+    final given3 = await given();
+    await pay(given3, cash: 1000);
+    await repo.returnGoods(
+      given3,
+      quantityMilliunits: 3000,
+      reason: 'broken',
+      refund: RefundWay.cash,
+      userId: 'owner',
+    );
+    b = await book();
+    s = b.sale(given3);
+    expect(s.remaining, 0);
+    expect(s.returns.single.cashMinorUnits, br(300));
+    expect(s.returnedMilliunits, 3000);
+    expect(b.leftOf(b.item(s.itemId)), 393000);
+    expect(await drawer(), br(700));
+
+    // Paid 600, return 3: nothing comes back, 100 Br still owed.
+    final given4 = await given();
+    await pay(given4, cash: 600);
+    await repo.returnGoods(
+      given4,
+      quantityMilliunits: 3000,
+      reason: 'broken',
+      userId: 'owner',
+    );
+    s = (await book()).sale(given4);
+    expect(s.remaining, br(100));
+    expect(s.returns.single.cashMinorUnits + s.returns.single.bankMinorUnits, 0);
+
+    // Paid 600, return 5: 100 back, nothing owed. The payment cannot be
+    // undone any more: that money already went back.
+    final given5 = await given();
+    await pay(given5, cash: 600);
+    await repo.returnGoods(
+      given5,
+      quantityMilliunits: 5000,
+      reason: 'broken',
+      refund: RefundWay.cash,
+      userId: 'owner',
+    );
+    s = (await book()).sale(given5);
+    expect(s.remaining, 0);
+    expect(s.returns.single.cashMinorUnits, br(100));
+    // 600 + 1,000 + 600 + 600 in; 600 + 600 + 300 + 100 out.
+    expect(await drawer(), br(1800));
+    await expectLater(
+      repo.undoPayment(s.payments.single, userId: 'owner'),
+      says('Money was already given back'),
+    );
+
+    // More than the customer has, or after part came back.
+    await expectLater(
+      repo.returnGoods(
+        given5,
+        quantityMilliunits: 11000,
+        reason: 'x',
+        userId: 'owner',
+      ),
+      says('The customer has only 5 carton.'),
+    );
+    // 6 after 5 were returned: only 5 are left.
+    await expectLater(
+      repo.returnGoods(
+        given5,
+        quantityMilliunits: 6000,
+        reason: 'x',
+        userId: 'owner',
+      ),
+      says('The customer has only 5 carton.'),
+    );
+    await expectLater(
+      repo.returnGoods(
+        given3,
+        quantityMilliunits: 1000,
+        reason: ' ',
+        userId: 'owner',
+      ),
+      says('reason'),
+    );
+    await expectLater(
+      repo.returnGoods(
+        given3,
+        quantityMilliunits: 1000,
+        reason: 'x',
+        userId: 'seller',
+      ),
+      says('Only the owner'),
+    );
+    // Money back needs the way chosen.
+    final given6 = await given();
+    await pay(given6, cash: 1000);
+    await expectLater(
+      repo.returnGoods(
+        given6,
+        quantityMilliunits: 3000,
+        reason: 'x',
+        userId: 'owner',
+      ),
+      says('Choose how to give the money back'),
+    );
+
+    // The return travels as its own append-only record.
+    final outbox = await db.query(
+      'sync_outbox',
+      where: 'entity_type = ?',
+      whereArgs: [SyncEntities.salesmanReturn],
+    );
+    expect(outbox, isNotEmpty);
+    expect(outbox.first['payload'], contains('salesman_return'));
+  });
+
+  test('a payment of a cancelled sale cannot be undone', () async {
+    Future<int> drawer() async =>
+        (await SqfliteShiftRepository(db)
+            .getRegisterSnapshot(DateRange.today()))['balance']!;
+    final other = await sell(await load('Other', 1, 1000), 1, 1000);
+    await pay(other, cash: 1000);
+    final sale = await sell(await load('Sosi', 900, 100), 10, 100);
+    await pay(sale, cash: 600);
+    await repo.cancel(sale, refund: RefundWay.cash, userId: 'owner');
+    expect(await drawer(), br(1000));
+    await expectLater(
+      repo.undoPayment(
+        (await book()).sale(sale).payments.single,
+        userId: 'owner',
+      ),
+      says('This sale is cancelled'),
+    );
+    expect(await drawer(), br(1000));
+  });
+
+  test('a return the cloud refused is taken back', () async {
+    final sale = await sell(await load('Sosi', 900, 100), 10, 100);
+    await repo.release(sale, userId: 'owner');
+    await repo.give(sale, userId: 'store');
+    await pay(sale, cash: 1000);
+    await repo.returnGoods(
+      sale,
+      quantityMilliunits: 3000,
+      reason: 'broken',
+      refund: RefundWay.cash,
+      userId: 'owner',
+    );
+    final entry = (await db.query(
+      'sync_outbox',
+      where: 'entity_type = ?',
+      whereArgs: [SyncEntities.salesmanReturn],
+    )).single;
+    await SqfliteSyncOutboxRepository(db).markQuarantined({
+      entry['id'] as String: 'These goods were already taken back.',
+    });
+    final s = (await book()).sale(sale);
+    expect(s.returns, isEmpty);
+    expect(s.remaining, 0);
+    final day = await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today());
+    expect(day['balance'], br(1000));
   });
 
   test('a backup brings every Salesman row back', () async {

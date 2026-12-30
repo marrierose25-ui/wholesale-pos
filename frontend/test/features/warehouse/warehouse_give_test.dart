@@ -54,9 +54,28 @@ class _FakePicklistRepo implements PicklistRepository {
 
   @override
   Future<void> deletePicklist(String picklistId) async {}
+  @override
+  Future<void> undoGive(
+    String picklistId,
+    String itemId,
+    int quantity, {
+    required String userId,
+  }) async {
+    items = [
+      for (final i in items)
+        i.id == itemId ? i.copyWith(takenQty: i.takenQty - quantity) : i,
+    ];
+  }
 }
 
 class _FakeBulkRepo implements BulkOrderRepository {
+  @override
+  Future<void> setBulkCustomerDiscount(
+    String customerId, {
+    required bool on,
+    required String userId,
+  }) async {}
+
   _FakeBulkRepo(this.order);
 
   BulkOrder order;
@@ -485,5 +504,82 @@ void main() {
 
     expect(badge, 2);
     expect(tester.takeException(), isNull);
+  });
+
+  Future<void> tapText(WidgetTester tester, String text) async {
+    await tester.tap(find.text(text).last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<_FakePicklistRepo> openList(
+    WidgetTester tester, {
+    User? user,
+    List<PicklistItem>? items,
+  }) async {
+    final repo = _FakePicklistRepo(
+      picklists: [_picklist(status: Picklist.statusPartial)],
+      items: items ?? [_item(requested: 10, taken: 5)],
+    );
+    await _pump(
+      tester,
+      WarehouseScreen(repository: repo, currentUser: user ?? _owner()),
+    );
+    await tapText(tester, 'Aymen');
+    return repo;
+  }
+
+  Future<void> undoTwo(WidgetTester tester, {required bool yes}) async {
+    await tester.tap(find.byTooltip('Row options'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Undo give');
+    await tester.enterText(find.byKey(const Key('take_qty_field')), '2');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('take_confirm')));
+    // The sheet spins while the question is open, so it never settles.
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Undo giving 2 Karton of Sugar?'), findsOneWidget);
+    await tester.tap(find.text(yes ? 'Undo give' : 'Cancel').last);
+    await tester.pump(const Duration(seconds: 1));
+    await _closeResult(tester);
+  }
+
+  testWidgets('the owner undoes 2 of 5 given: 3 given, list partly given', (
+    tester,
+  ) async {
+    final repo = await openList(tester);
+    await undoTwo(tester, yes: true);
+    expect(repo.items.single.takenQty, 3);
+    expect(find.text('Partly given'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('No at the undo question changes nothing', (tester) async {
+    final repo = await openList(tester);
+    await undoTwo(tester, yes: false);
+    expect(repo.items.single.takenQty, 5);
+  });
+
+  testWidgets('a worker sees no Undo give', (tester) async {
+    await openList(tester, user: _staff([FeatureDef.warehouse]));
+    await tester.tap(find.byTooltip('Row options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Undo give'), findsNothing);
+  });
+
+  testWidgets('Undo all gives takes both items back to 0', (tester) async {
+    final repo = await openList(
+      tester,
+      items: [
+        _item(requested: 10, taken: 5),
+        _item(id: 'i2', product: 'Salt', requested: 4, taken: 4),
+      ],
+    );
+    await tester.tap(find.byTooltip('List options'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Undo all gives');
+    await tapText(tester, 'Undo give');
+    await _closeResult(tester);
+    expect(repo.items.map((i) => i.takenQty), [0, 0]);
+    expect(find.text('Waiting'), findsOneWidget);
   });
 }

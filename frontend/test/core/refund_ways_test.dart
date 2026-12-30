@@ -137,6 +137,7 @@ void main() {
   Future<({int voids, int others, int bank, int drawer})> register({
     required int soldCash,
     required int soldBank,
+    int cashIn = 0,
   }) async {
     final old = await shifts.getRegisterDay(yesterday);
     expect(old.cashSales, soldCash);
@@ -154,8 +155,21 @@ void main() {
       voids: day.voidRefundsCash,
       others: day.cashRefunds,
       bank: day.bankRefunds,
-      drawer: day.drawerEnd,
+      drawer: day.drawerEnd - cashIn,
     );
+  }
+
+  Future<void> addCashIn([int amount = 100000]) async {
+    final shift = (await shifts.getActiveShift())!;
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': shift.id,
+      'user_id': owner,
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
   }
 
   group('a voided cash sale', () {
@@ -195,9 +209,10 @@ void main() {
   });
 
   test('returned items of a bank sale can be paid in cash', () async {
+    await addCashIn();
     await sell(cash: 10000, bank: 90000);
     await giveBack3(RefundWay.cash);
-    expect(await register(soldCash: 10000, soldBank: 90000), (
+    expect(await register(soldCash: 10000, soldBank: 90000, cashIn: 100000), (
       voids: 30000,
       others: 0,
       bank: 0,
@@ -207,7 +222,7 @@ void main() {
     expect(await owes(), 0);
     expect(await sales.voidRefundAmount('s'), 70000);
     await sales.voidSale('s', owner, 'wrong');
-    expect(await register(soldCash: 10000, soldBank: 90000), (
+    expect(await register(soldCash: 10000, soldBank: 90000, cashIn: 100000), (
       voids: 30000,
       others: 0,
       bank: 70000,
@@ -216,12 +231,13 @@ void main() {
   });
 
   test('returned items of a loan sale paid out: the loan stays', () async {
+    await addCashIn();
     await sell(loan: 100000);
     await giveBack3(
       const RefundWay('BOTH', cashMinor: 10000, bankName: 'Awash'),
     );
     expect(await owes(), 100000);
-    expect(await register(soldCash: 0, soldBank: 0), (
+    expect(await register(soldCash: 0, soldBank: 0, cashIn: 100000), (
       voids: 10000,
       others: 0,
       bank: 20000,
@@ -277,6 +293,7 @@ void main() {
   });
 
   test('a faktur: cash leaves the Register, the bank part does not', () async {
+    await addCashIn();
     final bulk = SqfliteBulkOrderRepository(db);
     await db.insert('bulk_customers', {
       'id': 'bc-1',
@@ -323,7 +340,7 @@ void main() {
       full: true,
       userId: owner,
     );
-    expect((await shifts.getRegisterDay(today)).drawerEnd, 0);
+    expect((await shifts.getRegisterDay(today)).drawerEnd, 100000);
     await bulk.cancelLines(
       orderId: 'f',
       refundMethod: 'BOTH',
@@ -331,7 +348,7 @@ void main() {
       bankName: 'Awash',
       userId: owner,
     );
-    expect(await register(soldCash: 0, soldBank: 0), (
+    expect(await register(soldCash: 0, soldBank: 0, cashIn: 100000), (
       voids: 0,
       others: 20000,
       bank: 30000,

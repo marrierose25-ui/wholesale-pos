@@ -4,6 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart' show BulkOrderRepository, Date
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -138,15 +139,18 @@ void main() {
         ),
       );
       await frames();
-      expect(find.text('Almaz'), findsNothing);
-      await tester.tap(find.text('Faktur').first);
-      await frames();
-      await tester.tap(find.text('Jigjiga'));
-      await frames();
       expect(find.text('Almaz'), findsOneWidget);
-      expect(find.textContaining('1 item left'), findsOneWidget);
+      expect(find.text('1 item waiting'), findsOneWidget);
       await tester.tap(find.text('Almaz'));
       await frames();
+      // 20 of 50 bags are left, and the price is of those 20.
+      expect(find.text('Sold price'), findsOneWidget);
+      expect(find.text('20 bag'), findsOneWidget);
+      expect(find.text('1,000'), findsWidgets);
+      expect(find.text('Bought'), findsOneWidget);
+      expect(find.text('50 bag'), findsOneWidget);
+      expect(find.text('Given'), findsOneWidget);
+      expect(find.text('30 bag'), findsOneWidget);
       // The faktur ቀሪ እቃ page has no history card.
       expect(find.textContaining('Given by warehouse'), findsNothing);
       await tester.tap(find.text('All'));
@@ -166,7 +170,7 @@ void main() {
           .where((e) => e.filterKeys.contains('faktur'))
           .toList();
       expect(entries, hasLength(1));
-      expect(entries.single.lines.single.qtyText, '20 bag');
+      expect(entries.single.lines.single.qtyText, '50 bag · 20 given');
       final warehouse = WarehouseHistorySource(
         SqflitePicklistRepository(db),
         bulkOrders: bulk,
@@ -175,10 +179,10 @@ void main() {
           .where((e) => e.filterKeys.contains('faktur'))
           .toList();
       expect(gives, hasLength(1));
-      expect(gives.single.lines.single.qtyText, '30 bag');
+      expect(gives.single.lines.single.qtyText, '50 bag · 30 given');
       expect((await bulk.get('order')).hasPickupLeft, isFalse);
       expect(find.text('Almaz'), findsNothing);
-      expect(find.text('No fakturs waiting to collect'), findsOneWidget);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
     });
   });
 
@@ -188,6 +192,61 @@ void main() {
       await tester.pump(const Duration(milliseconds: 30));
     }
   }
+
+  testWidgets('history keeps what was bought, given and refunded', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      // 30 of 50 were given by warehouse and 20 wait in ቀሪ እቃ: refund them.
+      await bulk.cancelLines(
+        orderId: 'order',
+        quantitiesMilliunits: {'line': 20000},
+        refundMethod: 'REST',
+        userId: 'owner',
+      );
+      for (final source in <HistorySource>[
+        PickupHistorySource(pickups, bulkOrders: bulk),
+        WarehouseHistorySource(SqflitePicklistRepository(db), bulkOrders: bulk),
+      ]) {
+        final entry = (await source.load(
+          DateRange.today(),
+        )).singleWhere(
+          (e) =>
+              e.filterKeys.contains('faktur') &&
+              // The refund has its own card, on the day it was made.
+              !e.filterKeys.contains('refunds'),
+        );
+        expect(
+          entry.lines.single.qtyText,
+          '50 bag · 30 given · 20 refunded',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => source.open(context, entry),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await frames(tester);
+        for (final text in ['50 bag', '30 bag', '20 bag', '0 bag']) {
+          expect(find.text(text), findsOneWidget);
+        }
+        await tester.tap(find.text('By time'));
+        await frames(tester, 5);
+        expect(find.textContaining('Given by warehouse'), findsOneWidget);
+        expect(find.textContaining('Sent to ቀሪ እቃ'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  });
 
   Future<void> open(
     WidgetTester tester, {
@@ -286,10 +345,6 @@ void main() {
         user: worker(const ['pickups', 'bulk_orders_take']),
         bulkOrders: bulk,
       );
-      await tester.tap(find.text('Faktur').first);
-      await frames(tester);
-      await tester.tap(find.text('Jigjiga'));
-      await frames(tester);
       await tester.tap(find.text('Bekele'));
       await frames(tester);
       // No phone on this customer: the header is the city alone.
@@ -328,10 +383,6 @@ void main() {
       tester.view.physicalSize = size;
       await frames(tester, 3);
     }
-    await tester.tap(find.text('Faktur').first);
-    await frames(tester);
-    await tester.tap(find.text('Jigjiga'));
-    await frames(tester);
     await tester.tap(find.text('Almaz'));
     await frames(tester);
   }
@@ -428,6 +479,7 @@ void main() {
       expect(await stock(), before);
       final shifts = SqfliteShiftRepository(db);
       final shift = await shifts.ensureActiveShift('owner');
+      await shifts.addCashMovement(shift.id, 'DEPOSIT', 25000, 'Cash in', userId: 'owner');
       await tester.tap(find.text('OK'));
       await frames(tester);
       await tester.tap(find.byKey(const Key('faktur_refund')));
@@ -446,7 +498,7 @@ void main() {
       // Cash given back leaves the drawer.
       expect(
         (await shifts.getShiftSummary(shift))['expected_cash'],
-        shift.openingCashMinorUnits - 5 * 5000,
+        shift.openingCashMinorUnits,
       );
       // The result card closes by itself.
       await frames(tester, 60);
@@ -473,7 +525,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      await SqfliteShiftRepository(db).ensureActiveShift('owner');
+      final shifts = SqfliteShiftRepository(db);
+      final shift = await shifts.ensureActiveShift('owner');
+      await shifts.addCashMovement(shift.id, 'DEPOSIT', 100000, 'Cash in', userId: 'owner');
       await bulk.payFaktur(
         orderId: 'order',
         cashMinor: 50000,
@@ -490,8 +544,8 @@ void main() {
       );
       await frames(tester);
       // 20 left are worth 1,000. All of it goes back, though only 500 is
-      // marked as paid.
-      expect(find.text('1,000'), findsNWidgets(2));
+      // marked as paid. The page behind shows it once more as the sold price.
+      expect(find.text('1,000'), findsNWidgets(3));
       expect(find.byKey(const ValueKey('pickup_refund_REST')), findsOneWidget);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
       await frames(tester, 40);
@@ -503,7 +557,7 @@ void main() {
     });
   });
 
-  testWidgets('faktur history shows its ቀሪ እቃ as Waiting, then as Given', (
+  testWidgets('faktur history shows its ቀሪ እቃ like Warehouse history, with the detail', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -545,9 +599,8 @@ void main() {
         tester.getRect(find.text('ቀሪ እቃ').first).bottom,
         lessThanOrEqualTo(tester.getRect(find.byType(TextField).first).top),
       );
-      expect(find.text('20 bag'), findsOneWidget);
-      expect(find.text('Waiting'), findsOneWidget);
-      expect(find.text('Given'), findsNothing);
+      // Goods that still wait are on the ቀሪ እቃ list, not in history.
+      expect(find.text('No matching entries'), findsOneWidget);
 
       await bulk.take(lineId: 'line', quantityMilliunits: 15000, userId: 'owner');
       await bulk.cancelLines(
@@ -557,11 +610,129 @@ void main() {
         userId: 'owner',
       );
       await showHistory();
-      expect(find.text('Waiting'), findsNothing);
-      expect(find.text('15 bag'), findsOneWidget);
-      expect(find.text('Given'), findsOneWidget);
+      expect(
+        find.textContaining('15 given · 5 refunded'),
+        findsOneWidget,
+      );
+      expect(find.text('Finished'), findsNothing);
+      await tester.tap(find.textContaining('15 given · 5 refunded'));
+      await frames(tester);
+      for (final column in ['Bought', 'Given', 'Refunded', 'Left']) {
+        expect(find.text(column), findsOneWidget);
+      }
       expect(find.text('5 bag'), findsOneWidget);
-      expect(find.text('Refunded'), findsOneWidget);
+      expect(find.text('By time'), findsOneWidget);
+    });
+  });
+
+  Future<void> addWorker(String permissions) => db.insert('users', {
+    'id': 'worker-id',
+    'username': 'Hodan',
+    'password_hash': 'x',
+    'salt': 'x',
+    'role': 'CASHIER',
+    'permissions': permissions,
+    'created_at': stamp,
+  });
+
+  Future<void> openFakturPage(WidgetTester tester, User user) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: AppTheme.dark(),
+        home: BulkOrdersScreen(repository: bulk, currentUser: user),
+      ),
+    );
+    await frames(tester);
+    await tester.tap(find.text('ቀሪ እቃ'));
+    await frames(tester);
+  }
+
+  testWidgets('ቀሪ እቃ in Faktur and in Warehouse is one list', (tester) async {
+    await tester.runAsync(() async {
+      await addWorker('["bulk_orders","pickups"]');
+      final user = worker(const ['bulk_orders', 'pickups']);
+      Future<void> handOver(String amount) async {
+        await tester.tap(find.text('Almaz'));
+        await frames(tester);
+        await tester.enterText(find.byType(TextField), amount);
+        await frames(tester, 3);
+        await tester.tap(find.text('Hand over'));
+        await frames(tester, 60);
+      }
+
+      // Given in Faktur: Warehouse has less too.
+      await openFakturPage(tester, user);
+      expect(find.text('20 bag waiting'), findsOneWidget);
+      await handOver('5');
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, user: user, bulkOrders: bulk);
+      expect(find.text('15 bag waiting'), findsOneWidget);
+
+      // Given in Warehouse: Faktur has less too.
+      await handOver('5');
+      await tester.pumpWidget(const SizedBox());
+      await openFakturPage(tester, user);
+      expect(find.text('10 bag waiting'), findsOneWidget);
+
+      // The rest is refunded in Faktur: it leaves both lists.
+      await tester.tap(find.text('Almaz'));
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('faktur_refund')));
+      await frames(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '10',
+      );
+      await frames(tester, 3);
+      await tester.tap(find.text('No money back'));
+      await frames(tester, 3);
+      await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
+      await frames(tester, 60);
+      expect((await bulk.get('order')).hasPickupLeft, isFalse);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
+
+      // And stands in the ቀሪ እቃ history of both.
+      const done = '50 bag · 10 given · 10 refunded';
+      Future<void> history() async {
+        await tester.tap(find.byKey(const Key('more-menu-button')).last);
+        await frames(tester);
+        await tester.tap(find.text('History').last);
+        await frames(tester);
+        expect(find.text('ቀሪ እቃ history'), findsOneWidget);
+        expect(find.text(done), findsWidgets);
+      }
+
+      await history();
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, user: user, bulkOrders: bulk);
+      expect(find.text('No customers waiting to collect'), findsOneWidget);
+      await history();
+    });
+  });
+
+  testWidgets('a Faktur user without the ቀሪ እቃ tick reads the list but cannot '
+      'hand over', (tester) async {
+    await tester.runAsync(() async {
+      await addWorker('["bulk_orders"]');
+      await openFakturPage(tester, worker(const ['bulk_orders']));
+      expect(find.text('20 bag waiting'), findsOneWidget);
+      await tester.tap(find.text('Almaz'));
+      await frames(tester);
+      expect(find.text('Sold price'), findsOneWidget);
+      expect(find.text('Hand over'), findsNothing);
+      expect(find.byType(QtyStepper), findsNothing);
+      expect(
+        bulk.take(
+          lineId: 'line',
+          quantityMilliunits: 1000,
+          userId: 'worker-id',
+        ),
+        throwsException,
+      );
     });
   });
 
@@ -576,22 +747,16 @@ void main() {
         user: worker(const ['pickups']),
         bulkOrders: refused,
       );
-      expect(find.text('Orders'), findsOneWidget);
-      expect(find.text('Faktur'), findsOneWidget);
       expect(find.text('No customers waiting to collect'), findsOneWidget);
-      expect(find.textContaining('denied'), findsNothing);
       expect(refused.calls, greaterThan(0));
     });
   });
 
-  testWidgets('a faktur failure stays under the Faktur pill', (tester) async {
+  testWidgets('a faktur failure is said beside the orders', (tester) async {
     await tester.runAsync(() async {
       await open(tester, user: owner, bulkOrders: _RefusedBulk());
       expect(find.text('No customers waiting to collect'), findsOneWidget);
-      expect(find.textContaining('denied'), findsNothing);
-      await tester.tap(find.text('Faktur').first);
-      await frames(tester, 3);
-      expect(find.textContaining('denied'), findsOneWidget);
+      expect(find.textContaining('Fakturs not shown'), findsOneWidget);
     });
   });
 }

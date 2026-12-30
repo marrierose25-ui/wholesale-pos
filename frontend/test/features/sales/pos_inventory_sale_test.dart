@@ -99,28 +99,13 @@ void main() {
     await pumpFrames(tester, 8);
   }
 
-  /// Phone redesign (Dec 2026): a picked line opens in a sheet with its unit,
-  /// quantity and price; on a computer they stay in the row.
-  Finder lineFields() {
-    final sheet = find.descendant(
-      of: find.byType(KitDialog),
-      matching: find.byType(KitTextField),
-    );
-    return sheet.evaluate().isEmpty ? find.byType(KitTextField) : sheet;
-  }
-
-  Future<void> closeLine(WidgetTester tester) async {
-    final done = find.widgetWithText(BusyButton, 'Done');
-    if (done.evaluate().isEmpty) return;
-    await tester.tap(done);
-    await pumpFrames(tester, 20);
-  }
+  /// The first line's quantity and price come before every other field.
+  Finder lineFields() => find.byType(KitTextField);
 
   /// Picks a store on the KitSelect identified by 'pos_store_select'. When
   /// lines are already picked the control asks for confirmation; the helper
   /// confirms so the scenario can switch stores mid-sale.
   Future<void> pickStore(WidgetTester tester, String name) async {
-    await closeLine(tester);
     final select = tester.widget<KitSelect<String>>(
       find.byKey(const Key('pos_store_select')),
     );
@@ -171,7 +156,6 @@ void main() {
   }
 
   Future<void> pickCustomer(WidgetTester tester, String name) async {
-    await closeLine(tester);
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       name,
@@ -651,19 +635,18 @@ void main() {
           await pickProduct(tester, 'Cooking Oil');
 
           // A multi-unit item requires an explicit unit.
-          final unitSelect = tester.widget<KitSelect<int>>(
-            find.byType(KitSelect<int>),
-          );
-          expect(unitSelect.value, isNull);
           expect(find.text('Pick the unit of Cooking Oil to go on.'), findsWidgets);
           expect(tester.widget<BusyButton>(
             find.widgetWithText(BusyButton, 'Next: payment').last,
           ).onPressed, isNull);
-          expect([
-            for (final o in unitSelect.options) o.label,
-          ], containsAll(['Carton', 'Piece']));
-          unitSelect.onChanged?.call(1);
+          expect(find.text('Carton'), findsOneWidget);
+          await tester.tap(find.text('Piece'));
           await pumpFrames(tester, 5);
+          expect(
+            tester.widget<KitTextField>(lineFields().first).focusNode!.hasFocus,
+            isTrue,
+            reason: 'the cursor goes on to the quantity',
+          );
 
           // Whole prices have no decimal fraction.
           expect(
@@ -730,17 +713,10 @@ void main() {
         await pickStore(tester, 'Main Store');
         await pickProduct(tester, 'Sugar 1kg');
 
-        // Changed (phone redesign): the line's sheet names the unit beside
-        // the stock and offers nothing to choose.
-        expect(
-          find.descendant(
-            of: find.byType(KitDialog),
-            matching: find.textContaining('kg'),
-          ),
-          findsWidgets,
-        );
-        expect(find.byType(KitSelect<int>), findsNothing);
-        expect(find.text('Unit'), findsNothing);
+        // The line names the unit and offers nothing to choose.
+        final unit = tester.widget<KitSelect<int>>(find.byType(KitSelect<int>));
+        expect(unit.options.single.label, 'kg');
+        expect(unit.onChanged, isNull);
       });
       expect(tester.takeException(), isNull);
     });

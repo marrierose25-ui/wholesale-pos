@@ -830,4 +830,276 @@ SELECT pg_temp.expect_true('a refused giving does not bring the list back',
   AND pg_temp.lists() = 'none',
   pg_temp.verdict('picklist_item', 'cl-pi-k') || ' ' || pg_temp.lists());
 
+-- Warehouse asks retain fractional smallest units, including large-amount fallback.
+UPDATE public.pos_products SET unit = 'kg', pack_units_json = NULL
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-prod2';
+UPDATE public.sale_items SET unit_factor_milliunits = 1000, quantity_text = '1 kg'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-li-k';
+SELECT pg_temp.expect_true('fractional kg quantities', bool_and(
+  a.qty = e.qty AND a.qty_scale = e.scale AND a.unit = 'kg'))
+FROM (VALUES (1500::bigint, 1500, 1000), (2500, 2500, 1000),
+             (1250, 1250, 1000), (300, 300, 1000), (2147483500, 2147484, 1)) e(input, qty, scale)
+CROSS JOIN LATERAL public.pos_warehouse_ask('99999999-9999-9999-9999-999999999999', 'cl-li-k', e.input) a;
+UPDATE public.pos_products SET unit = 'Carton', pack_units_json = '[{"unit":"Piece","factor_milliunits":12000}]'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-prod2';
+UPDATE public.sale_items SET unit_factor_milliunits = 12000, quantity_text = '1.5 Carton'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-li-k';
+SELECT pg_temp.expect_true('carton quantities use pieces when needed', bool_and(
+  a.qty = e.qty AND a.qty_scale = e.scale))
+FROM (VALUES (18000::bigint, 18, 1), (30000, 30, 1), (15000, 15, 1),
+             (3600, 3600, 1000), (12000, 1, 1)) e(input, qty, scale)
+CROSS JOIN LATERAL public.pos_warehouse_ask('99999999-9999-9999-9999-999999999999', 'cl-li-k', e.input) a;
+UPDATE public.pos_products SET pack_units_json = '[{"unit":"Piece","factor_milliunits":10000}]'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-prod2';
+UPDATE public.sale_items SET unit_factor_milliunits = 10000
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-li-k';
+SELECT pg_temp.expect_true('12.5 pieces are exact', qty = 12500 AND qty_scale = 1000 AND unit = 'Piece')
+FROM public.pos_warehouse_ask('99999999-9999-9999-9999-999999999999', 'cl-li-k', 12500);
+
+-- ============ 1.1 exact amounts: send, give, take off, fit, merge ========
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, pack_units_json,
+   selling_price_minor_units, bought_price_minor_units, is_active,
+   created_at, updated_at)
+VALUES ('cl-prod3', '99999999-9999-9999-9999-999999999999', 'CL Rice', 'CL3',
+        'kg', NULL, 1000, 600, 1, now(), now());
+INSERT INTO public.store_inventory
+  (id, customer_id, store_id, product_id, on_hand_milliunits,
+   reorder_milliunits, created_at, updated_at)
+VALUES ('si-cl3', '99999999-9999-9999-9999-999999999999', 'cl-store',
+        'cl-prod3', 100000, 0, now(), now());
+UPDATE public.pos_products SET unit = 'Carton',
+  pack_units_json = '[{"unit":"Piece","factor_milliunits":10000}]'
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-prod2';
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-w', 'CL-R-W', 'cl-owner', 'fp-cl1', 'cl-shift',
+   2750, 0, 2750, 'CASH', 2750, 0, 'COMPLETED', 'CL Walkin', true, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES
+  ('99999999-9999-9999-9999-999999999999', 'cl-li-w1', 'cl-sale-w', 'cl-prod3', 'CL Rice',
+   1000, '1.5', 1500, 1000, 0, 1500),
+  ('99999999-9999-9999-9999-999999999999', 'cl-li-w2', 'cl-sale-w', 'cl-prod2', 'CL Prod 2',
+   1000, '1.25', 1250, 10000, 0, 1250);
+SELECT public.pos_send_pickup_to_warehouse('99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-w',
+  '[{"sale_item_id":"cl-li-w1","quantity_milliunits":1500},
+    {"sale_item_id":"cl-li-w2","quantity_milliunits":12500}]'::jsonb, 'cl-store');
+CREATE OR REPLACE FUNCTION pg_temp.wline() RETURNS text
+LANGUAGE sql AS $$
+  SELECT COALESCE(string_agg(i.requested_qty || '/' || i.qty_scale || '@' || i.taken_qty
+      || ' ' || COALESCE(i.unit, '?'), ', ' ORDER BY i.product_name), 'none')
+  FROM public.picklists p
+  JOIN public.picklist_items i
+    ON i.customer_id = p.customer_id AND i.picklist_id = p.id
+  WHERE p.customer_id = '99999999-9999-9999-9999-999999999999'
+    AND p.sale_id = 'cl-sale-w' AND p.deleted_at IS NULL AND i.deleted_at IS NULL
+$$;
+SELECT pg_temp.expect_true('send stores exact parts in thousandths',
+  pg_temp.wline() = '12500/1000@0 Piece, 1500/1000@0 kg', pg_temp.wline());
+
+-- Give 0.75 kg of the 1.5 kg line from the list.
+SELECT public.pos_give_picklist_items('99999999-9999-9999-9999-999999999999', 'cl-owner',
+  (SELECT id FROM public.picklists WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-w' AND deleted_at IS NULL),
+  (SELECT jsonb_agg(jsonb_build_object('id', i.id, 'taken_qty', 750))
+     FROM public.picklist_items i JOIN public.picklists p
+       ON p.customer_id = i.customer_id AND p.id = i.picklist_id
+    WHERE p.customer_id = '99999999-9999-9999-9999-999999999999'
+      AND p.sale_id = 'cl-sale-w' AND i.deleted_at IS NULL
+      AND i.product_name = 'CL Rice'));
+SELECT pg_temp.expect_true('giving a part keeps thousandths',
+  pg_temp.wline() = '12500/1000@0 Piece, 1500/1000@750 kg', pg_temp.wline());
+SELECT pg_temp.expect_true('giving a part records 0.75 kg picked up',
+  (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_item_id = 'cl-li-w1' AND kind = 'PICKUP') = 750);
+
+-- Refund the rest of the kg line: the list ends at 0.75 given and 0.75 asked.
+SELECT public.pos_cancel_pickup_remainder('99999999-9999-9999-9999-999999999999', 'cl-owner',
+  'cl-sale-w', '[{"sale_item_id":"cl-li-w1","quantity_milliunits":750}]'::jsonb, 'CASH');
+SELECT pg_temp.expect_true('refunding the rest keeps what was given',
+  pg_temp.wline() = '12500/1000@0 Piece, 750/1000@750 kg', pg_temp.wline());
+
+-- 2 kg sent, 1 kg given, refund 0.5 kg: the whole line is promoted to 1000.
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-x', 'CL-R-X', 'cl-owner', 'fp-cl1', 'cl-shift',
+   2000, 0, 2000, 'CASH', 2000, 0, 'COMPLETED', 'CL Walkin', true, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-li-x', 'cl-sale-x', 'cl-prod3', 'CL Rice',
+   1000, '2', 2000, 1000, 0, 2000);
+SELECT public.pos_send_pickup_to_warehouse('99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-x',
+  '[{"sale_item_id":"cl-li-x","quantity_milliunits":2000}]'::jsonb, 'cl-store');
+CREATE OR REPLACE FUNCTION pg_temp.xline() RETURNS text
+LANGUAGE sql AS $$
+  SELECT i.requested_qty || '/' || i.qty_scale || '@' || i.taken_qty
+    || ' pickup ' || i.pickup_milliunits
+  FROM public.picklists p
+  JOIN public.picklist_items i
+    ON i.customer_id = p.customer_id AND i.picklist_id = p.id
+  WHERE p.customer_id = '99999999-9999-9999-9999-999999999999'
+    AND p.sale_id = 'cl-sale-x' AND p.deleted_at IS NULL AND i.deleted_at IS NULL
+$$;
+SELECT pg_temp.expect_true('a whole 2 kg list starts at scale 1',
+  pg_temp.xline() = '2/1@0 pickup 2000', pg_temp.xline());
+SELECT public.pos_give_picklist_items('99999999-9999-9999-9999-999999999999', 'cl-owner',
+  (SELECT id FROM public.picklists WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-x' AND deleted_at IS NULL),
+  (SELECT jsonb_agg(jsonb_build_object('id', i.id, 'taken_qty', 1))
+     FROM public.picklist_items i JOIN public.picklists p
+       ON p.customer_id = i.customer_id AND p.id = i.picklist_id
+    WHERE p.customer_id = '99999999-9999-9999-9999-999999999999'
+      AND p.sale_id = 'cl-sale-x' AND i.deleted_at IS NULL));
+SELECT public.pos_cancel_pickup_remainder('99999999-9999-9999-9999-999999999999', 'cl-owner',
+  'cl-sale-x', '[{"sale_item_id":"cl-li-x","quantity_milliunits":500}]'::jsonb, 'CASH');
+SELECT pg_temp.expect_true('a part refund promotes the partly given row to 1000',
+  pg_temp.xline() = '1500/1000@1000 pickup 1500', pg_temp.xline());
+SELECT pg_temp.expect_true('refund 0.5 kg writes a 500 CANCEL row',
+  (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_id = 'cl-sale-x' AND kind = 'CANCEL') = 500,
+  (SELECT COALESCE(SUM(quantity_milliunits), 0)::text FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_id = 'cl-sale-x' AND kind = 'CANCEL'));
+
+-- pos_fit_sale_lines: 1.5 kg sold, 1 kg given, sale edited to 2.5 kg: 1.5 kg left.
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-f1', 'CL-R-F1', 'cl-owner', 'fp-cl1', 'cl-shift',
+   1500, 0, 1500, 'CASH', 1500, 0, 'COMPLETED', 'CL Walkin', false, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-li-f1', 'cl-sale-f1', 'cl-prod3', 'CL Rice',
+   1000, '1.5', 1500, 1000, 0, 1500);
+INSERT INTO public.picklists
+  (id, customer_id, customer_name, status, created_by, sale_id, created_at, updated_at)
+VALUES ('cl-pl-f1', '99999999-9999-9999-9999-999999999999', 'CL Walkin', 'PARTIAL', 'cl-owner',
+        'cl-sale-f1', now(), now());
+INSERT INTO public.picklist_items
+  (id, customer_id, picklist_id, product_name, requested_qty, taken_qty, qty_scale,
+   unit, unit_price_minor_units, line_total_minor_units, sale_item_id, updated_at)
+VALUES ('cl-pi-f1', '99999999-9999-9999-9999-999999999999', 'cl-pl-f1', 'CL Rice',
+        1500, 1000, 1000, 'kg', 1000, 1500, 'cl-li-f1', now());
+UPDATE public.sale_items SET billing_quantity_milliunits = 2500
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-li-f1';
+SELECT public.pos_fit_sale_lines('99999999-9999-9999-9999-999999999999', 'cl-sale-f1', NULL);
+SELECT pg_temp.expect_true('after editing to 2.5 kg, 1.5 kg is left',
+  (SELECT requested_qty = 2500 AND taken_qty = 1000 AND qty_scale = 1000
+     FROM public.picklist_items
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-pi-f1'),
+  (SELECT requested_qty || '/' || qty_scale || '@' || taken_qty FROM public.picklist_items
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-pi-f1'));
+
+-- A whole line (scale 1) with 2 given, open, edited to 3.5 kg: becomes 3.5 at 1000.
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-f2', 'CL-R-F2', 'cl-owner', 'fp-cl1', 'cl-shift',
+   3500, 0, 3500, 'CASH', 3500, 0, 'COMPLETED', 'CL Walkin', false, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-li-f2', 'cl-sale-f2', 'cl-prod3', 'CL Rice',
+   1000, '3.5', 3500, 1000, 0, 3500);
+INSERT INTO public.picklists
+  (id, customer_id, customer_name, status, created_by, sale_id, created_at, updated_at)
+VALUES ('cl-pl-f2', '99999999-9999-9999-9999-999999999999', 'CL Walkin', 'PARTIAL', 'cl-owner',
+        'cl-sale-f2', now(), now());
+INSERT INTO public.picklist_items
+  (id, customer_id, picklist_id, product_name, requested_qty, taken_qty, qty_scale,
+   unit, unit_price_minor_units, line_total_minor_units, sale_item_id, updated_at)
+VALUES ('cl-pi-f2', '99999999-9999-9999-9999-999999999999', 'cl-pl-f2', 'CL Rice',
+        5, 2, 1, 'kg', 1000, 5000, 'cl-li-f2', now());
+SELECT public.pos_fit_sale_lines('99999999-9999-9999-9999-999999999999', 'cl-sale-f2', NULL);
+SELECT pg_temp.expect_true('a whole line given 2 becomes 3.5 at scale 1000',
+  (SELECT requested_qty = 3500 AND taken_qty = 2000 AND qty_scale = 1000
+     FROM public.picklist_items
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-pi-f2'),
+  (SELECT requested_qty || '/' || qty_scale || '@' || taken_qty FROM public.picklist_items
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-pi-f2'));
+
+-- pos_merge_sale_list_item: old app messages keep the stored scale, scale 1
+-- messages against 1000 are read as whole units, and 1000 grows the old row.
+INSERT INTO public.sales
+  (customer_id, id, receipt_number, cashier_id, device_id, shift_id,
+   subtotal_minor_units, discount_minor_units, total_minor_units,
+   payment_method, amount_paid_minor_units, change_minor_units, status,
+   customer_name, collect_later, created_at)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-sale-mi', 'CL-R-MI', 'cl-owner', 'fp-cl1', 'cl-shift',
+   1500, 0, 1500, 'CASH', 1500, 0, 'COMPLETED', 'CL Walkin', false, now());
+INSERT INTO public.sale_items
+  (customer_id, id, sale_id, product_id, product_name_snapshot,
+   unit_price_snapshot_minor_units, quantity_text,
+   billing_quantity_milliunits, unit_factor_milliunits,
+   line_discount_minor_units, line_total_minor_units)
+VALUES ('99999999-9999-9999-9999-999999999999', 'cl-li-mi', 'cl-sale-mi', 'cl-prod3', 'CL Rice',
+   1000, '1.5', 1500, 1000, 0, 1500);
+INSERT INTO public.picklists
+  (id, customer_id, customer_name, status, created_by, sale_id, created_at, updated_at)
+VALUES ('cl-pl-mi', '99999999-9999-9999-9999-999999999999', 'CL Walkin', 'PENDING', 'cl-owner',
+        'cl-sale-mi', now(), now());
+INSERT INTO public.picklist_items
+  (id, customer_id, picklist_id, product_name, requested_qty, taken_qty, qty_scale,
+   unit, unit_price_minor_units, line_total_minor_units, sale_item_id, updated_at)
+VALUES ('cl-pi-mi', '99999999-9999-9999-9999-999999999999', 'cl-pl-mi', 'CL Rice',
+        1500, 0, 1000, 'kg', 1000, 1500, 'cl-li-mi', now());
+CREATE OR REPLACE FUNCTION pg_temp.merged(p jsonb) RETURNS text
+LANGUAGE sql AS $$
+  SELECT (x.r->>'requested_qty') || '/' || (x.r->>'qty_scale') || '@' || (x.r->>'taken_qty')
+  FROM (SELECT public.pos_merge_sale_list_item('99999999-9999-9999-9999-999999999999', 'cl-pi-mi', p) AS r) x
+$$;
+SELECT pg_temp.expect_true('a message without a scale keeps the stored 1000',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 1500, 'taken_qty', 200, 'unit', 'kg',
+    'updated_at', now() + interval '1 minute'))) = '1500/1000@200',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 1500, 'taken_qty', 200, 'unit', 'kg',
+    'updated_at', now() + interval '2 minutes'))));
+SELECT pg_temp.expect_true('a scale 1 message against 1000 becomes thousandths',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 2, 'taken_qty', 1, 'qty_scale', 1, 'unit', 'kg',
+    'updated_at', now() + interval '3 minutes'))) = '2000/1000@1000',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 2, 'taken_qty', 1, 'qty_scale', 1, 'unit', 'kg',
+    'updated_at', now() + interval '4 minutes'))));
+UPDATE public.picklist_items SET requested_qty = 2, taken_qty = 1, qty_scale = 1
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'cl-pi-mi';
+SELECT pg_temp.expect_true('a scale 1000 message grows the stored scale 1 row',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 3500, 'taken_qty', 2000, 'qty_scale', 1000, 'unit', 'kg',
+    'updated_at', now() + interval '5 minutes'))) = '3500/1000@2000',
+  pg_temp.merged(jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', 'cl-pi-mi', 'picklist_id', 'cl-pl-mi', 'product_name', 'CL Rice',
+    'requested_qty', 3500, 'taken_qty', 2000, 'qty_scale', 1000, 'unit', 'kg',
+    'updated_at', now() + interval '6 minutes'))));
+
 COMMIT;

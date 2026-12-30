@@ -38,6 +38,7 @@ class CloudPickupRepository implements PickupRepository {
             for (final line in (order['lines'] as List? ?? const []))
               WaitingPickupLine(
                 saleItemId: line['sale_item_id'] as String,
+                productId: line['product_id'] as String?,
                 productName: line['product_name'] as String,
                 orderedMilliunits: _int(line['ordered_milliunits']),
                 collectedMilliunits: _int(line['collected_milliunits']),
@@ -210,6 +211,103 @@ class CloudPickupRepository implements PickupRepository {
   }
 
   @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final json = await _api.call('list_pickup_refunds', {
+      'from': from.toUtc().toIso8601String(),
+      'to': to.toUtc().toIso8601String(),
+    });
+    final refunds = json['refunds'];
+    if (refunds is! List) return const [];
+    return [
+      for (final r in refunds)
+        PickupRefund(
+          id: r['id'] as String,
+          saleId: r['sale_id'] as String,
+          receiptNumber: r['receipt_number'] as String? ?? '',
+          customerName: r['customer_name'] as String? ?? 'Walk-in customer',
+          customerId: r['customer_id'] as String?,
+          saleDate: DateTime.parse(r['sale_date'] as String),
+          createdAt: DateTime.parse(r['created_at'] as String),
+          createdBy: r['created_by'] as String? ?? '',
+          actorName: r['actor_name'] as String?,
+          note: r['note'] as String?,
+          refundMinorUnits: _int(r['refund_minor_units']),
+          parts: [
+            for (final p in (r['parts'] as List? ?? const []))
+              PickupRefundPart(
+                method: p['method'] as String? ?? 'CASH',
+                bankName: p['bank_name'] as String?,
+                amountMinorUnits: _int(p['amount_minor_units']),
+              ),
+          ],
+          lines: [
+            for (final l in (r['lines'] as List? ?? const []))
+              PickupRefundLine(
+                saleItemId: l['sale_item_id'] as String? ?? '',
+                productName: l['product_name'] as String? ?? '',
+                stockUnit: l['stock_unit'] as String? ?? '',
+                quantityMilliunits: _int(l['quantity_milliunits']),
+                amountMinorUnits: _int(l['amount_minor_units']),
+              ),
+          ],
+        ),
+    ];
+  }
+
+  @override
+  Future<List<PickupRefund>> listFakturRefunds({
+    required DateTime from,
+    required DateTime to,
+    String? orderId,
+  }) async {
+    final json = await _api.call('list_faktur_refunds', {
+      if (orderId != null) 'order_id': orderId,
+      'from': from.toUtc().toIso8601String(),
+      'to': to.toUtc().toIso8601String(),
+    });
+    final refunds = json['refunds'];
+    if (refunds is! List) return const [];
+    return [
+      for (final r in refunds)
+        PickupRefund(
+          id: r['id'] as String,
+          saleId: r['sale_id'] as String,
+          receiptNumber: r['receipt_number'] as String? ?? '',
+          customerName: r['customer_name'] as String? ?? 'Walk-in customer',
+          customerId: r['customer_id'] as String?,
+          saleDate: DateTime.parse(r['sale_date'] as String),
+          createdAt: DateTime.parse(r['created_at'] as String),
+          createdBy: r['created_by'] as String? ?? '',
+          actorName: r['actor_name'] as String?,
+          note: r['note'] as String?,
+          refundMinorUnits: _int(r['refund_minor_units']),
+          parts: [
+            for (final p in (r['parts'] as List? ?? const []))
+              PickupRefundPart(
+                method: p['method'] as String? ?? 'CASH',
+                bankName: p['bank_name'] as String?,
+                amountMinorUnits: _int(p['amount_minor_units']),
+              ),
+          ],
+          lines: [
+            for (final l in (r['lines'] as List? ?? const []))
+              PickupRefundLine(
+                saleItemId: l['sale_item_id'] as String? ?? '',
+                productName: l['product_name'] as String? ?? '',
+                stockUnit: l['stock_unit'] as String? ?? '',
+                quantityMilliunits: _int(l['quantity_milliunits']),
+                amountMinorUnits: _int(l['amount_minor_units']),
+              ),
+          ],
+          isFaktur: true,
+        ),
+    ];
+  }
+
+  @override
   Future<List<PickupHistoryRow>> listHistory({required String saleId}) async {
     final json = await _api.call('pickup_history', {'sale_id': saleId});
     final rows = json['rows'];
@@ -230,5 +328,19 @@ class CloudPickupRepository implements PickupRepository {
           note: row['note'] as String?,
         ),
     ];
+  }
+
+  @override
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  }) async {
+    await _api.call('undo_pickup', {
+      'sale_id': saleId,
+      'sale_item_id': saleItemId,
+      'quantity_milliunits': quantityMilliunits,
+    });
   }
 }

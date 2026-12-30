@@ -210,11 +210,19 @@ class SqfliteReportingRepository implements ReportingRepository {
     int limit = 500,
   }) async {
     await requireFeature(_db, userId, feature: 'audit');
+    // A bought price is shown only to people who may see costs.
+    var costs = true;
+    try {
+      await requireFeature(_db, userId, feature: 'cost_profit');
+    } catch (_) {
+      costs = false;
+    }
     return _db.rawQuery(
       '''
       SELECT audit_logs.action, audit_logs.details, audit_logs.created_at, users.username
       FROM audit_logs
       LEFT JOIN users ON audit_logs.user_id = users.id
+      ${costs ? '' : "WHERE audit_logs.action <> 'PRODUCT_COST_CHANGED'"}
       ORDER BY audit_logs.created_at DESC
       LIMIT ?
       ''',
@@ -853,23 +861,32 @@ class SqfliteReportingRepository implements ReportingRepository {
     DateRange? period,
   }) async {
     await requireFeature(_db, userId, feature: 'reports');
-    final rangeArgs = period == null
-        ? <dynamic>[]
-        : [period.start.toIso8601String(), period.end.toIso8601String()];
-    final rangeClause = period == null
-        ? ''
-        : ' AND sales.created_at >= ? AND sales.created_at < ?';
+    final rangeArgs = period == null ? <dynamic>[] : [
+      period.start.toIso8601String(), period.end.toIso8601String(),
+    ];
+    final saleRange = period == null ? '' : ' AND s.created_at >= ? AND s.created_at < ?';
+    final fakturRange = period == null ? '' : ' AND o.checked_at >= ? AND o.checked_at < ?';
     return _db.rawQuery('''
-      SELECT users.username, COUNT(sales.id) AS total_sales, COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units)
-        FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total_revenue
-      FROM sales
-      JOIN users ON sales.cashier_id = users.id
-      WHERE sales.status = 'COMPLETED'
-        AND ${notDemoOperator('sales.cashier_id')}
-        AND sales.payment_method IN ('CASH', 'BANK', 'MIXED')$rangeClause
-      GROUP BY users.id, users.username
+      SELECT x.cashier_id, u.username, COUNT(*) AS total_sales,
+             COALESCE(SUM(x.revenue), 0) AS total_revenue
+      FROM (
+        SELECT s.cashier_id, s.total_minor_units - COALESCE((
+          SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk
+          WHERE pk.sale_id = s.id AND pk.kind = 'CANCEL'), 0) AS revenue
+        FROM sales s WHERE s.status = 'COMPLETED'
+          AND ${notDemoOperator('s.cashier_id')}$saleRange
+        UNION ALL
+        SELECT o.created_by AS cashier_id, SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+          * l.unit_price_minor_units + 500) / 1000) AS revenue
+        FROM bulk_orders o JOIN bulk_order_lines l ON l.order_id = o.id
+        WHERE o.checked_at IS NOT NULL AND l.deleted_at IS NULL
+          AND l.quantity_milliunits > l.cancelled_milliunits
+          AND ${notDemoOperator('o.created_by')}$fakturRange
+        GROUP BY o.id, o.created_by
+      ) x LEFT JOIN users u ON u.id = x.cashier_id
+      GROUP BY x.cashier_id, u.username
       ORDER BY total_revenue DESC
-    ''', rangeArgs);
+    ''', [...rangeArgs, ...rangeArgs]);
   }
 }
 

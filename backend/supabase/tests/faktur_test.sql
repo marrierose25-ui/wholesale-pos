@@ -1394,11 +1394,12 @@ BEGIN
     ALTER TABLE public.sale_pickups DISABLE TRIGGER sale_pickups_no_delete;
     ALTER TABLE public.bulk_order_takes DISABLE TRIGGER bulk_order_takes_no_delete;
     ALTER TABLE public.bulk_order_payments DISABLE TRIGGER bulk_order_payments_no_delete;
+    ALTER TABLE public.bulk_order_cancels DISABLE TRIGGER bulk_order_cancels_no_delete;
     FOREACH v_table IN ARRAY ARRAY[
       'sync_mirror', 'sync_outbox', 'stock_movements', 'stock_operations',
       'sale_pickups', 'picklist_items', 'picklists',
       'sale_payment_changes', 'sale_revisions',
-      'bulk_order_takes', 'bulk_order_payments', 'bulk_order_lines',
+      'bulk_order_cancels', 'bulk_order_takes', 'bulk_order_payments', 'bulk_order_lines',
       'bulk_orders', 'faktur_cities', 'credit_repayments', 'void_requests',
       'cash_movements', 'sale_payments', 'sale_items', 'sales',
       'workers_pay_entries', 'purchase_revisions',
@@ -1417,6 +1418,7 @@ BEGIN
     ALTER TABLE public.sale_pickups ENABLE TRIGGER sale_pickups_no_delete;
     ALTER TABLE public.bulk_order_takes ENABLE TRIGGER bulk_order_takes_no_delete;
     ALTER TABLE public.bulk_order_payments ENABLE TRIGGER bulk_order_payments_no_delete;
+    ALTER TABLE public.bulk_order_cancels ENABLE TRIGGER bulk_order_cancels_no_delete;
     DELETE FROM public.device_registrations
      WHERE activation_code IN ('R5-CODE-AAAA-BBBB-CCCC-DDDD',
                                'R5-CODE-EEEE-FFFF-1111-2222');

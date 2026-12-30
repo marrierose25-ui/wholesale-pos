@@ -6,6 +6,7 @@ import '../../core/history/history.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import '../pickups/faktur_give_history.dart';
 import 'picklist_detail_screen.dart';
 
 /// Warehouse history on the shared history engine:
@@ -15,12 +16,14 @@ class WarehouseHistoryScreen extends StatelessWidget {
   final PicklistRepository repository;
   final BulkOrderRepository? bulkOrders;
   final bool showMoney;
+  final User? currentUser;
 
   const WarehouseHistoryScreen({
     super.key,
     required this.repository,
     this.bulkOrders,
     this.showMoney = false,
+    this.currentUser,
   });
 
   @override
@@ -31,6 +34,7 @@ class WarehouseHistoryScreen extends StatelessWidget {
         repository,
         bulkOrders: bulkOrders,
         showMoney: showMoney,
+        currentUser: currentUser,
       ),
       searchHint: 'Search customer or item',
       emptyText: 'No warehouse lists in this period',
@@ -42,15 +46,18 @@ class WarehouseHistorySource implements HistorySource {
   final PicklistRepository repository;
   final BulkOrderRepository? bulkOrders;
   final bool showMoney;
+  final User? currentUser;
 
   WarehouseHistorySource(
     this.repository, {
     this.bulkOrders,
     this.showMoney = false,
+    this.currentUser,
   });
 
   final Map<String, Picklist> _byId = {};
   final Map<String, int> _totals = {};
+  final Map<String, BulkOrder> _fakturs = {};
 
   @override
   List<HistoryFilter> get filters => [
@@ -74,72 +81,16 @@ class WarehouseHistorySource implements HistorySource {
     );
     _byId.clear();
     _totals.clear();
+    _fakturs.clear();
     final entries = [
       for (var i = 0; i < inRange.length; i++) _entry(inRange[i], items[i]),
     ];
     final bulk = bulkOrders;
     if (bulk != null) {
       for (final order in await bulk.list()) {
-        final days = <DateTime, List<BulkOrderTake>>{};
-        for (final take in order.takes) {
-          final isPickup = order.takes.any(
-            (later) =>
-                later.isLater &&
-                later.lineId == take.lineId &&
-                !take.createdAt.isBefore(later.createdAt),
-          );
-          if (!take.isTake ||
-              isPickup ||
-              take.createdAt.isBefore(range.start) ||
-              !take.createdAt.isBefore(range.end)) {
-            continue;
-          }
-          final time = toAddisAbabaTime(take.createdAt);
-          days
-              .putIfAbsent(DateTime(time.year, time.month, time.day), () => [])
-              .add(take);
-        }
-        for (final day in days.entries) {
-          final lines = <String, int>{};
-          for (final take in day.value) {
-            lines.update(
-              take.lineId,
-              (n) => n + take.quantityMilliunits,
-              ifAbsent: () => take.quantityMilliunits,
-            );
-          }
-          final name = (order.customerName ?? '').trim().isEmpty
-              ? order.numberLabel
-              : order.customerName!.trim();
-          entries.add(
-            HistoryEntry(
-              id: 'faktur_${order.id}_${day.key.toIso8601String()}',
-              partyName: name,
-              partyInitial: name.characters.first.toUpperCase(),
-              partySub: '',
-              docNo: order.numberLabel,
-              time: toAddisAbabaTime(day.value.last.createdAt),
-              day: day.key,
-              lines: [
-                for (final line in order.lines)
-                  if (lines.containsKey(line.id))
-                    HistoryLine(
-                      label: line.productNameSnapshot,
-                      qtyText:
-                          '${MoneyUtils.milliunitsToString(lines[line.id]!)} ${line.unitLabel ?? ''}'
-                              .trim(),
-                    ),
-              ],
-              chips: const [StatusChipData('Faktur', tone: StatusTone.purple)],
-              searchText: [
-                name,
-                order.numberLabel,
-                for (final line in order.lines)
-                  if (lines.containsKey(line.id)) line.productNameSnapshot,
-              ].join(' ').toLowerCase(),
-              filterKeys: const {'faktur'},
-            ),
-          );
+        for (final entry in fakturGiveEntries(order, range, pickup: false)) {
+          _fakturs[entry.id] = order;
+          entries.add(entry);
         }
       }
     }
@@ -166,7 +117,8 @@ class WarehouseHistorySource implements HistorySource {
     final time = toAddisAbabaTime(p.createdAt);
     String qty(PicklistItem i) {
       final unit = (i.unit ?? '').trim();
-      return unit.isEmpty ? '${i.requestedQty}' : '${i.requestedQty} $unit';
+      final amount = i.formatQty(i.requestedQty);
+      return unit.isEmpty ? amount : '$amount $unit';
     }
 
     return HistoryEntry(
@@ -220,30 +172,11 @@ class WarehouseHistorySource implements HistorySource {
 
   @override
   Future<void> open(BuildContext context, HistoryEntry entry) async {
-    if (entry.filterKeys.contains('faktur')) {
+    final faktur = _fakturs[entry.id];
+    if (faktur != null) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => HistoryPreviewScaffold(
-            title: entry.docNo,
-            chips: entry.chips,
-            details: [
-              HistoryDetail('Customer', entry.partyName),
-              HistoryDetail('Date', formatHistoryDay(entry.day)),
-            ],
-            tabs: [
-              HistoryTab(
-                'Items',
-                (_) => KitCard(
-                  child: Column(
-                    children: [
-                      for (final line in entry.lines)
-                        SummaryRow(line.label, line.qtyText),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+          builder: (_) => FakturGiveDetail(order: faktur, entry: entry),
         ),
       );
       return;
@@ -257,6 +190,8 @@ class WarehouseHistorySource implements HistorySource {
           picklist: p,
           canEdit: false,
           canTake: false,
+          userId: currentUser?.id,
+          canUndoGive: currentUser?.role == 'OWNER',
         ),
       ),
     );

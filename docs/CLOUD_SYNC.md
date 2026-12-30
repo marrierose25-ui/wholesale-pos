@@ -32,6 +32,12 @@ the line "No internet. Numbers may be old or missing." stands over it.
   to the refused list in Settings > Cloud Sync, with the reason, to try again or
   throw away), anything else (stays and is sent again; a row that must wait is
   tried after 2, 4, 8 … at most 60 minutes).
+- **Throwing away** (owner only, `sync/discard_refused.dart`). The device ends
+  up like one that never made the change, or the entry stays. A new sale is
+  removed whole. An edit, hand-over, stock operation and the like were already
+  taken back when refused. A record (item, customer, store, worker) only if the
+  cloud has an older copy, remembered in `settings` as `sent:<type>:<id>`.
+  Everything else can not be thrown away.
 - **Pull.** Each table keeps its own place (`sync_cursor.<table>`), saved only
   after its page is written. Tables come parents first. A row whose parent has
   not arrived stops its page and is asked for again; after 20 tries it is passed
@@ -70,7 +76,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   lost, brings them once more, whether it was applied or refused.
 - **A refused action is undone on its device** (`SyncPullApplier.undoRefused`):
   a sale or purchase edit, goods given or cancelled, a warehouse line, a
-  faktur's goods or payment. The entry stays in the refused list.
+  faktur's goods or payment, Salesman goods taken back or a payment undone. The
+  entry stays in the refused list.
 - **Two people change the same sale or purchase offline:** the first to arrive
   stays. **The same faktur:** both changes are kept, but goods are given once.
   The second device that gives them is refused, and an edit or a cancel that
@@ -91,6 +98,14 @@ the line "No internet. Numbers may be old or missing." stands over it.
 
 ## Stock
 
+Warehouse picklist quantities carry their scale with the row. Requested and
+given amounts are compared in the same scale. Older messages without a scale
+keep the server's stored scale.
+
+An owner's undo of a give travels as the lower `taken_qty` with a higher
+`undone_qty`, plus an `UNDO_PICKUP` row for later goods. A lower amount without
+a higher `undone_qty` never takes a give back.
+
 - Selling takes stock off in the sale's own transaction, only from a store with
   `pos_direct_deduction`. Each line has one movement `stock:<line id>:deduct`
   and at most one `stock:<line id>:restore`. Transfers, counts, purchases and
@@ -109,7 +124,14 @@ the line "No internet. Numbers may be old or missing." stands over it.
 - **Average cost** is the server's. A device never sends it.
 - A void or a return brings goods back at the cost they left with.
 
+A sale a till made before it heard of a carton size change is kept at the size
+it was sold with; the web, which is always online, refuses a size the item no
+longer has.
+
 ## Faktur
+
+`bulk_order_cancels` records the lines of each refund group. A cancel row
+counts only when the corresponding quantity was cancelled on the faktur.
 
 - Making a faktur takes its goods out of the stock (`bulk_order_reserve`); an
   edit or a cancel sends only the difference. Giving goods moves no stock.
@@ -138,6 +160,10 @@ the line "No internet. Numbers may be old or missing." stands over it.
   off the lists (`pos_take_off_warehouse`). A list without goods left is gone.
 - **Refunded goods go back to the store they came from**, also goods that an edit
   added to the sale. A void after it returns only what was still out.
+- **A Salesman payment counts once the owner says so.** The server writes a
+  worker's payment as `PENDING`, whatever the device sent, and only an owner's
+  answer changes it. The first answer stays. Its cash is on the drawer that was
+  open when the owner answered.
 - **Salesman bought prices** are sent only to a device with an owner's live
   grant.
 - **Practice sales** of the `demo` account stay out of the reports and the

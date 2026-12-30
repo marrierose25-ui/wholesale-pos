@@ -1012,6 +1012,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "add_customer",
   "delete_picklist_item",
   "delete_picklist",
+  "undo_give_picklist_item",
   "list_stores",
   "list_sellable_stores",
   "search_pos_products",
@@ -1079,11 +1080,15 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_waiting_pickups",
   "list_done_pickups",
   "record_pickup",
+  "undo_pickup",
+  "undo_give_salesman_sale",
   "list_warehouse_stores",
   "send_pickup_to_warehouse",
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",
+  "list_pickup_refunds",
+  "list_faktur_refunds",
   // Bulk orders: entry/edit, worker take tick, owner money actions.
   "list_bulk_orders",
   "get_bulk_order",
@@ -1100,6 +1105,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_bulk_customers",
   "save_bulk_customer",
   "remove_bulk_customer",
+  "set_bulk_customer_discount",
+  "approve_salesman_payment",
+  "reject_salesman_payment",
   // Faktur cities, oldest-first payment, left for pickup, and the
   // cancel credits behind the customer tiles.
   "list_faktur_cities",
@@ -1137,6 +1145,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "release_salesman_sale",
   "pay_salesman_sale",
   "cancel_salesman_sale",
+  "undo_salesman_payment",
+  "return_salesman_sale",
 ];
 
 Deno.test(

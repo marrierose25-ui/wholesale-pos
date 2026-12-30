@@ -409,10 +409,14 @@ class BulkCustomer {
   final String? cityId;
   final int openOrders;
 
+  /// New fakturs of this customer show the discount box.
+  final bool discountOn;
+
   const BulkCustomer({
     required this.customer,
     this.cityId,
     this.openOrders = 0,
+    this.discountOn = false,
   });
 }
 

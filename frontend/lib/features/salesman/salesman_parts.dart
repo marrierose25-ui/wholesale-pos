@@ -27,12 +27,24 @@ List<StatusChip> salesmanSaleChips(SalesmanSale s) => [
       const StatusChip('Released', tone: StatusTone.blue)
     else
       const StatusChip('Saved'),
-    if (s.isPaid)
+    if (s.paidTooMuch > 0)
+      StatusChip(
+        'Paid too much: ${formatMoney(s.paidTooMuch)}',
+        tone: StatusTone.red,
+      )
+    else if (s.isPaid)
       const StatusChip('Paid', tone: StatusTone.blue)
     else
       StatusChip(
         s.paid > 0 ? '${formatMoney(s.remaining)} remaining' : 'Not paid',
         tone: StatusTone.amber,
+      ),
+    if (s.waiting > 0)
+      const StatusChip('Payment waiting', tone: StatusTone.amber),
+    if (s.returnedMilliunits > 0 && !s.isCancelled)
+      StatusChip(
+        '${formatQty(s.returnedMilliunits, s.unit)} returned',
+        tone: StatusTone.purple,
       ),
   ],
 ];

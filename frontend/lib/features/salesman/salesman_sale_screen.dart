@@ -6,13 +6,15 @@ import 'package:pos_core/pos_core.dart';
 import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/payments/bank_picker.dart';
+import '../../core/payments/money_back.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import 'salesman_dialogs.dart';
 import 'salesman_parts.dart';
 
-/// One sale and its steps. Only the owner gets buttons.
+/// One sale and its steps. Whoever opens it may release it and enter a
+/// payment; the owner approves, edits and cancels.
 class SalesmanSaleScreen extends StatefulWidget {
   final SalesmanRepository repository;
   final User currentUser;
@@ -81,20 +83,105 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
 
   Future<void> _cancel() async {
     final sale = _sale;
-    final ok = await confirmAction(
+    // A paid sale asks how the money goes back; the loan choice stays out.
+    final RefundWay? way;
+    if (sale.paid > 0) {
+      way = await askMoneyBack(
+        context,
+        title: 'Cancel sale ${sale.numberLabel}?',
+        message:
+            '${formatQty(sale.quantityMilliunits, sale.unit)} goes back to '
+            '${sale.itemName}. Give ${formatMoney(sale.paid)} back to '
+            '${sale.customerName}.',
+        total: sale.paid,
+        confirmLabel: 'Cancel sale',
+      );
+      if (way == null || !mounted) return;
+    } else {
+      final ok = await confirmAction(
+        context,
+        title: 'Cancel sale ${sale.numberLabel}?',
+        message:
+            '${formatQty(sale.quantityMilliunits, sale.unit)} goes back to '
+            '${sale.itemName}.',
+        confirmLabel: 'Cancel sale',
+        danger: true,
+      );
+      if (!ok || !mounted) return;
+      way = null;
+    }
+    final done = await runAction<bool>(
       context,
-      title: 'Cancel sale ${sale.numberLabel}?',
-      message:
-          '${formatQty(sale.quantityMilliunits, sale.unit)} goes back to '
-          '${sale.itemName}.'
-          '${sale.paid > 0 ? ' Give ${formatMoney(sale.paid)} back to ${sale.customerName}.' : ''}',
-      confirmLabel: 'Cancel sale',
-      danger: true,
+      action: () async {
+        await widget.repository.cancel(sale.id, refund: way, userId: _user);
+        return true;
+      },
+      successTitle: 'Sale cancelled',
+      successDetail: (_) => sale.numberLabel,
+      failTitle: 'Not cancelled',
     );
-    if (ok && mounted) {
-      await _step(widget.repository.cancel, 'Sale cancelled', 'Not cancelled');
+    if (done == true) {
+      widget.onDataChanged?.call();
+      if (mounted) await _reload();
     }
   }
+
+  Future<void> _undo(SalesmanPayment p) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Undo this payment?',
+      message:
+          '${salesmanPaymentWay(p)} ${formatMoney(p.amountMinorUnits)} of '
+          '${_sale.customerName} is owed again.'
+          '${p.method == 'CASH' ? ' The cash leaves the Register today.' : ''}',
+      confirmLabel: 'Undo payment',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await _after(
+      undoSalesmanPayment(
+        context,
+        repository: widget.repository,
+        sale: _sale,
+        payment: p,
+        userId: _user,
+      ),
+    );
+  }
+
+  Future<void> _undoGive() async {
+    final sale = _sale;
+    final qty = formatQty(sale.quantityMilliunits, sale.unit);
+    final ok = await confirmAction(
+      context,
+      title: 'Undo giving $qty?',
+      message: '${sale.itemName} waits in the Warehouse again. The money stays.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await _after(
+      runAction<bool>(
+        context,
+        action: () async {
+          await widget.repository.undoGive(sale.id, userId: _user);
+          return true;
+        },
+        successTitle: 'Give undone',
+        successDetail: (_) => '${sale.itemName} $qty',
+        failTitle: 'Not undone',
+      ).then((done) => done == true),
+    );
+  }
+
+  Future<void> _return() => _after(
+    showSalesmanReturnDialog(
+      context,
+      repository: widget.repository,
+      sale: _sale,
+      userId: _user,
+    ),
+  );
 
   Future<void> _after(Future<bool> dialog) async {
     if (!await dialog) return;
@@ -105,9 +192,21 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
   Future<void> _pay() => _after(
     showSalesmanPayDialog(
       context,
+      owner: _owner,
       repository: widget.repository,
       sale: _sale,
       userId: _user,
+    ),
+  );
+
+  Future<void> _decide(SalesmanPayment p, bool approve) => _after(
+    decideSalesmanPayment(
+      context,
+      repository: widget.repository,
+      sale: _sale,
+      payment: p,
+      userId: _user,
+      approve: approve,
     ),
   );
 
@@ -128,14 +227,15 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
     final sale = _sale;
     final chips = salesmanSaleChips(sale);
     final edit = _owner && sale.canEdit;
+    final ret = _owner && sale.returnableMilliunits > 0;
     final next = [
-      if (_owner && sale.canRelease)
+      if (sale.canRelease)
         BusyButton(
           label: 'Release',
           style: BusyButtonStyle.blue,
           onPressed: _release,
         ),
-      if (_owner && sale.canPay)
+      if (sale.canPay)
         BusyButton(
           label: 'Mark as paid',
           style: BusyButtonStyle.outline,
@@ -153,6 +253,10 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
             tooltip: 'Sale options',
             items: [
               if (phone && edit) MoreMenuItem(label: 'Edit', onTap: _edit),
+              if (ret)
+                MoreMenuItem(label: 'Return', onTap: _return),
+              if (ret && sale.returns.isEmpty)
+                MoreMenuItem(label: 'Undo give', onTap: _undoGive),
               if (phone && edit)
                 MoreMenuItem(
                   label: 'Cancel sale',
@@ -180,15 +284,28 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                 SummaryRow('Total', '${formatMoney(sale.total)} Br', big: true),
                 SummaryRow('Paid', formatMoney(sale.paid)),
                 SummaryRow(
-                  'Remaining',
-                  formatMoney(sale.isCancelled ? 0 : sale.remaining),
-                  tone: sale.isPaid || sale.isCancelled
+                  sale.paidTooMuch > 0 && !sale.isCancelled
+                      ? 'Paid too much'
+                      : 'Remaining',
+                  formatMoney(
+                    sale.isCancelled ? 0 : sale.remaining.abs(),
+                  ),
+                  tone: sale.remaining == 0 || sale.isCancelled
                       ? SummaryTone.normal
+                      : sale.paidTooMuch > 0
+                      ? SummaryTone.red
                       : SummaryTone.amber,
                 ),
+                if (sale.moneyBack > 0)
+                  SummaryRow(
+                    'Money given back',
+                    formatMoney(sale.moneyBack),
+                  ),
               ],
             ),
           ),
+          for (final p in sale.waitingPayments) _waiting(p),
+          _money(sale),
           _steps(sale),
           if (!phone) ...[
             ...next,
@@ -204,7 +321,122 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                 style: BusyButtonStyle.outline,
                 onPressed: _cancel,
               ),
+            if (ret)
+              BusyButton(
+                label: 'Return',
+                style: BusyButtonStyle.outline,
+                onPressed: _return,
+              ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _waiting(SalesmanPayment p) => KitCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SummaryRow(
+          'Waiting for the owner',
+          formatMoney(p.amountMinorUnits),
+          tone: SummaryTone.amber,
+          bold: true,
+        ),
+        Text(
+          '${salesmanPaymentWay(p)}'
+          '${p.createdByName == null ? '' : ' · ${p.createdByName}'}'
+          ' · ${formatAddisDateTime(p.createdAt)}',
+          style: AppDesign.body(color: AppDesign.textMuted, fontSize: 12.5),
+        ),
+        if (_owner) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: BusyButton(
+                  label: 'Reject',
+                  style: BusyButtonStyle.outline,
+                  onPressed: () => _decide(p, false),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: BusyButton(
+                  label: 'Approve',
+                  onPressed: () => _decide(p, true),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
+
+  /// Every payment with its answer, and the goods that came back.
+  Widget _money(SalesmanSale sale) {
+    if (sale.payments.isEmpty && sale.returns.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Money', style: AppDesign.typeSectionTitle),
+          const SizedBox(height: 6),
+          for (final p in sale.payments)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: LineItemCell(
+                      '${salesmanPaymentWay(p)} '
+                      '${formatMoney(p.amountMinorUnits)}',
+                      sub: '${formatAddisDateTime(p.createdAt)}'
+                          '${p.createdByName == null ? '' : ' · ${p.createdByName}'}',
+                    ),
+                  ),
+                  if (p.undoneAt != null)
+                    const StatusChip('Undone', tone: StatusTone.red)
+                  else if (p.isWaiting)
+                    const StatusChip('Waiting', tone: StatusTone.amber)
+                  else if (_owner && p.counts && !sale.isCancelled)
+                    BusyButton(
+                      label: 'Undo',
+                      style: BusyButtonStyle.outline,
+                      onPressed: () => _undo(p),
+                    ),
+                ],
+              ),
+            ),
+          for (final r in sale.returns)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: LineItemCell(
+                      '${formatQty(r.quantityMilliunits, sale.unit)} back',
+                      sub: '${r.reason} · ${formatAddisDateTime(r.createdAt)}',
+                    ),
+                  ),
+                  if (r.cashMinorUnits + r.bankMinorUnits > 0)
+                    Text(
+                      moneyBackText(
+                        r.cashMinorUnits,
+                        r.bankMinorUnits,
+                        r.bankName,
+                      ),
+                      style: AppDesign.body(
+                        color: AppDesign.textMuted,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -300,7 +532,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
       if (sale.paidBy('CASH') > 0) 'Cash',
       ...{
         for (final p in sale.payments)
-          if (p.method == 'BANK') bankLabel(p.bankName),
+          if (p.counts && p.method == 'BANK') bankLabel(p.bankName),
       },
     ].join(' and ');
     final steps = [

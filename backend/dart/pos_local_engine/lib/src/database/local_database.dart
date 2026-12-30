@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../sync/sync_outbox.dart';
+import '../sync/sync_pull_applier.dart';
 import 'schema.dart';
 
 /// Thrown when the on-disk database carries a `user_version` newer than
@@ -44,7 +45,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 3;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -81,6 +82,7 @@ class LocalDatabase {
         version: schemaVersion,
         onConfigure: (db) async => await db.execute('PRAGMA foreign_keys = ON'),
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
         onDowngrade: _onDowngrade,
       ),
     );
@@ -99,6 +101,7 @@ class LocalDatabase {
           await _backupBeforeSchemaChange(db);
         },
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
         onDowngrade: _onDowngrade,
       ),
     );
@@ -259,6 +262,7 @@ class LocalDatabase {
     'salesman_customers',
     'salesman_sales',
     'salesman_payments',
+    'salesman_returns',
     'salesman_adjustments',
   ];
 
@@ -356,6 +360,194 @@ class LocalDatabase {
         where: 'id = ?',
         whereArgs: [r['id']],
       );
+    }
+  }
+
+  /// sqflite runs this in the same transaction that stamps the new version.
+  static Future<void> _onUpgrade(Database db, int from, int to) async {
+    if (from < 2) {
+    for (final (table, column, type) in const [
+      (
+        'salesman_payments',
+        'status',
+        "TEXT CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED'))",
+      ),
+      ('salesman_payments', 'decided_by', 'TEXT'),
+      ('salesman_payments', 'decided_at', 'TEXT'),
+      ('salesman_payments', 'shift_id', 'TEXT'),
+      ('bulk_customers', 'discount_on', 'INTEGER NOT NULL DEFAULT 0'),
+    ]) {
+      final columns = await db.rawQuery('PRAGMA table_info($table)');
+      if (columns.any((c) => c['name'] == column)) continue;
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+    }
+    // The older app may have pulled rows without these columns, and kept only
+    // one bank of a sale: fetch again.
+    await db.delete(
+      'settings',
+      where: 'key IN (?, ?, ?)',
+      whereArgs: [
+        CloudSyncPuller.cursorKeyFor('salesman_payments'),
+        CloudSyncPuller.cursorKeyFor('bulk_customers'),
+        CloudSyncPuller.cursorKeyFor('sale_payments'),
+      ],
+    );
+    }
+    if (from < 3) {
+      final columns = await db.rawQuery('PRAGMA table_info(picklist_items)');
+      if (!columns.any((c) => c['name'] == 'qty_scale')) {
+        await db.execute('ALTER TABLE picklist_items ADD COLUMN qty_scale '
+            'INTEGER NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000))');
+      }
+      if (!columns.any((c) => c['name'] == 'undone_qty')) {
+        await db.execute('ALTER TABLE picklist_items ADD COLUMN undone_qty '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (undone_qty >= 0)');
+      }
+      final smCols = await db.rawQuery('PRAGMA table_info(salesman_sales)');
+      if (!smCols.any((c) => c['name'] == 'give_undone_at')) {
+        await db.execute('ALTER TABLE salesman_sales ADD COLUMN give_undone_at TEXT');
+      }
+      if (!smCols.any((c) => c['name'] == 'give_undone_by')) {
+        await db.execute('ALTER TABLE salesman_sales ADD COLUMN give_undone_by TEXT');
+      }
+      // An older app could not store the scale of a pulled line: 1.5 kg
+      // arrived as 1500 at scale 1. Fetch the lines again, and repair the
+      // stored rows now so a Give made before the first sync is queued in the
+      // right scale. Queued changes are kept: an old app's message has no
+      // qty_scale and the server keeps its own scale for it.
+      await db.delete(
+        'settings',
+        where: 'key IN (?, ?)',
+        whereArgs: [
+          CloudSyncPuller.cursorKeyFor('picklist_items'),
+          CloudSyncPuller.cursorKeyFor('sale_pickups'),
+        ],
+      );
+      await db.execute('''
+        CREATE TABLE sale_pickups_new (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL,
+          sale_item_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL')),
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits >= 0),
+          refund_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (refund_minor_units >= 0),
+          refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
+          bank_name TEXT,
+          shift_id TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          note TEXT,
+          FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+          FOREIGN KEY(sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
+          FOREIGN KEY(shift_id) REFERENCES shifts(id),
+          CHECK (quantity_milliunits > 0
+            OR (kind = 'CANCEL' AND refund_minor_units > 0))
+        )
+      ''');
+      await db.execute('PRAGMA legacy_alter_table = ON');
+      const pickupColumns = 'id, sale_id, sale_item_id, kind, '
+          'quantity_milliunits, refund_minor_units, refund_method, bank_name, '
+          'shift_id, created_by, created_at, note';
+      await db.execute('INSERT INTO sale_pickups_new ($pickupColumns) '
+          'SELECT $pickupColumns FROM sale_pickups');
+      await db.execute('DROP TABLE sale_pickups');
+      await db.execute('ALTER TABLE sale_pickups_new RENAME TO sale_pickups');
+      await db.execute('PRAGMA legacy_alter_table = OFF');
+      await db.execute(
+          'CREATE INDEX sale_pickups_sale_id ON sale_pickups(sale_id, created_at)');
+      await db.execute(
+          'CREATE INDEX sale_pickups_sale_item_id ON sale_pickups(sale_item_id, kind)');
+      // The triggers went with the old table.
+      for (final change in const ['update', 'delete']) {
+        await db.execute('''
+          CREATE TRIGGER sale_pickups_no_$change
+            BEFORE ${change.toUpperCase()} ON sale_pickups
+            BEGIN
+              SELECT RAISE(ABORT, 'sale_pickups is append-only');
+            END
+        ''');
+      }
+      await db.execute('''
+        UPDATE picklist_items SET qty_scale = 1000
+        WHERE requested_qty = COALESCE(
+          NULLIF(pickup_milliunits, 0),
+          (SELECT (si.billing_quantity_milliunits
+                   * COALESCE(si.unit_factor_milliunits, 1000) + 500) / 1000
+             FROM sale_items si
+            WHERE si.id = COALESCE(picklist_items.sale_item_id,
+              CASE WHEN picklist_items.id LIKE 'auto:%'
+                   THEN substr(picklist_items.id, 6) END)))
+      ''');
+      // Faktur refunds need their own append-only cancel ledger.
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS bulk_order_cancels (
+          id TEXT PRIMARY KEY,
+          order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+          line_id TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+          was_pickup INTEGER NOT NULL CHECK (was_pickup IN (0, 1)),
+          refund_method TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS bulk_order_cancels_order_id '
+          'ON bulk_order_cancels(order_id)');
+      // Salesman: how a cancel gave the money back, payments that were undone,
+      // and goods that came back.
+      for (final (table, column, type) in const [
+        ('salesman_sales', 'refund_cash_minor_units',
+            'INTEGER CHECK (refund_cash_minor_units >= 0)'),
+        ('salesman_sales', 'refund_bank_minor_units',
+            'INTEGER CHECK (refund_bank_minor_units >= 0)'),
+        ('salesman_sales', 'refund_bank_name', 'TEXT'),
+        ('salesman_payments', 'undone_at', 'TEXT'),
+        ('salesman_payments', 'undone_by', 'TEXT'),
+      ]) {
+        final cols = await db.rawQuery('PRAGMA table_info($table)');
+        if (cols.any((c) => c['name'] == column)) continue;
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+      }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS salesman_returns (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL REFERENCES salesman_sales(id),
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          bank_name TEXT,
+          reason TEXT NOT NULL CHECK (trim(reason) <> ''),
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('CREATE INDEX IF NOT EXISTS salesman_returns_sale_id '
+          'ON salesman_returns(sale_id)');
+      // The older app could not store these columns or the table: fetch again.
+      await db.delete(
+        'settings',
+        where: 'key IN (?, ?, ?)',
+        whereArgs: [
+          CloudSyncPuller.cursorKeyFor('salesman_sales'),
+          CloudSyncPuller.cursorKeyFor('salesman_payments'),
+          CloudSyncPuller.cursorKeyFor('salesman_returns'),
+        ],
+      );
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS bulk_order_cancels_no_update
+          BEFORE UPDATE ON bulk_order_cancels
+          BEGIN
+            SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+          END
+      ''');
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS bulk_order_cancels_no_delete
+          BEFORE DELETE ON bulk_order_cancels
+          BEGIN
+            SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+          END
+      ''');
     }
   }
 

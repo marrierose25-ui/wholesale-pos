@@ -49,6 +49,9 @@ const VOID_RELEASE_ACTIONS = new Set([
 const OWNER_ONLY = new Set([
   // Voids: a cashier may request_void, only an owner may void/approve/reject.
   "void_sale",
+  "undo_give_picklist_item",
+  "undo_pickup",
+  "undo_give_salesman_sale",
   "void_refund_amount",
   "approve_void",
   "reject_void",
@@ -95,18 +98,22 @@ const OWNER_ONLY = new Set([
   "save_faktur_city",
   "delete_faktur_city",
   "move_bulk_customer",
+  "set_bulk_customer_discount",
   // The shop print header is an owner setting.
   "save_shop_profile",
   // Only the owner decides cash-movement void requests.
   "approve_cash_void",
   "reject_cash_void",
-  // Salesman: a seller only adds sales; the SQL repeats every check.
+  // Salesman: a seller adds and releases sales and asks for a
+  // payment; the SQL repeats every check.
   "save_salesman_item",
   "adjust_salesman_item",
   "edit_salesman_sale",
-  "release_salesman_sale",
-  "pay_salesman_sale",
   "cancel_salesman_sale",
+  "undo_salesman_payment",
+  "return_salesman_sale",
+  "approve_salesman_payment",
+  "reject_salesman_payment",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -157,6 +164,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   cancel_pickup_remainder: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
+  list_pickup_refunds: ["pickups"],
+  list_faktur_refunds: ["pickups"],
   // Bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.
@@ -318,6 +327,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Salesman: the book carries bought prices for an owner only (SQL).
   salesman_book: ["salesman"],
   create_salesman_sale: ["salesman"],
+  release_salesman_sale: ["salesman"],
+  pay_salesman_sale: ["salesman"],
   salesman_to_give: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   give_salesman_sale: ["warehouse", "warehouse_fill", "bulk_orders_take"],
 };

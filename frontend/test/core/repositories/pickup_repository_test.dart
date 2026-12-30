@@ -76,6 +76,18 @@ void main() {
     });
   });
 
+  Future<void> addCashIn([int amount = 100000, String shiftId = 'shift-1']) async {
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': shiftId,
+      'user_id': 'owner-1',
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
   tearDown(() async => db.close());
 
   Future<void> saveCollectLaterSale() => sales.saveSale(Sale(
@@ -136,6 +148,7 @@ void main() {
     );
     final waiting = await pickups.listWaiting();
     expect(waiting.single.lines.single.waitingMilliunits, 600);
+    expect(waiting.single.lines.single.productId, 'prod-1');
 
     await expectLater(
       pickups.recordPickup(
@@ -710,6 +723,7 @@ void main() {
       'opened_at': DateTime.now().toIso8601String(),
     });
     final shifts = SqfliteShiftRepository(db);
+    await addCashIn(100000, 'shift-cashier');
     final cashierShift = Shift(
       id: 'shift-cashier',
       cashierId: 'cashier-1',

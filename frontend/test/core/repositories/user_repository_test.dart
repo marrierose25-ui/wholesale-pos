@@ -500,10 +500,15 @@ void main() {
     );
 
     expect((await repository.getAllUsers()).length, 1);
-    expect(await repository.getById(cashier.id), isNull);
+    final kept = await db.query(
+      'users',
+      columns: ['deleted_at'],
+      where: 'id = ?',
+      whereArgs: [cashier.id],
+    );
+    expect(kept.single['deleted_at'], isNotNull);
     expect(await repository.authenticate('0922222222', 'password123'), isNull);
-    // Nothing was recorded against the account, so the row is gone and the
-    // number is free again.
+    // The deleted row remains for attribution, while the username is reusable.
     await repository.createUser('0922222222', 'password123', 'CASHIER');
     expect(
       await repository.authenticate('0922222222', 'password123'),

@@ -13,6 +13,8 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import '../pickups/faktur_give_history.dart';
+import '../pickups/pickups_screen.dart';
 import 'bulk_order_editor_screen.dart';
 
 /// The one name of a faktur's step, for the customer page and the history.
@@ -61,9 +63,18 @@ class BulkOrdersScreen extends StatefulWidget {
 class _BulkOrdersScreenState extends State<BulkOrdersScreen>
     with RefreshableTab<BulkOrdersScreen> {
   @override
-  void refreshTab() {
-    _load();
+  void refreshTab() => _reload();
+
+  Future<void> _reload() async {
+    await _load();
+    await _pickupsKey.currentState?.reload();
   }
+
+  final _pickupsKey = GlobalKey<PickupsScreenState>();
+  bool _showPickups = false;
+
+  /// Fakturs with goods waiting in ቀሪ እቃ. Null until they are loaded.
+  int? _pickupCount;
 
   final TextEditingController _search = TextEditingController();
   List<FakturCity> _cities = const [];
@@ -96,6 +107,9 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         _cities = cities;
         _customers = customers;
         _orders = orders;
+        _pickupCount = orders
+            .where((o) => !o.isCancelled && o.hasPickupLeft)
+            .length;
         _loading = false;
         _error = null;
       });
@@ -503,7 +517,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
       (s, c) => s + c.$3.length,
     );
     final newFaktur = [
-      if (_customers.isNotEmpty)
+      if (_customers.isNotEmpty && !_showPickups)
         TopBarPill(
           key: const Key('bulk_new_order'),
           icon: CupertinoIcons.add,
@@ -517,7 +531,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         title: 'Faktur',
         showBack: widget.showBack,
         actions: [
-          if (_isOwner && !isPhone(context))
+          if (_isOwner && !_showPickups && !isPhone(context))
             TopBarPill(
               key: const Key('bulk_add_city'),
               icon: CupertinoIcons.add,
@@ -525,7 +539,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
               onTap: _addCity,
             ),
           if (!isPhone(context)) ...newFaktur,
-          RefreshButton(onRefresh: _load),
+          RefreshButton(onRefresh: _reload),
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -533,16 +547,25 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                 onTap: () async {
                   await Navigator.of(context).push<void>(
                     MaterialPageRoute(
-                      builder: (_) => HistoryScreen(
-                        title: 'Faktur history',
-                        emptyText: 'No finished fakturs in this period',
-                        source: _ArchivedFakturSource(
-                          widget.repository,
-                          widget.currentUser,
-                          widget.creditRepository,
-                          widget.posInventory,
-                        ),
-                      ),
+                      builder: (_) => _showPickups
+                          ? HistoryScreen(
+                              title: 'ቀሪ እቃ history',
+                              emptyText: 'No ቀሪ እቃ in this period',
+                              source: PickupHistorySource(
+                                null,
+                                bulkOrders: widget.repository,
+                              ),
+                            )
+                          : HistoryScreen(
+                              title: 'Faktur history',
+                              emptyText: 'No finished fakturs in this period',
+                              source: _ArchivedFakturSource(
+                                widget.repository,
+                                widget.currentUser,
+                                widget.creditRepository,
+                                widget.posInventory,
+                              ),
+                            ),
                     ),
                   );
                 },
@@ -552,98 +575,137 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, newFaktur),
-      body: RefreshIndicator(
-        onRefresh: () => refreshNow(context, _load),
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          children: [
-            SearchBox(
-              controller: _search,
-              hint: 'Search city, customer, phone or faktur no.',
-              onChanged: (_) => setState(() {}),
-              onClear: () => setState(_search.clear),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Text(
-                  '${plural(visibleCities.where((c) => c.$1 != null).length, 'city', 'cities')} · '
-                  '${plural(customerCount, 'customer')}',
-                  style: TextStyle(
-                    color: AppDesign.textMuted,
-                    fontSize: 12.5,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(40),
-                child: Center(child: CupertinoActivityIndicator()),
-              )
-            else if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  _error!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppDesign.danger),
-                ),
-              )
-            else if (visibleCities.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  'No faktur cities yet.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppDesign.textMuted, fontSize: 13.5),
-                ),
-              )
-            else
-              Wrap(
-                spacing: 14,
-                runSpacing: 14,
-                children: [
-                  for (final c in visibleCities)
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final width = constraints.maxWidth;
-                        final cardWidth = width >= 900
-                            ? (width - 28) / 3
-                            : width >= 600
-                            ? (width - 14) / 2
-                            : width;
-                        return SizedBox(
-                          width: cardWidth,
-                          child: _cityCard(c.$1, c.$2, c.$3),
-                        );
-                      },
-                    ),
-                ],
-              ),
-            if (_isOwner && !_loading && isPhone(context))
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: TextButton.icon(
-                  key: const Key('bulk_add_city'),
-                  onPressed: _addCity,
-                  icon: const Icon(CupertinoIcons.add, size: 16),
-                  label: const Text('Add a city'),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                heightFactor: 1,
+                child: AppSegmented(
+                  tabs: const ['Fakturs', 'ቀሪ እቃ'],
+                  counts: [null, _pickupCount],
+                  selectedIndex: _showPickups ? 1 : 0,
+                  onSelect: (i) => setState(() => _showPickups = i == 1),
                 ),
               ),
-          ],
-        ),
+            ),
+          ),
+          Expanded(
+            child: _showPickups
+                ? PickupsScreen(
+                    key: _pickupsKey,
+                    // Null: fakturs only, sales stay in Warehouse.
+                    repository: null,
+                    bulkOrders: widget.repository,
+                    posInventory: widget.posInventory,
+                    currentUser: widget.currentUser,
+                    onDataChanged: widget.onDataChanged,
+                    embedded: true,
+                    onCountChanged: (n) => setState(() => _pickupCount = n),
+                  )
+                : _fakturList(visibleCities, customerCount),
+          ),
+        ],
       ),
     );
   }
+
+  Widget _fakturList(
+    List<(String?, String, List<BulkCustomer>)> visibleCities,
+    int customerCount,
+  ) => RefreshIndicator(
+    onRefresh: () => refreshNow(context, _load),
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        SearchBox(
+          controller: _search,
+          hint: 'Search city, customer, phone or faktur no.',
+          onChanged: (_) => setState(() {}),
+          onClear: () => setState(_search.clear),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text(
+              '${plural(visibleCities.where((c) => c.$1 != null).length, 'city', 'cities')} · '
+              '${plural(customerCount, 'customer')}',
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 12.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(40),
+            child: Center(child: CupertinoActivityIndicator()),
+          )
+        else if (_error != null)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppDesign.danger),
+            ),
+          )
+        else if (visibleCities.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(
+              'No faktur cities yet.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppDesign.textMuted, fontSize: 13.5),
+            ),
+          )
+        else
+          Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: [
+              for (final c in visibleCities)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final cardWidth = width >= 900
+                        ? (width - 28) / 3
+                        : width >= 600
+                        ? (width - 14) / 2
+                        : width;
+                    return SizedBox(
+                      width: cardWidth,
+                      child: _cityCard(c.$1, c.$2, c.$3),
+                    );
+                  },
+                ),
+            ],
+          ),
+        if (_isOwner && !_loading && isPhone(context))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: TextButton.icon(
+              key: const Key('bulk_add_city'),
+              onPressed: _addCity,
+              icon: const Icon(CupertinoIcons.add, size: 16),
+              label: const Text('Add a city'),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 /// Customers of one city.
@@ -844,6 +906,47 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
       ),
     );
     if (added == true && mounted) {
+      widget.onChanged?.call();
+      await _load();
+    }
+  }
+
+  Widget _customerMenu(BulkCustomer b) => MoreMenu(
+    items: [
+      MoreMenuItem(
+        label: b.discountOn ? 'Turn discount off' : 'Turn discount on',
+        onTap: () => _setDiscount(b, !b.discountOn),
+      ),
+      MoreMenuItem(
+        label: 'Move to another city',
+        onTap: () => _moveCustomer(b),
+      ),
+      MoreMenuItem(
+        label: 'Remove from faktur',
+        danger: true,
+        onTap: () => _removeCustomer(b),
+      ),
+    ],
+  );
+
+  Future<void> _setDiscount(BulkCustomer b, bool on) async {
+    final saved = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.setBulkCustomerDiscount(
+          b.customer.id,
+          on: on,
+          userId: widget.currentUser.id,
+        );
+        return true;
+      },
+      successTitle: on ? 'Discount is on' : 'Discount is off',
+      successDetail: (_) => on
+          ? "New fakturs of ${b.customer.name} use each item's discount price."
+          : 'New fakturs of ${b.customer.name} use the normal price.',
+      failTitle: 'Discount not changed',
+    );
+    if (saved == true && mounted) {
       widget.onChanged?.call();
       await _load();
     }
@@ -1116,7 +1219,10 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           Expanded(
                             child: LineItemCell(
                               c.name,
-                              sub: c.phone ?? '',
+                              sub: [
+                                c.phone ?? '',
+                                if (b.discountOn) 'Discount on',
+                              ].where((t) => t.isNotEmpty).join(' · '),
                             ),
                           ),
                         ],
@@ -1149,19 +1255,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         if (_isOwner)
-                          MoreMenu(
-                            items: [
-                              MoreMenuItem(
-                                label: 'Move to another city',
-                                onTap: () => _moveCustomer(b),
-                              ),
-                              MoreMenuItem(
-                                label: 'Remove from faktur',
-                                danger: true,
-                                onTap: () => _removeCustomer(b),
-                              ),
-                            ],
-                          ),
+                          _customerMenu(b),
                       ],
                     ),
                   ];
@@ -1190,7 +1284,8 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '${c.numberLabel} · ${_openCount(c.id)} open',
+                                '${c.numberLabel} · ${_openCount(c.id)} open'
+                                '${b.discountOn ? ' · Discount on' : ''}',
                                 style: TextStyle(
                                   color: AppDesign.textMuted,
                                   fontSize: 12,
@@ -1200,19 +1295,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           ),
                         ),
                         if (_isOwner)
-                          MoreMenu(
-                            items: [
-                              MoreMenuItem(
-                                label: 'Move to another city',
-                                onTap: () => _moveCustomer(b),
-                              ),
-                              MoreMenuItem(
-                                label: 'Remove from faktur',
-                                danger: true,
-                                onTap: () => _removeCustomer(b),
-                              ),
-                            ],
-                          ),
+                          _customerMenu(b),
                       ],
                     ),
                   );
@@ -1441,25 +1524,57 @@ class _ArchivedFakturSource implements HistorySource {
   final PosInventoryRepository? inventory;
   final String? customerId;
   final Set<String>? customerIds;
+  final _pickups = <String, BulkOrder>{};
   _ArchivedFakturSource(this.repository, this.user, this.credit, this.inventory,
       [this.customerId, this.customerIds]);
   @override
   List<HistoryFilter> get filters => const [HistoryFilter('rest', 'ቀሪ እቃ')];
   @override
-  Future<List<HistoryEntry>> load(DateRange range) async => [
-    for (final o in await repository.list())
+  Future<List<HistoryEntry>> load(DateRange range) async {
+    _pickups.clear();
+    final entries = <HistoryEntry>[];
+    for (final o in await repository.list()) {
+      if ((customerId != null && o.customerId != customerId) ||
+          (customerIds != null && !customerIds!.contains(o.customerId))) {
+        continue;
+      }
       if ((o.archivedAt != null || o.isCancelled) &&
-          (customerId == null || o.customerId == customerId) &&
-          (customerIds == null || customerIds!.contains(o.customerId)) &&
-          !o.createdAt.isBefore(range.start) && o.createdAt.isBefore(range.end))
-        BulkOrderHistorySource.entryFor(o, null),
-  ];
+          !o.createdAt.isBefore(range.start) &&
+          o.createdAt.isBefore(range.end)) {
+        entries.add(BulkOrderHistorySource.entryFor(o, null));
+      }
+      // The same cards as in Warehouse's ቀሪ እቃ history.
+      for (final entry in fakturGiveEntries(
+        o,
+        range,
+        pickup: true,
+        chip: 'ቀሪ እቃ',
+      )) {
+        _pickups[entry.id] = o;
+        entries.add(entry);
+      }
+    }
+    return entries;
+  }
+
   @override
   HistorySummary summarize(List<HistoryEntry> visible) => HistorySummary([
-    HistorySummaryItem('Fakturs', '${visible.length}'),
+    HistorySummaryItem(
+      'Fakturs',
+      '${visible.where((e) => !_pickups.containsKey(e.id)).length}',
+    ),
   ]);
   @override
   Future<void> open(BuildContext context, HistoryEntry entry) async {
+    final pickup = _pickups[entry.id];
+    if (pickup != null) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => FakturGiveDetail(order: pickup, entry: entry),
+        ),
+      );
+      return;
+    }
     final o = await repository.get(entry.id);
     if (!context.mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => BulkOrderEditorScreen(
@@ -1647,36 +1762,6 @@ Future<bool?> showFakturPayDialog({
 /// Owner price list for one bulk-order customer.
 /// History entry builder for bulk orders (shared with the customer page).
 class BulkOrderHistorySource {
-  /// What of [line] went to ቀሪ እቃ, and what became of it.
-  static List<HistoryLine> _restLines(
-    BulkOrderLine line,
-    List<BulkOrderTake> takes,
-  ) {
-    final sent = takes.where((t) => t.isLater && t.lineId == line.id);
-    if (sent.isEmpty) return const [];
-    final waiting = BulkOrderMath.leftForPickup(line, takes);
-    final sentAt = sent.first.createdAt;
-    final given = [
-      for (final t in takes)
-        if (t.lineId == line.id && !t.isLater && !t.createdAt.isBefore(sentAt))
-          t.isTake ? t.quantityMilliunits : -t.quantityMilliunits,
-    ].fold(0, (sum, q) => sum + q);
-    final refunded = sent.first.quantityMilliunits - given - waiting;
-    HistoryLine row(int qty, StatusChipData status) => HistoryLine(
-      label: line.productNameSnapshot,
-      qtyText: '${MoneyUtils.milliunitsToString(qty)} ${line.unitLabel ?? ''}'
-          .trim(),
-      status: status,
-    );
-    return [
-      if (waiting > 0)
-        row(waiting, const StatusChipData('Waiting', tone: StatusTone.amber)),
-      if (given > 0)
-        row(given, const StatusChipData('Given', tone: StatusTone.green)),
-      if (refunded > 0) row(refunded, const StatusChipData('Refunded')),
-    ];
-  }
-
   static HistoryEntry entryFor(
     BulkOrder o,
     PosCustomer? customer, {
@@ -1696,14 +1781,12 @@ class BulkOrderHistorySource {
         )
         .length;
     final step = o.step;
-    final rest = [for (final l in live) ..._restLines(l, o.takes)];
     final balance = remaining?[o.id] ?? o.balance;
     final keys = <String>{
       if (o.isOpen && balance > 0) 'to_pay',
       if (step == BulkOrderStep.released) 'taking',
       if (step == BulkOrderStep.finished) 'finished',
       if (step == BulkOrderStep.cancelled) 'cancelled',
-      if (rest.isNotEmpty) 'rest',
     };
     final paidSoFar = o.totals.paid;
     final moneyChip = balance == 0
@@ -1755,7 +1838,6 @@ class BulkOrderHistorySource {
             amountMinor: BulkOrderMath.lineItemsTotal(l),
           ),
       ],
-      restLines: rest,
       chips: chips,
       totalMinor: totals.ownTotal,
       totalTone: o.isCancelled

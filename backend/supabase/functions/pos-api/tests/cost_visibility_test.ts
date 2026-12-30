@@ -281,3 +281,40 @@ Deno.test("update_product keeps the stored bought price without cost_profit", as
   assertEquals(row.name, "Sugar renamed");
   assertEquals(row.bought_price_minor_units, 8000);
 });
+
+Deno.test("a web change is logged under the signed-in person", async () => {
+  const db = createMockDb(baseSeed());
+  const res = await asCost(db, "update_product", {
+    user_id: OWNER_ID,
+    product: { id: "p-1", name: "Sugar", selling_price_minor_units: 12500 },
+  });
+  assertEquals(res.status, 200);
+  const log = db.rpcCalls.find((c) => c.name === "pos_log_product")!.params!;
+  assertEquals(log.p_actor, COST_ID);
+  assertEquals((log.p_old as Row).selling_price_minor_units, 11000);
+  assertEquals((log.p_new as Row).selling_price_minor_units, 12500);
+});
+
+Deno.test("a bought price change is hidden without cost_profit", async () => {
+  const seed = baseSeed();
+  seed.pos_users.push(user("auditor", ["audit"]));
+  seed.pos_audit_logs = ["PRODUCT_COST_CHANGED", "PRODUCT_UPDATED"].map(
+    (action, i) => ({
+      id: `a-${i}`,
+      customer_id: CID,
+      user_id: OWNER_ID,
+      action,
+      details: "",
+      created_at: NOW,
+    }),
+  );
+  const db = createMockDb(seed);
+  const seen = async (actor: { id: string; role: string }) =>
+    (await callAs(db, "list_audit", {}, actor)).json.audit_logs.map((
+      l: Row,
+    ) => l.action);
+  assertEquals(await seen({ id: "auditor", role: "CASHIER" }), [
+    "PRODUCT_UPDATED",
+  ]);
+  assertEquals((await seen({ id: OWNER_ID, role: "OWNER" })).length, 2);
+});

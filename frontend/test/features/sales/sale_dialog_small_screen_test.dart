@@ -143,13 +143,12 @@ void main() {
         await pumpFrames(tester, 5);
         await tester.enterText(
           find.descendant(
-            of: find.byType(QtyStepper),
+            of: find.byType(PhoneLine),
             matching: find.byType(TextField),
-          ),
+          ).first,
           '500',
         );
         await tester.pump();
-        // Phone redesign (Dec 2026): the picked line is filled in a sheet.
         expect(
           tester.getRect(find.text('Done')).bottom,
           lessThanOrEqualTo(keyboardTop),

@@ -48,7 +48,7 @@ CI (`.github/workflows/ci.yml`) runs all of this and also:
 - They use a real SQLite database and the real repositories, not mocks. Widget
   tests get a `NativeBackend(db: ..., deviceId: ..., users: ...)`.
 - `test/architecture_test.dart` holds the layer rules.
-- `test/core/database/schema_v1.json` is the picture of the device schema.
+- `test/core/database/schema_v3.json` is the picture of the device schema.
   `UPDATE_SCHEMA=1 flutter test test/core/database/schema_test.dart` writes it.
 - After a change of the schema or the demo data:
   `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart`

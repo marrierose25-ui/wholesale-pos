@@ -12,14 +12,10 @@ class HistoryLine {
   final String qtyText;
   final int? amountMinor;
 
-  /// Shown in place of the amount ("Waiting", "Given").
-  final StatusChipData? status;
-
   const HistoryLine({
     required this.label,
     required this.qtyText,
     this.amountMinor,
-    this.status,
   });
 }
 
@@ -35,9 +31,6 @@ class HistoryEntry {
   final String docNo;
   final DateTime time;
   final List<HistoryLine> lines;
-
-  /// What of this faktur went to ቀሪ እቃ. All of it is shown.
-  final List<HistoryLine> restLines;
 
   /// How many [lines] the card shows before "+n more".
   final int maxLines;
@@ -71,7 +64,6 @@ class HistoryEntry {
     required this.docNo,
     required this.time,
     this.lines = const [],
-    this.restLines = const [],
     this.maxLines = 2,
     this.chips = const [],
     this.totalMinor,

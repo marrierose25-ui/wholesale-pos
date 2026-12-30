@@ -1,7 +1,8 @@
 import '../../shared/cost_math.dart';
 
 /// Salesman: loads that are sold outside the shop's own stock.
-/// Nothing here touches products, stores, sales, shifts or the drawer.
+/// Nothing here touches products, stores or sales. Only its cash payments go
+/// into the drawer.
 int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 DateTime? _date(Object? v) =>
     v == null || v == '' ? null : DateTime.parse(v as String).toLocal();
@@ -59,6 +60,7 @@ class SalesmanCustomer {
 }
 
 class SalesmanPayment {
+  final String id;
   final String saleId;
 
   /// CASH or BANK.
@@ -66,21 +68,67 @@ class SalesmanPayment {
   final String? bankName;
   final int amountMinorUnits;
   final DateTime createdAt;
+  final String? createdByName;
+
+  /// PENDING while a cashier's payment waits for the owner, then APPROVED or
+  /// REJECTED. Null for a payment the owner entered.
+  final String? status;
+  final DateTime? undoneAt;
+  final String? undoneBy;
 
   const SalesmanPayment({
+    this.id = '',
     required this.saleId,
     required this.method,
     this.bankName,
     required this.amountMinorUnits,
     required this.createdAt,
+    this.createdByName,
+    this.status,
+    this.undoneAt,
+    this.undoneBy,
   });
 
+  /// Only these are money received.
+  bool get counts => undoneAt == null && (status == null || status == 'APPROVED');
+  bool get isWaiting => undoneAt == null && status == 'PENDING';
+
   factory SalesmanPayment.fromMap(Map<String, Object?> m) => SalesmanPayment(
+    id: m['id'] as String? ?? '',
     saleId: m['sale_id'] as String,
     method: m['method'] as String,
     bankName: m['bank_name'] as String?,
     amountMinorUnits: _int(m['amount_minor_units']),
     createdAt: _day(m['created_at']),
+    createdByName: m['created_by_name'] as String?,
+    status: m['status'] as String?,
+    undoneAt: _date(m['undone_at']),
+    undoneBy: m['undone_by'] as String?,
+  );
+}
+
+class SalesmanReturn {
+  final String id;
+  final String saleId;
+  final int quantityMilliunits;
+  final int cashMinorUnits;
+  final int bankMinorUnits;
+  final String? bankName;
+  final String reason;
+  final String createdBy;
+  final DateTime createdAt;
+
+  const SalesmanReturn({required this.id, required this.saleId,
+    required this.quantityMilliunits, required this.cashMinorUnits,
+    required this.bankMinorUnits, this.bankName, required this.reason,
+    required this.createdBy, required this.createdAt});
+
+  factory SalesmanReturn.fromMap(Map<String, Object?> m) => SalesmanReturn(
+    id: m['id'] as String, saleId: m['sale_id'] as String,
+    quantityMilliunits: _int(m['quantity_milliunits']),
+    cashMinorUnits: _int(m['cash_minor_units']), bankMinorUnits: _int(m['bank_minor_units']),
+    bankName: m['bank_name'] as String?, reason: m['reason'] as String,
+    createdBy: m['created_by'] as String, createdAt: _day(m['created_at']),
   );
 }
 
@@ -122,6 +170,10 @@ class SalesmanSale {
   final DateTime? givenAt;
   final DateTime? cancelledAt;
   final List<SalesmanPayment> payments;
+  final List<SalesmanReturn> returns;
+  final int refundCashMinorUnits;
+  final int refundBankMinorUnits;
+  final String? refundBankName;
 
   const SalesmanSale({
     required this.id,
@@ -139,6 +191,10 @@ class SalesmanSale {
     this.givenAt,
     this.cancelledAt,
     this.payments = const [],
+    this.returns = const [],
+    this.refundCashMinorUnits = 0,
+    this.refundBankMinorUnits = 0,
+    this.refundBankName,
   });
 
   /// A row of `salesman_sales` joined with `item_name`, `unit` and
@@ -146,6 +202,7 @@ class SalesmanSale {
   factory SalesmanSale.fromMap(
     Map<String, Object?> m, {
     List<SalesmanPayment> payments = const [],
+    List<SalesmanReturn> returns = const [],
   }) => SalesmanSale(
     id: m['id'] as String,
     saleNo: _int(m['sale_no']),
@@ -162,6 +219,10 @@ class SalesmanSale {
     givenAt: _date(m['given_at']),
     cancelledAt: _date(m['cancelled_at']),
     payments: payments,
+    returns: returns,
+    refundCashMinorUnits: _int(m['refund_cash_minor_units']),
+    refundBankMinorUnits: _int(m['refund_bank_minor_units']),
+    refundBankName: m['refund_bank_name'] as String?,
   );
 
   String get numberLabel => 'S-${saleNo.toString().padLeft(5, '0')}';
@@ -169,17 +230,58 @@ class SalesmanSale {
   int get total => SalesmanMath.amount(quantityMilliunits, unitPriceMinorUnits);
   int paidBy(String method) => payments.fold(
     0,
-    (sum, p) => p.method == method ? sum + p.amountMinorUnits : sum,
+    (sum, p) => p.counts && p.method == method ? sum + p.amountMinorUnits : sum,
   );
-  int get paid => payments.fold(0, (sum, p) => sum + p.amountMinorUnits);
-  int get remaining => total - paid;
+  int get paid => paidBy('CASH') + paidBy('BANK');
+
+  /// A cancelled sale has nothing left to approve.
+  Iterable<SalesmanPayment> get waitingPayments =>
+      isCancelled ? const [] : payments.where((p) => p.isWaiting);
+  int get waiting =>
+      waitingPayments.fold(0, (sum, p) => sum + p.amountMinorUnits);
+
+  /// What a new payment may still bring.
+  int get payable => remaining - waiting;
+  int get returnedMilliunits => returns.fold(0, (sum, r) => sum + r.quantityMilliunits);
+  int get returnableMilliunits => givenAt == null || isCancelled
+      ? 0
+      : quantityMilliunits - returnedMilliunits;
+
+  /// Validate a return before calculating its refund.
+  void checkReturn(int quantity, String reason) {
+    if (givenAt == null || isCancelled) {
+      throw Exception('The goods are not given yet.');
+    }
+    if (quantity <= 0) throw Exception('Write the quantity.');
+    if (reason.trim().isEmpty) throw Exception('Write the reason.');
+    if (quantity > returnableMilliunits) {
+      final amount = (returnableMilliunits / 1000).toStringAsFixed(3)
+          .replaceFirst(RegExp(r'\.?0+$'), '');
+      throw Exception('The customer has only $amount $unit.');
+    }
+  }
+  int get moneyBack => refundCashMinorUnits + refundBankMinorUnits +
+      returns.fold(0, (sum, r) => sum + r.cashMinorUnits + r.bankMinorUnits);
+  int get remaining => isCancelled ? 0 : SalesmanMath.amount(
+      quantityMilliunits - returnedMilliunits, unitPriceMinorUnits) + moneyBack - paid;
+
+  int refundForReturn(int quantity) {
+    final kept = quantityMilliunits - returnedMilliunits;
+    final difference = SalesmanMath.amount(kept, unitPriceMinorUnits) -
+        SalesmanMath.amount(kept - quantity, unitPriceMinorUnits) - remaining;
+    return difference > 0 ? difference : 0;
+  }
   int get stillOwed => remaining > 0 ? remaining : 0;
   bool get isPaid => remaining <= 0;
+
+  /// Two devices without internet can each take the money of the same sale.
+  /// Both stay counted, so the owner has to see it.
+  int get paidTooMuch => remaining < 0 ? -remaining : 0;
 
   bool get canRelease => releasedAt == null && !isCancelled;
   bool get canEdit => givenAt == null && !isCancelled;
   bool get canCancel => canEdit;
-  bool get canPay => !isPaid && !isCancelled;
+  bool get canPay => payable > 0 && !isCancelled;
 
   /// Given and fully paid: the sale is in history without another press.
   bool get isDone => givenAt != null && isPaid && !isCancelled;
@@ -298,6 +400,11 @@ class SalesmanBook {
       final p = SalesmanPayment.fromMap(r);
       (paid[p.saleId] ??= []).add(p);
     }
+    final returned = <String, List<SalesmanReturn>>{};
+    for (final r in rows('returns')) {
+      final value = SalesmanReturn.fromMap(r);
+      (returned[value.saleId] ??= []).add(value);
+    }
     return SalesmanBook(
       items: [for (final r in rows('items')) SalesmanItem.fromMap(r)],
       customers: [
@@ -305,7 +412,8 @@ class SalesmanBook {
       ],
       sales: [
         for (final r in rows('sales'))
-          SalesmanSale.fromMap(r, payments: paid[r['id']] ?? const []),
+          SalesmanSale.fromMap(r, payments: paid[r['id']] ?? const [],
+              returns: returned[r['id']] ?? const []),
       ],
       adjustments: [
         for (final r in rows('adjustments')) SalesmanAdjustment.fromMap(r),
@@ -329,7 +437,7 @@ class SalesmanBook {
   SalesmanTotals totalsOf(SalesmanItem item) {
     final cost = costs[item.id];
     final live = _live.where((s) => s.itemId == item.id).toList();
-    final sold = live.fold(0, (sum, s) => sum + s.quantityMilliunits);
+    final sold = live.fold(0, (sum, s) => sum + s.quantityMilliunits - s.returnedMilliunits);
     final adjusted = adjustmentsOf(
       item.id,
     ).fold(0, (sum, a) => sum + a.deltaMilliunits);
@@ -338,15 +446,16 @@ class SalesmanBook {
       cameMilliunits: item.quantityMilliunits,
       soldMilliunits: sold,
       adjustedMilliunits: adjusted,
-      salesMinor: live.fold(0, (sum, s) => sum + s.total),
+      salesMinor: live.fold(0, (sum, s) => sum + SalesmanMath.amount(
+          s.quantityMilliunits - s.returnedMilliunits, s.unitPriceMinorUnits)),
       profitMinor: cost == null
           ? null
           : live.fold<int>(
               0,
               (sum, s) =>
                   sum +
-                  s.total -
-                  SalesmanMath.amount(s.quantityMilliunits, cost),
+                  SalesmanMath.amount(s.quantityMilliunits - s.returnedMilliunits, s.unitPriceMinorUnits) -
+                  SalesmanMath.amount(s.quantityMilliunits - s.returnedMilliunits, cost),
             ),
       stockValueMinor: cost == null
           ? null
@@ -365,6 +474,13 @@ class SalesmanBook {
 
   int get notPaidMinor => _live.fold(0, (sum, s) => sum + s.stillOwed);
   int get notPaidCount => _live.where((s) => !s.isPaid).length;
-  int received(String method) =>
-      _live.fold(0, (sum, s) => sum + s.paidBy(method));
+  int received(String method) => sales.fold(0, (sum, sale) {
+    if (sale.isCancelled && sale.moneyBack == 0) return sum;
+    final refunded = method == 'CASH'
+        ? sale.refundCashMinorUnits + sale.returns.fold<int>(0, (n, r) => n + r.cashMinorUnits)
+        : method == 'BANK'
+        ? sale.refundBankMinorUnits + sale.returns.fold<int>(0, (n, r) => n + r.bankMinorUnits)
+        : 0;
+    return sum + sale.paidBy(method) - refunded;
+  });
 }

@@ -190,6 +190,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
     const slot = usedByItem.get(str(p.sale_item_id)) ??
       { pickup: 0, cancel: 0 };
     if (p.kind === "PICKUP") slot.pickup += Number(p.quantity_milliunits);
+    if (p.kind === "UNDO_PICKUP") slot.pickup -= Number(p.quantity_milliunits);
     if (p.kind === "CANCEL") slot.cancel += Number(p.quantity_milliunits);
     usedByItem.set(str(p.sale_item_id), slot);
   }
@@ -355,6 +356,444 @@ export async function pickupHistory(db: any, ctx: Ctx, body: any) {
   });
 }
 
+/** The smallest unit of a product: the last unit in its pack chain. */
+function smallestUnitLabel(unit: unknown, packUnitsJson: unknown): string {
+  let packs: any[] = [];
+  if (Array.isArray(packUnitsJson)) packs = packUnitsJson;
+  else if (typeof packUnitsJson === "string" && packUnitsJson.trim() !== "") {
+    try {
+      const parsed = JSON.parse(packUnitsJson);
+      if (Array.isArray(parsed)) packs = parsed;
+    } catch {
+      packs = [];
+    }
+  }
+  const last = packs.length > 0 ? packs[packs.length - 1] : null;
+  const label = last && typeof last.unit === "string" && last.unit.trim() !== ""
+    ? last.unit
+    : typeof unit === "string"
+    ? unit
+    : "";
+  return label;
+}
+
+/**
+ * Every refund of collect-later goods between two instants, read by the day
+ * of the refund itself. Rows that belong to one refund (a refund paid both
+ * ways is two rows, the second without goods) are shown as one.
+ */
+export async function listPickupRefunds(db: any, ctx: Ctx, body: any) {
+  const from = str(body?.from);
+  const to = str(body?.to);
+  if (!from || !to) {
+    return json({ ok: false, error: "From and to are required." }, 400);
+  }
+  const rows: any[] = await allRows(() =>
+    db.from("sale_pickups")
+      .select(
+        "id, sale_id, sale_item_id, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
+      )
+      .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+      .gte("created_at", from).lt("created_at", to)
+  );
+  rows.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
+  if (rows.length === 0) return json({ ok: true, refunds: [] });
+  const saleIds = [...new Set(rows.map((r) => str(r.sale_id)).filter(Boolean))];
+  const itemIds = [
+    ...new Set(rows.map((r) => str(r.sale_item_id)).filter(Boolean)),
+  ];
+  const actorIds = [
+    ...new Set(rows.map((r) => str(r.created_by)).filter(Boolean)),
+  ];
+  const sales = new Map<string, any>();
+  for (let i = 0; i < saleIds.length; i += 500) {
+    const ids = saleIds.slice(i, i + 500);
+    const saleRows = await allRows(() =>
+      db.from("sales")
+        .select("id, receipt_number, customer_name, customer_id, created_at")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
+    for (const s of saleRows) sales.set(s.id, s);
+  }
+  const items = new Map<string, any>();
+  for (let i = 0; i < itemIds.length; i += 500) {
+    const ids = itemIds.slice(i, i + 500);
+    const itemRows = await allRows(() =>
+      db.from("sale_items")
+        .select("id, product_name_snapshot, product_id")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
+    for (const item of itemRows) items.set(item.id, item);
+  }
+  const productIds = [
+    ...new Set(
+      [...items.values()].map((i) => str(i.product_id)).filter(Boolean),
+    ),
+  ];
+  const products = new Map<string, any>();
+  for (let i = 0; i < productIds.length; i += 500) {
+    const ids = productIds.slice(i, i + 500);
+    const productRows = await allRows(() =>
+      db.from("pos_products")
+        .select("id, unit, pack_units_json")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
+    for (const product of productRows) products.set(product.id, product);
+  }
+  const names = new Map<string, string>();
+  for (let i = 0; i < actorIds.length; i += 500) {
+    const ids = actorIds.slice(i, i + 500);
+    const users = await allRows(() =>
+      db.from("pos_users")
+        .select("id, username")
+        .eq("customer_id", ctx.customerId).in("id", ids)
+    );
+    for (const user of users) names.set(user.id, user.username);
+  }
+  const groups = new Map<string, any[]>();
+  for (const row of rows) {
+    const key = `${row.sale_id}|${row.created_at}|${row.created_by}`;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const refunds: any[] = [];
+  for (const group of groups.values()) {
+    const first = group[0];
+    const sale = sales.get(first.sale_id) ?? {};
+    const parts: any[] = [];
+    const itemTotals = new Map<string, { quantity: number; amount: number }>();
+    let total = 0;
+    for (const row of group) {
+      const amount = Number(row.refund_minor_units ?? 0);
+      total += amount;
+      if (amount > 0) {
+        const method = row.refund_method ?? "CASH";
+        const bank = row.bank_name ?? null;
+        const prior = parts.find((part) =>
+          part.method === method && part.bank_name === bank
+        );
+        if (prior) prior.amount_minor_units += amount;
+        else {parts.push({
+            method,
+            bank_name: bank,
+            amount_minor_units: amount,
+          });}
+      }
+      const qty = Number(row.quantity_milliunits ?? 0);
+      const itemTotal = itemTotals.get(row.sale_item_id) ??
+        { quantity: 0, amount: 0 };
+      itemTotal.quantity += qty;
+      itemTotal.amount += amount;
+      itemTotals.set(row.sale_item_id, itemTotal);
+    }
+    const refundLines: any[] = [];
+    for (const [itemId, totalForItem] of itemTotals) {
+      if (totalForItem.quantity <= 0) continue;
+      const item = items.get(itemId) ?? {};
+      const product = products.get(item.product_id) ?? null;
+      refundLines.push({
+        sale_item_id: itemId,
+        product_name: item.product_name_snapshot ?? "",
+        stock_unit: product
+          ? smallestUnitLabel(product.unit, product.pack_units_json)
+          : "",
+        quantity_milliunits: totalForItem.quantity,
+        amount_minor_units: totalForItem.amount,
+      });
+    }
+    // One order of the parts for every device: cash, bank, loan.
+    const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
+    parts.sort((a, b) =>
+      rank(a.method) - rank(b.method) ||
+      str(a.bank_name).localeCompare(str(b.bank_name))
+    );
+    const customer = str(sale.customer_name).trim();
+    refunds.push({
+      id: first.id,
+      sale_id: first.sale_id,
+      receipt_number: sale.receipt_number ?? "",
+      customer_name: customer === "" ? "Walk-in customer" : customer,
+      customer_id: sale.customer_id ?? null,
+      sale_date: sale.created_at ?? first.created_at,
+      created_at: first.created_at,
+      created_by: first.created_by,
+      actor_name: names.get(first.created_by) ?? null,
+      note: first.note ?? null,
+      refund_minor_units: total,
+      parts,
+      lines: refundLines,
+    });
+  }
+  return json({ ok: true, refunds });
+}
+
+/**
+ * Every refund of a faktur's ቀሪ እቃ goods between two instants, read by the
+ * day of the refund itself. One entry per group_id, with only its was_pickup
+ * lines and the REFUND payments that carry the same group_id.
+ */
+export async function listFakturRefunds(db: any, ctx: Ctx, body: any) {
+  const from = str(body?.from);
+  const to = str(body?.to);
+  const orderId = str(body?.order_id);
+  const forOrder = (query: any) =>
+    orderId ? query.eq("order_id", orderId) : query;
+  if (!from || !to) {
+    return json({ ok: false, error: "From and to are required." }, 400);
+  }
+  // Old REFUND payments without a group_id on a faktur with a LATER take.
+  const oldRows: any[] = await allRows(() =>
+    forOrder(
+      db.from("bulk_order_payments")
+        .select(
+          "id, order_id, method, bank_name, amount_minor_units, created_by, created_at",
+        )
+        .eq("customer_id", ctx.customerId).eq("kind", "REFUND")
+        .gte("created_at", from).lt("created_at", to)
+        .is("group_id", null),
+    )
+  );
+  const cancelRows: any[] = await allRows(() =>
+    forOrder(
+      db.from("bulk_order_cancels")
+        .select(
+          "id, order_id, line_id, group_id, quantity_milliunits, was_pickup, refund_method, created_by, created_at",
+        )
+        .eq("customer_id", ctx.customerId)
+        .gte("created_at", from).lt("created_at", to),
+    )
+  );
+  cancelRows.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
+  const groups = new Map<string, any[]>();
+  for (const row of cancelRows) {
+    const group = groups.get(str(row.group_id)) ?? [];
+    group.push(row);
+    groups.set(str(row.group_id), group);
+  }
+  const orderIds = [
+    ...new Set(
+      [...cancelRows, ...oldRows].map((r) => str(r.order_id)).filter(Boolean),
+    ),
+  ];
+  const lineIds = [
+    ...new Set(cancelRows.map((r) => str(r.line_id)).filter(Boolean)),
+  ];
+  const actorIds = [
+    ...new Set(
+      [...cancelRows, ...oldRows].map((r) => str(r.created_by)).filter(Boolean),
+    ),
+  ];
+  const orders = new Map<string, any>();
+  for (let i = 0; i < orderIds.length; i += 500) {
+    const ids = orderIds.slice(i, i + 500);
+    for (
+      const o of await allRows(() =>
+        db.from("bulk_orders")
+          .select("id, order_no, pos_customer_id, created_at")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) orders.set(o.id, o);
+  }
+  const lines = new Map<string, any>();
+  for (let i = 0; i < lineIds.length; i += 500) {
+    const ids = lineIds.slice(i, i + 500);
+    for (
+      const l of await allRows(() =>
+        db.from("bulk_order_lines")
+          .select("id, product_name_snapshot, product_id")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) lines.set(l.id, l);
+  }
+  const productIds = [
+    ...new Set(
+      [...lines.values()].map((l) => str(l.product_id)).filter(Boolean),
+    ),
+  ];
+  const products = new Map<string, any>();
+  for (let i = 0; i < productIds.length; i += 500) {
+    const ids = productIds.slice(i, i + 500);
+    for (
+      const p of await allRows(() =>
+        db.from("pos_products")
+          .select("id, unit, pack_units_json")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) products.set(p.id, p);
+  }
+  const names = new Map<string, string>();
+  for (let i = 0; i < actorIds.length; i += 500) {
+    const ids = actorIds.slice(i, i + 500);
+    for (
+      const u of await allRows(() =>
+        db.from("pos_users")
+          .select("id, username")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) names.set(u.id, u.username);
+  }
+  const customerIds = [
+    ...new Set(
+      [...orders.values()].map((o) => str(o.pos_customer_id)).filter(Boolean),
+    ),
+  ];
+  const customerNames = new Map<string, string>();
+  for (let i = 0; i < customerIds.length; i += 500) {
+    const ids = customerIds.slice(i, i + 500);
+    for (
+      const c of await allRows(() =>
+        db.from("pos_customers")
+          .select("id, name")
+          .eq("customer_id", ctx.customerId).in("id", ids)
+      )
+    ) customerNames.set(c.id, c.name);
+  }
+  const payments = new Map<string, any[]>();
+  const groupIds = [...groups.keys()];
+  for (let i = 0; i < groupIds.length; i += 500) {
+    const ids = groupIds.slice(i, i + 500);
+    for (
+      const pay of await allRows(() =>
+        db.from("bulk_order_payments")
+          .select("group_id, method, bank_name, amount_minor_units")
+          .eq("customer_id", ctx.customerId).eq("kind", "REFUND").in(
+            "group_id",
+            ids,
+          )
+      )
+    ) {
+      const group = payments.get(str(pay.group_id)) ?? [];
+      group.push(pay);
+      payments.set(str(pay.group_id), group);
+    }
+  }
+  const refunds: any[] = [];
+  for (const [groupId, group] of groups) {
+    const pickupRows = group.filter((r) => Number(r.was_pickup) === 1);
+    if (pickupRows.length === 0) continue;
+    const first = pickupRows[0];
+    const order = orders.get(str(first.order_id)) ?? {};
+    const payRows = payments.get(groupId) ?? [];
+    const parts: any[] = [];
+    let total = 0;
+    for (const pay of payRows) {
+      const amount = Number(pay.amount_minor_units ?? 0);
+      if (amount <= 0) continue;
+      total += amount;
+      const method = pay.method ?? "CASH";
+      const bank = pay.bank_name ?? null;
+      const prior = parts.find((p) =>
+        p.method === method && p.bank_name === bank
+      );
+      if (prior) prior.amount_minor_units += amount;
+      else parts.push({ method, bank_name: bank, amount_minor_units: amount });
+    }
+    const rank = (m: string) => (m === "CASH" ? 0 : m === "BANK" ? 1 : 2);
+    parts.sort((a, b) =>
+      rank(a.method) - rank(b.method) ||
+      str(a.bank_name).localeCompare(str(b.bank_name))
+    );
+    pickupRows.sort((a, b) => str(a.line_id).localeCompare(str(b.line_id)));
+    const refundLines: any[] = [];
+    for (const row of pickupRows) {
+      const line = lines.get(str(row.line_id)) ?? {};
+      const product = products.get(str(line.product_id)) ?? null;
+      refundLines.push({
+        sale_item_id: str(row.line_id),
+        product_name: line.product_name_snapshot ?? "",
+        stock_unit: product
+          ? smallestUnitLabel(product.unit, product.pack_units_json)
+          : "",
+        quantity_milliunits: Number(row.quantity_milliunits ?? 0),
+        amount_minor_units: 0,
+      });
+    }
+    const chosen = str(first.refund_method);
+    const note = total > 0
+      ? null
+      : (chosen === "REST" ? "Taken off the unpaid rest" : "No money back");
+    const no = order.order_no != null ? Number(order.order_no) : null;
+    refunds.push({
+      id: `faktur:${groupId}`,
+      sale_id: str(first.order_id),
+      receipt_number: no != null ? `F-${String(no).padStart(5, "0")}` : "",
+      customer_name:
+        str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() ||
+        "Walk-in customer",
+      customer_id: order.pos_customer_id ?? null,
+      sale_date: first.created_at,
+      created_at: first.created_at,
+      created_by: first.created_by,
+      actor_name: names.get(str(first.created_by)) ?? null,
+      note,
+      refund_minor_units: total,
+      parts,
+      lines: refundLines,
+    });
+  }
+  if (oldRows.length > 0) {
+    const oldOrderIds = [
+      ...new Set(oldRows.map((r) => str(r.order_id)).filter(Boolean)),
+    ];
+    const laterOrders = new Set<string>();
+    for (let i = 0; i < oldOrderIds.length; i += 500) {
+      const ids = oldOrderIds.slice(i, i + 500);
+      for (
+        const t of await allRows(() =>
+          db.from("bulk_order_takes")
+            .select("order_id")
+            .eq("customer_id", ctx.customerId).eq("kind", "LATER").in(
+              "order_id",
+              ids,
+            )
+        )
+      ) {
+        laterOrders.add(str(t.order_id));
+      }
+    }
+    for (const row of oldRows) {
+      if (!laterOrders.has(str(row.order_id))) continue;
+      const amount = Number(row.amount_minor_units ?? 0);
+      if (amount <= 0) continue;
+      const order = orders.get(str(row.order_id)) ?? {};
+      const no = order.order_no != null ? Number(order.order_no) : null;
+      refunds.push({
+        id: `faktur-old:${str(row.id)}`,
+        sale_id: str(row.order_id),
+        receipt_number: no != null ? `F-${String(no).padStart(5, "0")}` : "",
+        customer_name:
+          str(customerNames.get(str(order.pos_customer_id)) ?? "").trim() ||
+          "Walk-in customer",
+        customer_id: order.pos_customer_id ?? null,
+        sale_date: row.created_at,
+        created_at: row.created_at,
+        created_by: row.created_by,
+        actor_name: names.get(str(row.created_by)) ?? null,
+        note: "Items were not recorded then",
+        refund_minor_units: amount,
+        parts: [{
+          method: row.method ?? "CASH",
+          bank_name: row.bank_name ?? null,
+          amount_minor_units: amount,
+        }],
+        lines: [],
+      });
+    }
+  }
+  refunds.sort((a, b) =>
+    str(b.created_at).localeCompare(str(a.created_at)) ||
+    str(b.id).localeCompare(str(a.id))
+  );
+  return json({ ok: true, refunds });
+}
+
 export async function swapCollectLater(db: any, ctx: Ctx, body: any) {
   const saleId = str(body?.sale_id);
   const rows = cancelLines(body);
@@ -386,4 +825,26 @@ export async function swapCollectLater(db: any, ctx: Ctx, body: any) {
     new_receipt_number: res.new_receipt_number,
     duplicate: res.duplicate === true,
   });
+}
+
+export async function undoPickup(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const saleId = str(body?.sale_id);
+  const saleItemId = str(body?.sale_item_id);
+  const qty = Number(body?.quantity_milliunits ?? 0);
+  if (!saleId || !saleItemId || !Number.isInteger(qty) || qty <= 0) {
+    return json({ ok: false, error: "Enter a quantity above zero." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_undo_pickup", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_sale_id: saleId,
+    p_sale_item_id: saleItemId,
+    p_qty: qty,
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, pickup: data });
 }

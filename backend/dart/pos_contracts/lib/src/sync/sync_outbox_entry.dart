@@ -138,12 +138,17 @@ abstract final class SyncEntities {
   static const String salesmanPayment = 'salesman_payment';
   static const String salesmanAdjustment = 'salesman_adjustment';
 
+  /// Goods of a given Salesman sale that came back. Append-only like a
+  /// pickup: a correction is a new return, never an edit.
+  static const String salesmanReturn = 'salesman_return';
+
   /// Entities whose payload names its writer in `actor_id`.
   static const Set<String> actorStamped = {
     cashVoid,
     bulkOrder,
     bulkOrderTake,
     bulkOrderPayment,
+    bulkOrderCancel,
     bulkOrderReserve,
     salePickup,
     salesmanItem,
@@ -152,6 +157,7 @@ abstract final class SyncEntities {
     salesmanSale,
     salesmanPayment,
     salesmanAdjustment,
+    salesmanReturn,
   };
 
   /// bulk orders. The order itself is mutable (owner edits, check,
@@ -161,6 +167,7 @@ abstract final class SyncEntities {
   static const String bulkOrderTake = 'bulk_order_take';
   static const String bulkOrderReserve = 'bulk_order_reserve';
   static const String bulkOrderPayment = 'bulk_order_payment';
+  static const String bulkOrderCancel = 'bulk_order_cancel';
 
   /// Shop print header. One mutable row, id `shop`.
   static const String shopProfile = 'shop_profile';
@@ -237,6 +244,7 @@ abstract final class SyncEntities {
     bulkOrderTake: 'bulk_order_take',
     bulkOrderReserve: 'bulk_order_reserve',
     bulkOrderPayment: 'bulk_order_payment',
+    bulkOrderCancel: 'bulk_order_cancel',
     shopProfile: 'shop_profile',
     purchaseEdit: 'purchase_edit',
     purchaseVoidRequest: 'purchase_void_request',
@@ -250,6 +258,7 @@ abstract final class SyncEntities {
     salesmanSale: 'salesman_sale',
     salesmanPayment: 'salesman_payment',
     salesmanAdjustment: 'salesman_adjustment',
+    salesmanReturn: 'salesman_return',
   };
 }
 

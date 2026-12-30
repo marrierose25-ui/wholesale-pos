@@ -142,7 +142,10 @@ return `warning` naming the existing customer number and name.
 | `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
 | `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
+| `list_pickup_refunds` | POST | PICKUPS | Refund history grouped by refund, with payment parts and per-item totals |
+| `list_faktur_refunds` | POST | PICKUPS | Refunds of a faktur's ቀሪ እቃ lines, grouped by refund, with payment parts and picked-up lines |
 | `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, money back by `refund_method` CASH, BANK, BOTH (`refund_cash_minor` in cash, the rest by bank) or LOAN |
+| `undo_pickup` | POST | OWNER_ONLY | Undo goods handed over from ቀሪ እቃ (`sale_item_id`, `quantity_milliunits`); goods given from a Warehouse list are undone there |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
 All pickup actions are thin wrappers over `SECURITY DEFINER` functions
@@ -158,7 +161,8 @@ same transaction. `send_pickup_to_warehouse` returns `{picklist_id}` and
 only accepts a live store with `auto_picklist` and `pos_direct_deduction`.
 Giving a collect-later picklist line through `update_picklist_items` calls
 `pos_give_picklist_items`, which records the exact `PICKUP` and
-posts the warehouse-to-counter `TRANSFER` when the stores differ. The OWNER
+posts the warehouse-to-counter `TRANSFER` when the stores differ. `undo_give_picklist_item` (owner only) does the same
+backwards with an `UNDO_PICKUP` row. The OWNER
 check runs inside the RPC as well as at the gateway.
 
 ## Bulk Orders Module (Faktur)
@@ -176,6 +180,7 @@ check runs inside the RPC as well as at the gateway.
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur, also one in history, up to its rest; the drawer does not move |
 | `faktur_undo_payment` | POST | OWNER_ONLY | Take back one payment (`payment_id`) that was typed wrong, also in history; it is owed again, the drawer does not move, a second call changes nothing |
 | `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction: the whole value of ቀሪ እቃ goods, at most the paid money for others, nothing with `refund_method` REST. BOTH takes `refund_cash_minor`. Cash comes out of the drawer |
+| `set_bulk_customer_discount` | POST | OWNER_ONLY | Turn the discount prices of one customer on or off for new fakturs |
 | `bulk_orders_report` | POST | reports | Faktur items, workers' price paid and unpaid balances |
 
 Cash refunds need an open shift and leave its drawer; payments are only notes. Each payment belongs
@@ -217,6 +222,10 @@ It is a copy of the name, so removing a bank changes no payment.
 
 ## Warehouse Module
 
+Warehouse lines include `qty_scale` with `requested_qty` and `taken_qty`.
+The scale is 1 for whole units or 1000 for thousandths. Give requests send
+`taken_qty` in the line's stored scale.
+
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `create_picklist` | POST | WAREHOUSE | New picklist with items |
@@ -248,7 +257,7 @@ collect-later sale and lists made by hand stay free to change.
 | `report_item_profit` | POST | REPORTS **and** COST_PROFIT | Per-product quantity, revenue, cost and profit (sort, limit) |
 | `report_inventory_value` | POST | REPORTS **and** COST_PROFIT | Stock value at the average cost, with the missing-cost count |
 | `report_stock_losses` | POST | REPORTS **and** COST_PROFIT | Adjustment and stocktake write-offs; a transfer is never a loss |
-| `list_audit` | POST | AUDIT | Audit log with filters |
+| `list_audit` | POST | AUDIT | Audit log with filters; `PRODUCT_COST_CHANGED` rows only with cost_profit |
 
 ## Users Module
 
@@ -286,13 +295,13 @@ collect-later sale and lists made by hand stay free to change.
 | warehouse | 0 | 10 | 0 | 10 |
 | credit | 0 | 2 | 1 | 3 |
 | pickups | 0 | 7 | 1 | 8 |
-| bulk_orders | 0 | 11 | 9 | 20 |
-| salesman | 0 | 4 | 7 | 11 |
+| bulk_orders | 0 | 11 | 10 | 21 |
+| salesman | 0 | 6 | 7 | 13 |
 | settings | 0 | 1 | 1 | 2 |
 | reporting | 0 | 9 | 0 | 9 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 3 | 3 |
-| **Total** | **5** | **113** | **42** | **160** |
+| **Total** | **5** | **115** | **43** | **163** |
 
 A page's tick also opens the lists that page reads, see "Reads that come with
 a page" in [feature-ownership.md](../architecture/feature-ownership.md).
@@ -381,9 +390,14 @@ milliunits. Errors use the normal `{ ok: false, error }` envelope.
 | --- | --- | --- |
 | `salesman_book` | `salesman` tick | items, customers, sales, payments, adjustments; `costs` only for an owner |
 | `salesman_to_give` | a warehouse tick | released sales that are not given yet, without prices |
-| `create_salesman_sale` | `salesman` tick | the new sale's id |
+| `create_salesman_sale`, `release_salesman_sale` | `salesman` tick | the new sale's id |
+| `pay_salesman_sale` | `salesman` tick | An owner's payment counts at once. A worker's waits as `PENDING` |
+| `approve_salesman_payment`, `reject_salesman_payment` | owner only | Answers one waiting payment (`payment_id`); approved cash goes into the open drawer, the first answer stays |
+| `undo_salesman_payment` | owner only | Undoes a payment that counts (`payment_id`); its cash leaves the Register today |
+| `return_salesman_sale` | owner only | Goods of a given sale come back (`return_id`, `quantity_milliunits`, `reason`, `refund`); the money that is now too much goes back the way `refund` says |
 | `give_salesman_sale` | a warehouse tick | |
-| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid |
+| `undo_give_salesman_sale` | owner only | The goods wait in the Warehouse again (`id`), the money stays; refused once goods came back |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid; `cancel_salesman_sale` takes a `refund` for how the paid money goes back |
 
 The exact fields are in `CloudSalesmanRepository`
 (`backend/dart/pos_cloud_engine`) and `pos_salesman_write`.

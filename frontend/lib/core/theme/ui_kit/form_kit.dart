@@ -8,6 +8,7 @@ import '../app_design.dart';
 import 'busy_button.dart';
 import 'phone_band.dart';
 import 'phone_kit.dart';
+import 'phone_line.dart';
 import 'status_chip.dart';
 
 /// form kit: the card, field, stepper, select and summary rows every
@@ -164,6 +165,37 @@ class KitTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final padding = PhoneLine.fieldPadding(context);
+    final style = AppDesign.data(
+      fontSize: 14,
+      weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
+      color: AppDesign.textStrong,
+    );
+    if (padding == 12) return _field(padding, style);
+    // A long price in a small phone's item line gets smaller instead of cut.
+    final tight = style.copyWith(letterSpacing: 0);
+    return LayoutBuilder(
+      builder: (context, box) => ValueListenableBuilder(
+        valueListenable: controller,
+        builder: (context, value, _) {
+          final text = TextPainter(
+            text: TextSpan(text: value.text, style: tight),
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout();
+          // The cursor needs a few pixels too.
+          final fit = (box.maxWidth - 2 * padding - 5) / text.width;
+          text.dispose();
+          return _field(
+            padding,
+            fit < 1 ? tight.copyWith(fontSize: 14 * fit.clamp(0.6, 1)) : tight,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _field(double padding, TextStyle style) {
     final borderColor = highlight
         ? AppDesign.amountAmber
         : bright
@@ -171,6 +203,7 @@ class KitTextField extends StatelessWidget {
         : AppDesign.fieldBorder;
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
+          gapPadding: padding == 12 ? 4 : 0,
           borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
           borderSide: BorderSide(color: color, width: width),
         );
@@ -186,6 +219,8 @@ class KitTextField extends StatelessWidget {
         obscureText: obscureText,
         maxLines: maxLines,
         textAlign: alignRight ? TextAlign.right : TextAlign.start,
+        // In an item line a new number replaces the old one.
+        selectAllOnFocus: padding < 12 ? true : null,
         keyboardType: numeric
             ? const TextInputType.numberWithOptions(decimal: true)
             : TextInputType.text,
@@ -194,11 +229,7 @@ class KitTextField extends StatelessWidget {
             : null,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
-        style: AppDesign.data(
-          fontSize: 14,
-          weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
-          color: AppDesign.textStrong,
-        ),
+        style: style,
         decoration: InputDecoration(
           // Windows would draw the box 8 px lower than its neighbours.
           visualDensity: VisualDensity.standard,
@@ -216,8 +247,8 @@ class KitTextField extends StatelessWidget {
               : readOnly || !enabled
               ? AppDesign.headerTint
               : AppDesign.fieldFill,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: padding,
             vertical: 11,
           ),
           enabledBorder: border(borderColor, highlight || bright ? 1.5 : 1),
@@ -409,6 +440,9 @@ class KitSelect<T> extends StatelessWidget {
   final String hint;
   final double height;
 
+  /// Cuts a long choice in the box with "…"; the menu shows all of it.
+  final int? maxLines;
+
   const KitSelect({
     super.key,
     required this.value,
@@ -416,6 +450,7 @@ class KitSelect<T> extends StatelessWidget {
     required this.onChanged,
     this.hint = 'Choose',
     this.height = 42,
+    this.maxLines,
   });
 
   @override
@@ -493,7 +528,9 @@ class KitSelect<T> extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
       child: Container(
         height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: PhoneLine.fieldPadding(context),
+        ),
         decoration: BoxDecoration(
           color: enabled ? AppDesign.fieldFill : AppDesign.headerTint,
           borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
@@ -505,6 +542,8 @@ class KitSelect<T> extends StatelessWidget {
               child: Text(
                 selected?.label ?? hint,
                 softWrap: true,
+                maxLines: maxLines,
+                overflow: maxLines == null ? null : TextOverflow.ellipsis,
                 style: TextStyle(
                   color: selected == null
                       ? AppDesign.textMuted

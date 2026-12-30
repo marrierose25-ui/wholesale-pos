@@ -1,6 +1,6 @@
 # Device database
 
-SQLite, schema version **1**. The version is defined once:
+SQLite, schema version **3**. The version is defined once:
 `LocalDatabase.schemaVersion` in
 `backend/dart/pos_local_engine/lib/src/database/local_database.dart`. Every
 table, index and trigger is written once in `schema.dart` beside it, which is
@@ -25,10 +25,18 @@ next to it.
 - **Balances are worked out, not stored:** what a customer owes, what is left of
   a faktur, workers' pay and the drawer all come from their rows.
 - **Append-only tables:** `sale_pickups`, `bulk_order_takes` and
-  `bulk_order_payments` have triggers that refuse a change or a delete;
-  `stock_movements`, `credit_repayments`, `salesman_payments` and
-  `salesman_adjustments` are only ever added to by the code.
+  `bulk_order_payments` and `bulk_order_cancels` have triggers that refuse a change or a delete;
+  `stock_movements`, `credit_repayments`, `salesman_adjustments` and
+  `salesman_returns` are only ever added to by the code, and `salesman_payments`
+  too, apart from the owner's answer (`status`) and undo (`undone_at`).
+- **An undone give is a new row:** `sale_pickups` of kind `UNDO_PICKUP` takes
+  its quantity off what was collected. `picklist_items.taken_qty` goes down and
+  `undone_qty` up by the same amount; a Salesman sale keeps `give_undone_at` and
+  `give_undone_by` and has no `given_at` again. Only the owner can do it.
 - **Stock can not go below zero.** A trigger refuses it.
+- Warehouse lines store requested and given quantities in the same scale.
+  `qty_scale` is 1 for whole units and 1000 for thousandths. Existing lines
+  retain scale 1 when the device is upgraded.
 - `PRAGMA foreign_keys` is on for every connection.
 
 ## Tables
@@ -42,12 +50,17 @@ next to it.
 | Sales | `sales`, `sale_items`, `sale_payments`, `void_requests`, `sale_revisions`, `sale_payment_changes`, `sale_pickups` | `sale_payments` says how it was paid; the header only names the shape. `bank_name` here and on the faktur, salesman and pickup rows is a copy of the bank's name. A void is a status, never a delete. |
 | Customers | `pos_customers`, `credit_repayments` | Fixed rows: `walk-in` (Berari) and `giveaway` (Home/Giveaway). They can not be renamed or deleted. |
 | Register | `shifts`, `cash_movements`, `cash_movement_photos` | One open shift at a time. |
-| Faktur | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `bulk_customers`, `faktur_cities`, `bulk_customer_prices` | A faktur is called "bulk order" in the code. Its goods leave the stock when it is made. Its debt is not part of the customer's credit. `bulk_customer_prices` is not used. |
+| Faktur | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `bulk_order_cancels`, `bulk_customers`, `faktur_cities`, `bulk_customer_prices` | A faktur is called "bulk order" in the code. Its goods leave the stock when it is made. Its debt is not part of the customer's credit. `bulk_order_cancels` records cancelled lines for refund history. `bulk_customer_prices` is not used. `bulk_customers.discount_on` starts a new faktur at the discount prices. |
 | Purchases | `direct_purchases`, `direct_purchase_lines`, `purchase_revisions`, `suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_receipt_lines` | No page makes suppliers or purchase orders. |
 | Workers | `workers_pay_entries` | What workers earned and were paid. |
 | Warehouse | `picklists`, `picklist_items`, `picklist_customers` | A sale makes its own list; ticking a line for later goods records the pickup. |
-| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments` | Apart from the shop's stock, register and reports. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
+| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_returns`, `salesman_adjustments` | Apart from the shop's stock and reports; its cash goes into the drawer. A worker's payment is `PENDING` until the owner decides; `status` is empty on the owner's own, and the owner can undo one (`undone_at`). Goods that come back are `salesman_returns` rows; a cancel says how the money went back in `refund_*`. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
 | Sync | `sync_outbox` | See [CLOUD_SYNC.md](CLOUD_SYNC.md). |
+
+**Who changed it:** `pos_audit_logs` is not synced. A device writes its own rows
+(`audit_changes.dart`); the server writes its own when the change arrives by sync
+or from the web (`pos_log_product`, `pos_log_customer`, same words). They compare
+the row before and after, so the same message twice logs once.
 
 ## Drawer money
 
@@ -63,6 +76,7 @@ summary, closing a shift and the check before workers' pay. On a device it is
 | `CANCEL` | the money went back | ቀሪ እቃ, `sale_pickups` with a refund |
 | `FAKTUR` | the money went back | `bulk_order_payments` of kind `REFUND` |
 | `REPAID` | the loan was paid | `credit_repayments` |
+| `SALESMAN` | the owner entered or approved it; out again on the day of an undo, a cancel or a return | cash of `salesman_payments` with a `shift_id`, `salesman_sales.refund_cash_minor_units`, `salesman_returns.cash_minor_units` |
 | `DEPOSIT`, `OUT`, `WORKERS` | of the movement | `cash_movements` |
 
 Expected cash = opening + the cash of all of them. The bank part of a refund is
@@ -81,8 +95,9 @@ void of a repaid loan, returned goods that were on loan); the drawer skips it.
    version in `_onUpgrade`. The whole upgrade is one transaction: it finishes or
    nothing changes.
 2. `UPDATE_SCHEMA=1 flutter test test/core/database/schema_test.dart` writes
-   `schema_v1.json` (the picture of the schema) again. Rename it to the new
-   version and keep the old one to test the upgrade from it.
+   the picture of the schema again. It is named after the version
+   (`schema_v2.json`); point the test at the new name and keep the old ones, which
+   `schema_upgrade_test.dart` starts from.
 3. Make the demo data again (`docs/DEVELOPMENT.md`).
 
 Before an upgrade the app writes a copy of the file next to it (`.bak`). A
@@ -111,9 +126,9 @@ therefore not be used to copy a license to another machine.
 Restore replaces everything in one transaction:
 
 - It first writes a recovery copy of what is on the device.
-- It takes only a backup of the **same schema version** and refuses a file with
-  a missing table. A photo that can not be read is skipped; anything else that
-  is wrong stops the restore and nothing changes.
+- It takes a backup of this or an older schema version, and refuses a newer one
+  or a file with a missing table. A photo that can not be read is skipped;
+  anything else that is wrong stops the restore and nothing changes.
 - It checks every foreign key before it commits.
 - The outbox and the places where the sync stopped are cleared, so the device
   reads the shop again from the server.

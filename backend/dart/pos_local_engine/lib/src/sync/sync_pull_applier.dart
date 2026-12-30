@@ -10,6 +10,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import '../repositories/sqflite_salesman_repository.dart';
 import '../repositories/sqflite_sale_repository.dart';
 import 'pending_owner_actions.dart';
+import 'discard_refused.dart';
 import 'stock_projection.dart';
 
 /// Where a page stopped because a child row's parent has not landed yet.
@@ -365,6 +366,7 @@ class SyncPullApplier {
         skipped = 0;
 
     await db.transaction((txn) async {
+      await _rememberOnCloud(txn, page);
       users = await _applyUsers(txn, page.changes['users'] ?? const []);
       // Master data lands before anything that points at it: a pulled
       // collection names a person, and a person the owner created in the
@@ -493,6 +495,12 @@ class SyncPullApplier {
       );
       bulkOrders += payments.$1;
       skipped += payments.$2;
+      final cancels = await _applyBulkOrderCancels(
+        txn,
+        page.changes['bulk_order_cancels'] ?? const [],
+      );
+      bulkOrders += cancels.$1;
+      skipped += cancels.$2;
       // shop profile: one mutable row, cloud-wins like bulk orders.
       shopProfile += await _applyShopProfile(
         txn,
@@ -1033,7 +1041,7 @@ class SyncPullApplier {
             columns: const ['name', 'sql'],
             where:
                 "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
-                "AND tbl_name IN ('sale_pickups', 'bulk_order_payments')",
+                "AND tbl_name IN ('sale_pickups', 'bulk_order_payments', 'bulk_order_cancels')",
           );
           for (final guard in guards) {
             await txn.execute('DROP TRIGGER ${guard['name']}');
@@ -1046,6 +1054,7 @@ class SyncPullApplier {
             ('sale_pickups', 'shift_id'),
             ('sale_revisions', 'refund_shift_id'),
             ('bulk_order_payments', 'shift_id'),
+            ('salesman_payments', 'shift_id'),
           ]) {
             await txn.update(
               table,
@@ -1403,6 +1412,7 @@ class SyncPullApplier {
     if (rows.isEmpty) return (0, 0);
     var created = 0;
     var skipped = 0;
+    final taken = <String, List<Map<String, dynamic>>>{};
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i];
       final id = _str(row['id']);
@@ -1416,19 +1426,13 @@ class SyncPullApplier {
         _noteOrphan(table, i, row);
         break;
       }
-      // A sale holds one row per method, and the cloud gives the rows of an
-      // edited sale ids of its own: take its row over the one kept here.
       final known = await _exists(txn, 'sale_payments', id);
       if (await _hasPendingSaleEdit(txn, saleId)) {
         if (known) continue;
         _noteOrphan(table, i, row); // asked for again once the edit is through
         break;
       }
-      await txn.delete(
-        'sale_payments',
-        where: 'sale_id = ? AND method = ? AND id <> ?',
-        whereArgs: [saleId, (_str(row['method']) ?? 'CASH').toUpperCase(), id],
-      );
+      (taken[saleId] ??= []).add(row);
       if (known) continue;
       created += await _insert(txn, 'sale_payments', {
         'id': id,
@@ -1439,7 +1443,56 @@ class SyncPullApplier {
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
+    for (final MapEntry(key: saleId, value: rows) in taken.entries) {
+      await _dropReplacedPayments(txn, saleId, rows);
+    }
     return (created, skipped);
+  }
+
+  /// The cloud gives the payments of an edited sale ids of its own: its [rows]
+  /// replace the ones kept here. A sale can have several banks and a page can
+  /// end between them, so another bank only goes when the sale is overpaid.
+  Future<void> _dropReplacedPayments(
+    Transaction txn,
+    String saleId,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    String method(Map<String, Object?> r) =>
+        (_str(r['method']) ?? 'CASH').toUpperCase();
+    final ids = {for (final r in rows) _str(r['id'])};
+    final methods = {for (final r in rows) method(r)};
+    final banks = {
+      for (final r in rows) (method(r), _str(r['bank_name']) ?? ''),
+    };
+    final kept = await txn.query(
+      'sale_payments',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    );
+    final total = _int(
+      (await txn.query(
+        'sales',
+        columns: ['total_minor_units'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+      )).single['total_minor_units'],
+    );
+    final others = [
+      for (final p in kept)
+        if (!ids.contains(p['id']) && methods.contains(method(p))) p,
+    ];
+    bool sameBank(Map<String, Object?> p) =>
+        banks.contains((method(p), _str(p['bank_name']) ?? ''));
+    var paid = 0;
+    for (final p in kept) {
+      if (!others.contains(p) || !sameBank(p)) {
+        paid += _int(p['amount_minor_units']);
+      }
+    }
+    for (final p in others) {
+      if (!sameBank(p) && paid <= total) continue;
+      await txn.delete('sale_payments', where: 'id = ?', whereArgs: [p['id']]);
+    }
   }
 
   /// collect-later ledger rows. Append-only and additive: an existing id
@@ -1465,7 +1518,7 @@ class SyncPullApplier {
       if (saleId == null ||
           saleItemId == null ||
           createdBy == null ||
-          (kind != 'PICKUP' && kind != 'CANCEL')) {
+          (kind != 'PICKUP' && kind != 'UNDO_PICKUP' && kind != 'CANCEL')) {
         skipped++;
         continue;
       }
@@ -1578,6 +1631,7 @@ class SyncPullApplier {
     'salesman_customers': SyncEntities.salesmanCustomer,
     'salesman_sales': SyncEntities.salesmanSale,
     'salesman_payments': SyncEntities.salesmanPayment,
+    'salesman_returns': SyncEntities.salesmanReturn,
     'salesman_adjustments': SyncEntities.salesmanAdjustment,
   };
 
@@ -1668,6 +1722,7 @@ class SyncPullApplier {
         'customer_id': customerId,
         'added_by': addedBy,
         'city_id': row['city_id'] as String?,
+        'discount_on': row['discount_on'] == true ? 1 : 0,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
@@ -1935,6 +1990,48 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
+  /// Faktur cancel rows are append-only: insert when the id is unknown, else skip.
+  Future<(int, int)> _applyBulkOrderCancels(
+    Transaction txn,
+    List<dynamic> rows,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'bulk_order_cancels', id)) continue;
+      final orderId = _str(row['order_id']);
+      final lineId = _str(row['line_id']);
+      final createdBy = _str(row['created_by']);
+      final qty = _int(row['quantity_milliunits']);
+      if (orderId == null || lineId == null || createdBy == null || qty <= 0) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'bulk_orders', orderId) ||
+          !await _exists(txn, 'users', createdBy)) {
+        _noteOrphan('bulk_order_cancels', i, row);
+        break;
+      }
+      created += await _insert(txn, 'bulk_order_cancels', {
+        'id': id,
+        'order_id': orderId,
+        'line_id': lineId,
+        'group_id': _str(row['group_id']) ?? '',
+        'quantity_milliunits': qty,
+        'was_pickup': _int(row['was_pickup']),
+        // Empty, not null, as the device that cancelled wrote it.
+        'refund_method': _str(row['refund_method']) ?? '',
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
   /// Credit customers are mutable master data: a rename or a soft-delete
   /// rides the upsert channel cloud-wins, like the
   /// Saved names.
@@ -2180,6 +2277,21 @@ class SyncPullApplier {
         await _deleteFromLedger(txn, 'bulk_order_payments', id);
         // Refused with its payment: there is nothing to take back.
         await _deleteFromLedger(txn, 'bulk_order_payments', 'undo:$id');
+      case SyncEntities.bulkOrderCancel:
+        await _deleteFromLedger(txn, 'bulk_order_cancels', id);
+      case SyncEntities.salesmanReturn:
+        // Another device had taken these goods back already.
+        await txn.delete('salesman_returns', where: 'id = ?', whereArgs: [id]);
+      case SyncEntities.salesmanSale || SyncEntities.salesmanPayment:
+        // The cloud's row did not change, so ask for it again.
+        await txn.delete(
+          'settings',
+          where: 'key IN (?, ?)',
+          whereArgs: [
+            CloudSyncPuller.cursorKeyFor('salesman_sales'),
+            CloudSyncPuller.cursorKeyFor('salesman_payments'),
+          ],
+        );
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
         await _deleteFromLedger(txn, 'bulk_order_takes', id);
@@ -2202,6 +2314,36 @@ class SyncPullApplier {
           await txn.delete('picklist_items', where: 'id = ?', whereArgs: [id]);
         }
     }
+  }
+
+  /// What the cloud sent is on the cloud, which a refused change to it needs
+  /// to know (see discard_refused.dart).
+  Future<void> _rememberOnCloud(Transaction txn, SyncPullResult page) async {
+    final batch = txn.batch();
+    for (final MapEntry(key: table, value: type) in const {
+      'sales': SyncEntities.sale,
+      'products': SyncEntities.product,
+      'product_images': SyncEntities.productImage,
+      'product_categories': SyncEntities.productCategory,
+      'pos_customers': SyncEntities.posCustomer,
+      'stores': SyncEntities.store,
+      'store_inventory': SyncEntities.storeInventory,
+      'users': SyncEntities.user,
+      'shop_profile': SyncEntities.shopProfile,
+      'suppliers': SyncEntities.supplier,
+      'picklists': SyncEntities.picklist,
+      'bulk_customers': SyncEntities.bulkCustomer,
+      'bulk_customer_prices': SyncEntities.bulkCustomerPrice,
+      'faktur_cities': SyncEntities.fakturCity,
+    }.entries) {
+      for (final row in page.changes[table] ?? const []) {
+        batch.insert('settings', {
+          'key': onCloudKey(type, row['id'] ?? row['product_id']),
+          'value': '1',
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
+    await batch.commit(noResult: true);
   }
 
   /// The ledger has a guard against deleting; it is put back at once.
@@ -2923,6 +3065,8 @@ class SyncPullApplier {
         'product_name': productName,
         'requested_qty': _int(row['requested_qty']),
         'taken_qty': _int(row['taken_qty']),
+        'undone_qty': _int(row['undone_qty']),
+        'qty_scale': row['qty_scale'] == null ? 1 : _int(row['qty_scale']),
         // Schema 21 pricing. These ride the cloud row and must land here too,
         // otherwise a list created in the PWA shows 0.00 Br on the till even
         // though the cloud has the price.
@@ -5017,6 +5161,7 @@ class CloudSyncPuller {
     'bulk_order_lines',
     'bulk_order_takes',
     'bulk_order_payments',
+    'bulk_order_cancels',
     'faktur_cities',
     'bulk_customers',
     // Posted procurement documents land before stock_movements so their
@@ -5041,6 +5186,7 @@ class CloudSyncPuller {
     'salesman_customers',
     'salesman_sales',
     'salesman_payments',
+    'salesman_returns',
     'salesman_adjustments',
   ];
 

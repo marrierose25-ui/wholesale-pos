@@ -149,6 +149,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       throw Exception('Proof photo is too large (limit ~150 KB).');
     }
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       final shifts = await txn.query(
         'shifts',
         where: "id = ? AND status = 'OPEN'",
@@ -197,6 +198,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       await _enqueueCashMovement(txn, movementId);
+      });
     });
   }
 
@@ -296,6 +298,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       final row = await _movementRow(txn, movementId);
       if (const ['PENDING', 'APPROVED'].contains(row['void_status'])) {
         throw Exception('This movement is already voided or waiting.');
@@ -333,6 +336,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         await _applyPayoutVoid(txn, movementId, userId, now);
       }
       await _enqueueCashVoid(txn, movementId, userId);
+      });
     });
   }
 
@@ -348,6 +352,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     }
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       await txn.update(
         'cash_movements',
         {'void_status': 'APPROVED', 'voided_by': userId, 'voided_at': now},
@@ -368,6 +373,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       await _applyPayoutVoid(txn, movementId, userId, now);
 
       await _enqueueCashVoid(txn, movementId, userId);
+      });
     });
   }
 
@@ -451,16 +457,33 @@ class SqfliteShiftRepository implements ShiftRepository {
     ];
   }
 
+  /// UTC Julian day of [col], taking the Addis offset into account when the
+  /// local row has no zone suffix. Used to place a move in the shift that was
+  /// open at that moment.
+  static String _utcExpr(String col) =>
+      "julianday(CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
+      "THEN datetime($col) ELSE datetime($col, '-3 hours') END)";
+
+  /// Local rows store created_at without a zone; cloud-pulled rows may carry
+  /// a UTC suffix. Add the Addis offset only when the value is UTC.
+  static String _dayExpr(String col) =>
+      "CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
+      "THEN date(datetime($col, '+3 hours')) ELSE substr($col, 1, 10) END";
+
+  /// The shift open at [at] (latest opened_at <= at), else [fallback].
+  static String _shiftAt(String at, String fallback) =>
+      "COALESCE((SELECT sh.id FROM shifts sh WHERE "
+      "${_utcExpr('sh.opened_at')} <= ${_utcExpr(at)} "
+      "ORDER BY ${_utcExpr('sh.opened_at')} DESC, sh.id DESC LIMIT 1), $fallback)";
+
   /// Every movement of money, one row each: the shift, the time, the kind and
   /// the signed amounts in cash (the drawer) and by bank (only written down).
   /// All register figures are sums over this list, so they always agree. The
   /// server has the same list as the view `pos_drawer_moves`.
   ///
-  /// A sale stays on its own day with all the money it brought, also after a
-  /// return or a void: the money given back is a row of its own on the day it
-  /// went back. A return lowers the sale's payments, so what it took off them
-  /// is added again. An edit that fixes a mistake is not: the sale then brought
-  /// the corrected amount.
+  /// A sale stays on its own day with all the money it brought. A return or a
+  /// void is a row of its own on the day it went back, and an edit of an older
+  /// day is an EDIT row on that day, so a closed day keeps its numbers.
   static final String _movesSql = () {
     String tender(String method) =>
         'COALESCE((SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
@@ -469,14 +492,25 @@ class SqfliteShiftRepository implements ShiftRepository {
         'THEN s.total_minor_units ELSE 0 END) '
         '- COALESCE((SELECT SUM(c.delta_minor_units) '
         'FROM sale_payment_changes c JOIN sale_revisions r '
-        "ON r.id = c.revision_id AND r.kind = 'RETURN' "
+        "ON r.id = c.revision_id AND (r.kind = 'RETURN' OR "
+        "${_dayExpr('r.edited_at')} > ${_dayExpr('s.created_at')}) "
         "WHERE c.sale_id = s.id AND c.method = '$method'), 0)";
+    String editSum(String method) =>
+        "COALESCE((SELECT SUM(c.delta_minor_units) "
+        "FROM sale_payment_changes c WHERE c.sale_id = s.id "
+        "AND c.revision_id = r.id AND c.method = '$method'), 0)";
     final realSale = notDemoOperator('s.cashier_id');
     return '''
       SELECT s.shift_id AS shift_id, s.created_at AS at, 'SALE' AS kind,
              ${tender('CASH')} AS cash, ${tender('BANK')} AS bank
       FROM sales s
       WHERE s.status IN ('COMPLETED', 'VOIDED') AND $realSale
+      UNION ALL
+      SELECT ${_shiftAt('r.edited_at', 's.shift_id')}, r.edited_at, 'EDIT',
+             ${editSum('CASH')}, ${editSum('BANK')}
+      FROM sale_revisions r JOIN sales s ON s.id = r.sale_id
+      WHERE r.kind <> 'RETURN' AND s.status IN ('COMPLETED', 'VOIDED')
+        AND ${_dayExpr('r.edited_at')} > ${_dayExpr('s.created_at')} AND $realSale
       UNION ALL
       SELECT COALESCE(s.voided_shift_id, s.shift_id), s.voided_at, 'VOID',
              -s.refund_cash_minor_units, -s.refund_bank_minor_units
@@ -506,6 +540,44 @@ class SqfliteShiftRepository implements ShiftRepository {
       FROM credit_repayments cr
       WHERE cr.id NOT LIKE 'refund:%' AND ${notDemoOperator('cr.created_by')}
       UNION ALL
+      -- Bank money of Salesman stays out, like a payment from before cash went
+      -- into the drawer (no shift). An undone payment keeps its day; the cash
+      -- leaves on the day of the undo. Same rows as pos_drawer_moves.
+      SELECT sp.shift_id, COALESCE(sp.decided_at, sp.created_at), 'SALESMAN',
+             sp.amount_minor_units, 0
+      FROM salesman_payments sp
+      WHERE sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND (COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+             OR sp.undone_at IS NOT NULL)
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      SELECT ${_shiftAt('sp.undone_at', 'sp.shift_id')}, sp.undone_at,
+             'SALESMAN', -sp.amount_minor_units, 0
+      FROM salesman_payments sp
+      WHERE sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND sp.undone_at IS NOT NULL
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      -- Cancelled by an older app, which does not say how the money went back.
+      SELECT sp.shift_id, ss.cancelled_at, 'SALESMAN', -sp.amount_minor_units, 0
+      FROM salesman_payments sp JOIN salesman_sales ss ON ss.id = sp.sale_id
+      WHERE ss.cancelled_at IS NOT NULL AND ss.refund_cash_minor_units IS NULL
+        AND sp.method = 'CASH' AND sp.shift_id IS NOT NULL
+        AND COALESCE(sp.status, 'APPROVED') = 'APPROVED'
+        AND ${notDemoOperator('sp.created_by')}
+      UNION ALL
+      SELECT ${_shiftAt('ss.cancelled_at', 'NULL')}, ss.cancelled_at,
+             'SALESMAN', -ss.refund_cash_minor_units, 0
+      FROM salesman_sales ss
+      WHERE ss.cancelled_at IS NOT NULL AND ss.refund_cash_minor_units > 0
+        AND ${notDemoOperator('ss.cancelled_by')}
+      UNION ALL
+      SELECT ${_shiftAt('sr.created_at', 'NULL')}, sr.created_at,
+             'SALESMAN', -sr.cash_minor_units, 0
+      FROM salesman_returns sr
+      WHERE sr.cash_minor_units > 0
+        AND ${notDemoOperator('sr.created_by')}
+      UNION ALL
       SELECT cm.shift_id, cm.created_at,
              CASE WHEN cm.type = 'DEPOSIT' THEN 'DEPOSIT'
                   WHEN cm.purpose = 'WORKERS_PAY' AND cm.type = 'WITHDRAWAL'
@@ -514,18 +586,24 @@ class SqfliteShiftRepository implements ShiftRepository {
                   ELSE -cm.amount_minor_units END, 0
       FROM cash_movements cm
       WHERE cm.type IN ('DEPOSIT', 'WITHDRAWAL', 'EXPENSE')
-        AND (cm.void_status IS NULL OR cm.void_status <> 'APPROVED')
+        AND (cm.void_status IS NULL OR cm.void_status <> 'APPROVED'
+             OR ${_dayExpr('cm.voided_at')} > ${_dayExpr('cm.created_at')})
+        AND ${notDemoOperator('cm.user_id')}
+      UNION ALL
+      -- Voided on a later day: it goes back on that day.
+      SELECT ${_shiftAt('cm.voided_at', 'cm.shift_id')}, cm.voided_at,
+             CASE WHEN cm.type = 'DEPOSIT' THEN 'DEPOSIT_VOID' ELSE 'OUT_VOID' END,
+             CASE WHEN cm.type = 'DEPOSIT' THEN -cm.amount_minor_units
+                  ELSE cm.amount_minor_units END, 0
+      FROM cash_movements cm
+      WHERE cm.type IN ('DEPOSIT', 'WITHDRAWAL', 'EXPENSE')
+        AND cm.void_status = 'APPROVED'
+        AND ${_dayExpr('cm.voided_at')} > ${_dayExpr('cm.created_at')}
         AND ${notDemoOperator('cm.user_id')}
     ''';
   }();
 
   static const _refundKinds = {'VOID', 'RETURN', 'CANCEL', 'FAKTUR'};
-
-  /// Local rows store created_at without a zone; cloud-pulled rows may carry
-  /// a UTC suffix. Add the Addis offset only when the value is UTC.
-  static String _dayExpr(String col) =>
-      "CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
-      "THEN date(datetime($col, '+3 hours')) ELSE substr($col, 1, 10) END";
 
   /// The shift's money by kind, in [start]..[end] when given.
   Future<_Moves> _moves(
@@ -566,6 +644,27 @@ class SqfliteShiftRepository implements ShiftRepository {
     final db = executor ?? _db;
     return await _openingCash(db, shiftId) +
         (await _moves(db, shiftId, end: at.toIso8601String())).allCash;
+  }
+
+  /// Runs [change] and refuses it when it takes the open Register below zero.
+  /// A Register that is below zero already can still be put right.
+  Future<T> keepDrawer<T>(DatabaseExecutor txn, Future<T> Function() change) async {
+    Future<int?> drawer() async {
+      final id = (await txn.query('shifts', columns: ['id'],
+          where: "status = 'OPEN'", limit: 1)).firstOrNull?['id'] as String?;
+      return id == null ? null
+          : await _openingCash(txn, id) + (await _moves(txn, id)).allCash;
+    }
+    final before = await drawer();
+    final result = await change();
+    final after = await drawer();
+    final held = before ?? 0;
+    if (after != null && after < 0 && after < held) {
+      throw Exception('Not enough cash in the Register. It holds '
+          '${MoneyUtils.formatBr(held < 0 ? 0 : held)}. '
+          'Do Cash in first, or use the bank.');
+    }
+    return result;
   }
 
   @override
@@ -640,6 +739,20 @@ class SqfliteShiftRepository implements ShiftRepository {
         row['day'] as String: row['n'] as int,
     };
 
+    final editedFrom = {
+      for (final row in await _db.rawQuery(
+        'SELECT ${_dayExpr('r.edited_at')} AS day, '
+        'MIN(${_dayExpr('s.created_at')}) AS from_day '
+        'FROM sale_revisions r JOIN sales s ON s.id = r.sale_id '
+        "WHERE r.kind <> 'RETURN' AND s.status IN ('COMPLETED', 'VOIDED') "
+        "AND ${_dayExpr('r.edited_at')} > ${_dayExpr('s.created_at')} "
+        "AND ${notDemoOperator('s.cashier_id')} "
+        'AND r.edited_at >= ? AND r.edited_at < ? GROUP BY day',
+        [start, end],
+      ))
+        row['day'] as String: row['from_day'] as String?,
+    };
+
     final out = <RegisterDay>[];
     var drawer = await drawerBalanceAt(range.start, shift.id);
     for (final key in byDay.keys.toList()..sort()) {
@@ -656,12 +769,13 @@ class SqfliteShiftRepository implements ShiftRepository {
           ),
           drawerStart: drawerStart,
           cashSales: moves.cash('SALE'),
-          bankSales: moves.bank('SALE'),
+          bankSales: moves.bank('SALE') + moves.bank('EDIT'),
           creditRepaymentsCash: moves.cash('REPAID'),
           creditsIn: moves.cash('DEPOSIT'),
           debitsOut: -moves.cash('OUT'),
           cashRefunds: -moves.cash('CANCEL') - moves.cash('FAKTUR'),
-          cashPaymentChanges: 0,
+          cashPaymentChanges: moves.cash('EDIT')
+              + moves.cash('DEPOSIT_VOID') + moves.cash('OUT_VOID'),
           drawerEnd: drawer,
           salesCount: salesCounts[key] ?? 0,
           creditsCount: moves.count('DEPOSIT'),
@@ -670,6 +784,9 @@ class SqfliteShiftRepository implements ShiftRepository {
           voidRefundsCash: -moves.cash('VOID') - moves.cash('RETURN'),
           bankRefunds: moves.refunds.bank,
           workersPaid: -moves.cash('WORKERS'),
+          salesmanCash: moves.cash('SALESMAN'),
+          editedSaleFrom: moves.cash('DEPOSIT_VOID') + moves.cash('OUT_VOID') == 0
+              ? editedFrom[key] : null,
         ),
       );
     }
@@ -695,11 +812,12 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, shift.id],
     );
     return {
-      'cash_sales': moves.cash('SALE') + moves.cash('REPAID'),
-      'bank_sales': moves.bank('SALE') + moves.bank('REPAID'),
+      'cash_sales': moves.cash('SALE') + moves.cash('EDIT') + moves.cash('REPAID'),
+      'bank_sales': moves.bank('SALE') + moves.bank('EDIT') + moves.bank('REPAID'),
       'voids': (voids.first['total'] as int?) ?? 0,
-      'deposits': moves.cash('DEPOSIT'),
-      'withdrawals': -moves.cash('OUT') - moves.cash('WORKERS'),
+      'deposits': moves.cash('DEPOSIT') + moves.cash('DEPOSIT_VOID'),
+      'withdrawals': -moves.cash('OUT') - moves.cash('WORKERS')
+          - moves.cash('OUT_VOID'),
       'cash_refunds': moves.refunds.cash,
       'bank_refunds': moves.refunds.bank,
       'expected_cash': shift.openingCashMinorUnits + moves.allCash,
@@ -731,10 +849,11 @@ class SqfliteShiftRepository implements ShiftRepository {
     return {
       'balance':
           shift.openingCashMinorUnits + (await _moves(_db, shift.id)).allCash,
-      'today_cash_sales': today.cash('SALE') + today.cash('REPAID'),
-      'today_bank_sales': today.bank('SALE') + today.bank('REPAID'),
-      'today_deposits': today.cash('DEPOSIT'),
-      'today_withdrawals': -today.cash('OUT') - today.cash('WORKERS'),
+      'today_cash_sales': today.cash('SALE') + today.cash('EDIT') + today.cash('REPAID'),
+      'today_bank_sales': today.bank('SALE') + today.bank('EDIT') + today.bank('REPAID'),
+      'today_deposits': today.cash('DEPOSIT') + today.cash('DEPOSIT_VOID'),
+      'today_withdrawals': -today.cash('OUT') - today.cash('WORKERS')
+          - today.cash('OUT_VOID'),
     };
   }
 

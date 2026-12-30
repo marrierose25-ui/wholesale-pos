@@ -127,10 +127,13 @@ export const ACTIONS: Record<string, Handler> = {
   list_waiting_pickups: pickups.listWaitingPickups,
   list_done_pickups: pickups.listDonePickups,
   record_pickup: pickups.recordPickup,
+  undo_pickup: pickups.undoPickup,
   list_warehouse_stores: pickups.listWarehouseStores,
   send_pickup_to_warehouse: pickups.sendPickupToWarehouse,
   cancel_pickup_remainder: pickups.cancelPickupRemainder,
   pickup_history: pickups.pickupHistory,
+  list_pickup_refunds: pickups.listPickupRefunds,
+  list_faktur_refunds: pickups.listFakturRefunds,
   swap_collect_later: pickups.swapCollectLater,
 
   // Bulk orders
@@ -156,18 +159,24 @@ export const ACTIONS: Record<string, Handler> = {
   save_faktur_city: bulkCustomers.saveFakturCity,
   delete_faktur_city: bulkCustomers.deleteFakturCity,
   move_bulk_customer: bulkCustomers.moveBulkCustomer,
+  set_bulk_customer_discount: bulkCustomers.setBulkCustomerDiscount,
 
   // Salesman: loads sold outside the shop's own stock.
   salesman_book: salesman.salesmanBook,
   salesman_to_give: salesman.salesmanToGive,
   create_salesman_sale: salesman.salesmanWrite("create_salesman_sale"),
   give_salesman_sale: salesman.salesmanWrite("give_salesman_sale"),
+  undo_give_salesman_sale: salesman.salesmanWrite("undo_give_salesman_sale"),
   save_salesman_item: salesman.salesmanWrite("save_salesman_item"),
   adjust_salesman_item: salesman.salesmanWrite("adjust_salesman_item"),
   edit_salesman_sale: salesman.salesmanWrite("edit_salesman_sale"),
   release_salesman_sale: salesman.salesmanWrite("release_salesman_sale"),
   pay_salesman_sale: salesman.salesmanWrite("pay_salesman_sale"),
   cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
+  undo_salesman_payment: salesman.salesmanWrite("undo_salesman_payment"),
+  return_salesman_sale: salesman.salesmanWrite("return_salesman_sale"),
+  approve_salesman_payment: salesman.salesmanWrite("approve_salesman_payment"),
+  reject_salesman_payment: salesman.salesmanWrite("reject_salesman_payment"),
 
   // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
@@ -215,6 +224,7 @@ export const ACTIONS: Record<string, Handler> = {
   add_customer: warehouse.addCustomer,
   delete_picklist_item: warehouse.deletePicklistItem,
   delete_picklist: warehouse.deletePicklist,
+  undo_give_picklist_item: warehouse.undoGivePicklistItem,
 
   // Inventory foundation: stores + per-store product stock.
   list_stores: inventory.listStores,

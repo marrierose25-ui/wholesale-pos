@@ -31,6 +31,8 @@ class _EditRow {
        price = TextEditingController(text: priceText),
        originalUnitIndex = originalUnitIndex ?? unitIndex;
 
+  final qtyFocus = FocusNode();
+
   Product get product => match.product;
 
   int? get qtyMilli => MoneyUtils.stringToMilliunits(qty.text.trim());
@@ -61,6 +63,7 @@ class _EditRow {
   void dispose() {
     qty.dispose();
     price.dispose();
+    qtyFocus.dispose();
   }
 }
 
@@ -84,6 +87,7 @@ class SaleEditItemsScreen extends StatefulWidget {
 
 class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
   final List<_EditRow> _rows = [];
+  final _searchFocus = FocusNode();
   final Map<String, int> _oldBaseByProduct = {};
   bool _loading = true;
   String? _loadError;
@@ -101,6 +105,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     for (final r in _rows) {
       r.dispose();
     }
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -234,6 +239,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
         ),
       );
     });
+    if (isPhone(context)) _rows.last.qtyFocus.requestFocus();
   }
 
   Future<void> _save() async {
@@ -314,7 +320,18 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, buttons),
-      body: AppBackground(child: _body(problem)),
+      body: AppBackground(
+        child: Column(
+          children: [
+            Expanded(child: _body(problem)),
+            PhoneEntryBar(
+              count: _rows.length,
+              totalMinorUnits: _newTotal,
+              search: _searchFocus,
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -380,6 +397,20 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
   }
 
   Widget _table() {
+    final search = ItemSearchRow<PosInventoryProductMatch>(
+      focusNode: _searchFocus,
+      hint: 'Add another item',
+      search: _search,
+      onPicked: _add,
+    );
+    if (isPhone(context)) {
+      return PhoneLines(
+        lines: [
+          for (var i = 0; i < _rows.length; i++) _row(i, _rows[i], true),
+        ],
+        search: search,
+      );
+    }
     return KitCard(
       padding: EdgeInsets.zero,
       child: LayoutBuilder(
@@ -426,11 +457,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
               for (var i = 0; i < _rows.length; i++) _row(i, _rows[i], phone),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                child: ItemSearchRow<PosInventoryProductMatch>(
-                  hint: 'Add another item',
-                  search: _search,
-                  onPicked: _add,
-                ),
+                child: search,
               ),
             ],
           );
@@ -443,24 +470,35 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     final changed = r.qtyChanged || r.priceChanged;
     final total = r.total;
     final was = r.original?.lineTotalMinorUnits;
+    final unitOptions = [
+      for (var i = 0; i < r.product.unitOptionCount; i++)
+        KitOption(
+          i,
+          r.product.unitLabelAt(i),
+          sub: isPhone(context)
+              ? formatMoney(r.product.priceForUnitIndex(i))
+              : null,
+        ),
+    ];
+    void setUnit(int i) => setState(() {
+      r.unitIndex = i;
+      r.price.text = MoneyUtils.minorUnitsToString(
+        r.product.priceForUnitIndex(i),
+      );
+    });
     final unitSelect = KitSelect<int>(
       value: r.unitIndex,
       hint: 'Pick unit',
-      options: [
-        for (var i = 0; i < r.product.unitOptionCount; i++)
-          KitOption(i, r.product.unitLabelAt(i)),
-      ],
-      onChanged: r.product.unitOptionCount <= 1
-          ? null
-          : (i) => setState(() {
-              r.unitIndex = i;
-              r.price.text = MoneyUtils.minorUnitsToString(
-                r.product.priceForUnitIndex(i),
-              );
-            }),
+      options: unitOptions,
+      onChanged: r.product.unitOptionCount <= 1 ? null : setUnit,
     );
+    final toSearch = isPhone(context)
+        ? (String _) => _searchFocus.requestFocus()
+        : null;
     final qty = KitTextField(
       controller: r.qty,
+      focusNode: r.qtyFocus,
+      onSubmitted: toSearch,
       numeric: true,
       alignRight: true,
       highlight: r.original != null && r.qtyChanged,
@@ -468,6 +506,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     );
     final price = KitTextField(
       controller: r.price,
+      onSubmitted: toSearch,
       hint: '–',
       enabled: r.unitIndex != null,
       numeric: true,
@@ -535,48 +574,28 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       }),
     );
     if (isPhone(context)) {
-      final text = r.qty.text.trim();
-      final unit = r.unitIndex == null
-          ? ''
-          : r.product.unitLabelAt(r.unitIndex!);
-      return DecoratedBox(
+      return PhoneLine(
         key: ObjectKey(r),
-        decoration: BoxDecoration(
-          color: changed && r.original != null
-              ? AppDesign.chipAmberFill.withValues(alpha: 0.35)
-              : null,
-          border: Border(bottom: BorderSide(color: AppDesign.hairline)),
-        ),
-        child: PhoneLine(
-          name: r.product.name,
-          detail: [
-            '${text.isEmpty ? '0' : text} $unit × ${r.price.text}',
-            if (changed && was != null && was != total)
-              'was ${formatMoney(was)}',
-          ].join(' · '),
-          total: total == null ? '–' : formatMoney(total),
-          stock:
-              '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
-              'in ${r.match.storeName}',
-          warning: r.unitIndex == null
-              ? 'Pick the unit of ${r.product.name} to go on.'
-              : null,
-          openNow: r.original == null && text.isEmpty,
-          unit: r.product.unitOptionCount <= 1 ? null : unitSelect,
-          qty: QtyStepper(
-            controller: r.qty,
-            hint: '0',
-            fieldWidth: 110,
-            autofocus: text.isEmpty,
-            onChanged: (_) => setState(() {}),
-          ),
-          priceLabel: unit.isEmpty ? 'Price' : 'Price for 1 $unit',
-          price: price,
-          onRemove: () => setState(() {
-            _rows.remove(r);
-            r.dispose();
-          }),
-        ),
+        number: index + 1,
+        name: r.product.name,
+        detail: changed && was != null && was != total
+            ? 'was ${formatMoney(was)}'
+            : '',
+        stock:
+            '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
+            'in ${r.match.storeName}',
+        warning: r.unitIndex == null
+            ? 'Pick the unit of ${r.product.name} to go on.'
+            : r.qty.text.trim().isEmpty
+            ? 'Enter a quantity'
+            : null,
+        choices: r.unitIndex == null ? unitOptions : const [],
+        onChoose: setUnit,
+        unit: unitSelect,
+        qty: qty,
+        price: price,
+        total: total == null ? '–' : formatMoney(total),
+        trailing: remove,
       );
     }
     return Container(

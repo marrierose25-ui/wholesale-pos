@@ -5,6 +5,12 @@ in filename order and remembers which ones ran.
 
 - `20261226000000_schema.sql` builds the whole database in an **empty** Supabase
   project. It stops at once when the shop tables are already there.
+- `20261229000000_salesman_approval_and_discount.sql`: a worker's Salesman
+  payment waits for the owner, Salesman cash in the drawer, the discount of a
+  faktur customer, a sale edit with more than one bank. It changes one branch of
+  `pos_sync_apply_inventory_base` and the returned payments in
+  `pos_sale_edit_apply_base` in place, so take the whole body of these two from
+  the database, not from a file.
 - A change is a new file with a later number, for example
   `20270115000000_add_x.sql`. Never edit a file that has run on the real server.
 

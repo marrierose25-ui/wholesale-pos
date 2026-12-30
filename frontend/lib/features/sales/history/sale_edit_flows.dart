@@ -7,6 +7,7 @@ import '../../../core/payments/bank_picker.dart';
 import '../../../core/payments/money_back.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
+import '../../../core/utils/date_formatter.dart';
 import 'sale_history_source.dart';
 
 /// The current tender split of [sale] (cash / bank / credit).
@@ -134,21 +135,18 @@ Future<bool> showEditPaymentsDialog(
   final cash = TextEditingController(
     text: MoneyUtils.minorUnitsToString(start.cash),
   );
-  final bank = TextEditingController(
-    text: MoneyUtils.minorUnitsToString(start.bank),
-  );
-  final bankChoice = BankChoice(
-    name: sale.payments
-        .where((p) => p.method == 'BANK')
-        .firstOrNull
-        ?.bankName,
+  final banks = BankSplit(
+    SaleEditMath.banksFor([
+      for (final p in sale.payments)
+        if (p.method == 'BANK') (name: p.bankName, amount: p.amountMinorUnits),
+    ], start.bank),
   );
   final saved = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setLocal) {
         final c = MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
-        final b = MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
+        final b = banks.total ?? -1;
         final loan = total - c - b;
         final noLoan =
             sale.customerId == null ||
@@ -161,8 +159,8 @@ Future<bool> showEditPaymentsDialog(
           problem = 'Cash + bank can not be more than the sale total.';
         } else if (loan > 0 && noLoan) {
           problem = 'Pick a saved customer to leave money on loan.';
-        } else if (b > 0 && bankChoice.missing) {
-          problem = 'Choose which bank the money went into.';
+        } else {
+          problem = banks.problem;
         }
         return KitDialog(
           title: 'Edit payments',
@@ -181,14 +179,14 @@ Future<bool> showEditPaymentsDialog(
             const KitLabel('Bank transfer'),
             KitTextField(
               fieldKey: const Key('edit_pay_bank'),
-              controller: bank,
+              controller: banks.first,
               numeric: true,
               onChanged: (_) => setLocal(() {}),
             ),
-            if (b > 0) ...[
+            if (banks.isUsed) ...[
               const SizedBox(height: 10),
-              BankPicker(
-                choice: bankChoice,
+              BankSplitFields(
+                split: banks,
                 onChanged: () => setLocal(() {}),
               ),
             ],
@@ -231,6 +229,15 @@ Future<bool> showEditPaymentsDialog(
               onPressed: problem != null
                   ? null
                   : () async {
+                      if (!await _confirmOldDayEdit(
+                        dialogContext,
+                        sale,
+                        c - before.cash,
+                        cashChange: true,
+                      )) {
+                        return;
+                      }
+                      if (!dialogContext.mounted) return;
                       final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
@@ -243,7 +250,8 @@ Future<bool> showEditPaymentsDialog(
                                 cash: c,
                                 bank: b,
                                 loan: loan,
-                                bankName: bankChoice.name,
+                                bankName: banks.parts.firstOrNull?.name,
+                                banks: banks.parts,
                               ),
                               kind: kind,
                             ),
@@ -465,7 +473,15 @@ Future<bool> showReturnItemsDialog(
                       !choice.ready(refund)
                   ? null
                   : () async {
-                      final ok = await runAction<bool>(
+                      if (!await _confirmOldDayEdit(
+        dialogContext,
+        sale,
+        refund.abs(),
+      )) {
+        return;
+      }
+      if (!dialogContext.mounted) return;
+      final ok = await runAction<bool>(
                         dialogContext,
                         action: () async {
                           await deps.sales.editSale(
@@ -514,6 +530,33 @@ MoneyBackChoice _wayItWasPaid(Sale sale, int refund) {
         : 'BOTH',
     cashMinor: bank == 0 ? 0 : refund - bank,
     bankName: bank == 0 ? null : _bankOf(sale),
+  );
+}
+
+/// An edit of a sale from an earlier day does not change the day that was
+/// already closed; only the difference counts today.
+Future<bool> _confirmOldDayEdit(
+  BuildContext context,
+  Sale sale,
+  int difference, {
+  bool cashChange = false,
+}
+) async {
+  final now = DateTime.now();
+  final nowDay = DateTime(now.year, now.month, now.day);
+  final saleDay = DateTime(
+    sale.createdAt.year,
+    sale.createdAt.month,
+    sale.createdAt.day,
+  );
+  if (!saleDay.isBefore(nowDay)) return true;
+  return confirmAction(
+    context,
+    title: 'Edit of an older sale',
+    message: 'This sale is from ${formatMonthDayOf(sale.createdAt)}. '
+        'That day stays as it was closed. '
+        '${cashChange ? (difference == 0 ? 'The cash in the Register does not change.' : 'The cash in the Register changes by ${MoneyUtils.formatBr(difference)} today.') : 'The difference of ${MoneyUtils.formatBr(difference)} counts today.'}',
+    confirmLabel: 'Save edit',
   );
 }
 

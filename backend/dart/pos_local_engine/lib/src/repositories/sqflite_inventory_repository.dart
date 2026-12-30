@@ -11,6 +11,7 @@ import 'sqflite_stock_operations_repository.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
+import 'audit_changes.dart';
 
 /// SQLite [InventoryRepository]: stores and per-store product stock.
 ///
@@ -318,6 +319,9 @@ class SqfliteInventoryRepository
         );
       }
 
+      final waiting = await _storeWaiting(txn, id);
+      if (waiting != null) throw Exception(waiting);
+
       final nowText = DateTime.now().toIso8601String();
       // Soft-delete the store.
       await txn.update(
@@ -336,6 +340,46 @@ class SqfliteInventoryRepository
       );
       await _enqueueStore(txn, id);
     });
+  }
+
+  Future<String?> _storeWaiting(DatabaseExecutor txn, String storeId) async {
+    final customers = (await txn.rawQuery('''
+      SELECT COUNT(DISTINCT customer_id) AS n FROM (
+        SELECT COALESCE(s.customer_id, s.id) AS customer_id
+        FROM sales s JOIN sale_items i ON i.sale_id = s.id
+        WHERE s.status = 'COMPLETED' AND s.collect_later = 1 AND i.stock_store_id = ?
+          AND (COALESCE(i.billing_quantity_milliunits, 0) * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+            > (SELECT COALESCE(SUM(CASE WHEN p.kind = 'UNDO_PICKUP' THEN -p.quantity_milliunits ELSE p.quantity_milliunits END), 0) FROM sale_pickups p WHERE p.sale_item_id = i.id)
+        UNION
+        SELECT o.customer_id FROM bulk_orders o JOIN bulk_order_lines l ON l.order_id = o.id
+        WHERE o.archived_at IS NOT NULL AND o.store_id = ? AND l.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM bulk_order_takes t WHERE t.line_id = l.id AND t.kind = 'LATER')
+          AND l.quantity_milliunits - l.cancelled_milliunits > (
+            SELECT COALESCE(SUM(CASE t.kind WHEN 'TAKE' THEN t.quantity_milliunits
+              WHEN 'RETURN' THEN -t.quantity_milliunits ELSE 0 END), 0)
+            FROM bulk_order_takes t WHERE t.line_id = l.id)
+      )
+    ''', [storeId, storeId])).single['n'] as int;
+    if (customers > 0) {
+      return customers == 1 ? '1 customer still has ቀሪ እቃ from this store.'
+          : '$customers customers still have ቀሪ እቃ from this store.';
+    }
+    final fakturs = (await txn.rawQuery('''
+      SELECT COUNT(DISTINCT o.id) AS n FROM bulk_orders o
+      JOIN bulk_order_lines l ON l.order_id = o.id
+      WHERE o.status = 'OPEN' AND o.archived_at IS NULL AND o.store_id = ? AND l.deleted_at IS NULL
+    ''', [storeId])).single['n'] as int;
+    if (fakturs > 0) {
+      return fakturs == 1 ? '1 faktur that is not finished uses this store.'
+          : '$fakturs fakturs that are not finished use this store.';
+    }
+    final lists = await txn.rawQuery('''
+      SELECT 1 FROM picklist_items i JOIN picklists p ON p.id = i.picklist_id
+      LEFT JOIN sale_items s ON s.id = i.sale_item_id
+      WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND i.requested_qty > i.taken_qty
+        AND (i.pickup_store_id = ? OR s.stock_store_id = ?) LIMIT 1
+    ''', [storeId, storeId]);
+    return lists.isEmpty ? null : 'A Warehouse list still has goods to give from this store.';
   }
 
   // ------------------------------------------------------------------
@@ -740,6 +784,7 @@ class SqfliteInventoryRepository
 
       await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
+      await AuditChanges.product(txn, null, resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
       // same split as cash_movement_photos. imageData arrives as base64 and
@@ -878,6 +923,7 @@ class SqfliteInventoryRepository
 
       await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
+      await AuditChanges.product(txn, null, resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.
       if (resolved.imageData != null && resolved.imageData!.isNotEmpty) {

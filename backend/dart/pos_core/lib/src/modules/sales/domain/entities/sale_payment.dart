@@ -50,11 +50,11 @@ class SalePayment {
 ///
 ///   * nothing collected            -> `LOAN`
 ///   * a single CASH tender         -> `CASH`
-///   * a single BANK tender         -> `BANK`
+///   * only BANK, in any banks      -> `BANK`
 ///   * anything else                -> `MIXED`
 ///
-/// Callers must validate the split first (positive amounts, distinct
-/// methods, sum == sale total); this only classifies it.
+/// Callers must validate the split first (positive amounts, cash and
+/// loan once, each bank once, sum == sale total); this only classifies it.
 String deriveSalePaymentMethod(Iterable<SalePayment> payments) {
   var cash = 0;
   var bank = 0;

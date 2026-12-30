@@ -3,19 +3,33 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
-## The code as it is now — 2026-12-28
+## Part 1 (undo give, thrown away records, warnings, audit log) — 2026-12-30
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --fatal-infos`; `dart analyze` in all four packages | no issues |
+| Flutter suite | `flutter test` | 1,894 passed, 3 skipped, 0 failed, with pull request 19 joined |
+| Dart packages | `dart test` | pos_core 97, pos_contracts 1 passed |
+| Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, 202 passed, 0 failed |
+| Server database | `run_sql_suites.sh` | 43 of 43 passed |
+| Two devices and break-in | `tests/two_devices/run.sh` | passed |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | seeds 1, 3, 63 here and 63, 71, 73 in CI: 0 problems; carton sizes now change while devices are offline |
+| Web build | `flutter build web --release -t lib/main_web.dart` | built |
+| Not run | browser number tests (no browser), Windows build (not a Windows computer), `graphify update` (not installed) | |
+
+## Before Part 1 — 2026-12-29
 
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test` | **1,768 passed, 2 skipped, 0 failed** |
+| Flutter suite | `flutter test` | **1,780 passed, 3 skipped, 0 failed**; the 3 need a server, two of them are the two rows below |
 | Numbers in a real browser | `flutter test --platform chrome` on quantity box, money, amounts and dates | **27 passed, 0 failed** |
 | Web app with answers cut on purpose | the release build in Chromium, phone and 1280 wide, on the real `pos-api` and a local database | each sale, faktur, payment and item counted once; every page opened as owner and worker without an error |
-| Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **94**, pos_contracts **1** passed |
+| Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **95**, pos_contracts **1** passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **193 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
-| Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,089 break-in tries, 0 got through |
-| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 44 different shops, also without a web user, 0 differences between devices, lists, stock, sales and refunds |
+| Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,189 break-in tries, 0 got through |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 44 different shops on 2026-12-28; with two banks in a sale and the owner's answers on Salesman payments 6 shops (5, 63, 71, 201, 202, 203): 0 differences between devices, lists, stock, sales and refunds |
 | Random presses | `whole_app_test.dart` in the test engine, 320x640, 360x740, 412x915 and 1366x768, turned with and without keyboard | 4 runs of 500 presses passed |
 | Turning the phone | random presses on the Transfer page, turned about every fifth press, with the keyboard and the copy menu | 21 runs, about 7,700 presses: no error of the app; one 0.4 pixel overflow inside Flutter's own date window |
 | Web build | `flutter build web --release -t lib/main_web.dart` | built |

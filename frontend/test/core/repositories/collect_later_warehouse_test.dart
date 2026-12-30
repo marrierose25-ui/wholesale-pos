@@ -252,6 +252,38 @@ void main() {
     expect(op.single['source_id'], sentItem.id);
   });
 
+  test('undo give moves the goods back to the warehouse', () async {
+    await saveSale(
+      id: 'undo-sale',
+      storeId: 'counter',
+      qtyBilling: 10,
+      takeNowBilling: 6000,
+    );
+    await pickups.sendToWarehouse(
+      saleId: 'undo-sale',
+      quantitiesMilliunits: {'item-undo-sale': 4000},
+      warehouseStoreId: 'wh',
+      userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    final counter = await onHand('counter');
+    final warehouse = await onHand('wh');
+    await picklists.updateItemQuantities(list.id, [
+      item.copyWith(takenQty: item.requestedQty),
+    ]);
+    expect(await onHand('wh'), warehouse - 4000);
+    await picklists.undoGive(
+      list.id,
+      item.id,
+      item.requestedQty,
+      userId: 'owner-1',
+    );
+    expect(await onHand('counter'), counter);
+    expect(await onHand('wh'), warehouse);
+    expect((await picklists.getPicklists()).single.status, 'PENDING');
+  });
+
   test('deleting a sent list before tick frees the quantity again', () async {
     await saveSale(
       id: 'del-sale',
@@ -274,6 +306,158 @@ void main() {
     line = (await pickups.listWaiting()).single.lines.single;
     expect(line.atWarehouseMilliunits, 0);
     expect(line.freeMilliunits, 10000);
+  });
+
+  test('a fractional warehouse give and refund preserve stock', () async {
+    await saveSale(id: 'fraction', storeId: 'counter', qtyBilling: 2, takeNowBilling: 500);
+    await pickups.sendToWarehouse(
+      saleId: 'fraction', quantitiesMilliunits: {'item-fraction': 1500},
+      warehouseStoreId: 'wh', userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    expect((item.requestedQty, item.qtyScale), (1500, 1000));
+    await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 750)]);
+    await pickups.cancelRemainder(
+      saleId: 'fraction', cancelMilliunits: {'item-fraction': 750},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    expect(await pickups.listWaiting(), isEmpty);
+    expect(await onHand('counter'), 19500);
+    expect(await onHand('wh'), 49250);
+    final rows = await db.query('sale_pickups', where: "sale_id = 'fraction'");
+    expect(rows.where((r) => r['kind'] == 'CANCEL').single['quantity_milliunits'], 750);
+  });
+
+  test('part of a partly given list can be refunded in thousandths', () async {
+    await saveSale(id: 'part', storeId: 'counter', qtyBilling: 2, takeNowBilling: 0);
+    await pickups.sendToWarehouse(
+      saleId: 'part', quantitiesMilliunits: {'item-part': 2000},
+      warehouseStoreId: 'wh', userId: 'owner-1',
+    );
+    final list = (await picklists.getPicklists()).single;
+    final item = (await picklists.getItems(list.id)).single;
+    expect((item.requestedQty, item.takenQty, item.qtyScale), (2, 0, 1));
+    await picklists.updateItemQuantities(list.id, [item.copyWith(takenQty: 1)]);
+    await pickups.cancelRemainder(
+      saleId: 'part', cancelMilliunits: {'item-part': 500},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    final updated = (await picklists.getItems(list.id)).single;
+    expect(
+      (updated.requestedQty, updated.takenQty, updated.qtyScale),
+      (1500, 1000, 1000),
+    );
+    expect(updated.leftMilliunits, 500);
+    final line = (await pickups.listWaiting()).single.lines.single;
+    expect((line.waitingMilliunits, line.atWarehouseMilliunits), (500, 500));
+    expect(await onHand('counter'), 19500);
+    expect(await onHand('wh'), 49000);
+    final cancel = await db.query(
+      'sale_pickups', where: "sale_id = 'part' AND kind = 'CANCEL'",
+    );
+    expect(cancel.single['quantity_milliunits'], 500);
+  });
+
+  test('refunds are listed by the day they were made with items and money', () async {
+    await saveSale(id: 'ref', storeId: 'counter', qtyBilling: 3, takeNowBilling: 0);
+    await pickups.cancelRemainder(
+      saleId: 'ref', cancelMilliunits: {'item-ref': 500},
+      refundMethod: 'CASH', userId: 'owner-1',
+    );
+    await pickups.cancelRemainder(
+      saleId: 'ref', cancelMilliunits: {'item-ref': 250},
+      refundMethod: 'BOTH', refundCashMinor: 100, bankName: 'CBE',
+      userId: 'owner-1',
+    );
+    // A swap writes CANCEL rows marked with SWAP:<receipt>.
+    await db.insert('sale_pickups', {
+      'id': 'swap-row', 'sale_id': 'ref', 'sale_item_id': 'item-ref',
+      'kind': 'CANCEL', 'quantity_milliunits': 100, 'refund_minor_units': 100,
+      'refund_method': 'CASH', 'created_by': 'owner-1',
+      'created_at': DateTime.now().add(const Duration(seconds: 2)).toIso8601String(),
+      'note': 'SWAP:R-99',
+    });
+    final now = DateTime.now();
+    final list = await pickups.listRefunds(
+      from: now.subtract(const Duration(days: 1)),
+      to: now.add(const Duration(days: 1)),
+    );
+    expect(list, hasLength(3));
+    final swap = list.firstWhere((r) => r.id == 'swap-row');
+    expect(swap.isSwap, isTrue);
+    final both = list.firstWhere((r) => !r.isSwap && r.refundMinorUnits == 250);
+    expect(
+      [for (final p in both.parts) (p.method, p.bankName, p.amountMinorUnits)],
+      [('CASH', null, 100), ('BANK', 'CBE', 150)],
+    );
+    expect(both.lines.single.quantityMilliunits, 250);
+    expect(both.lines.single.amountMinorUnits, 250);
+    expect(both.actorName, 'owner');
+    expect(both.receiptNumber, 'R-ref');
+    expect(both.customerName, 'Walk-in Customer');
+    final cash = list.firstWhere((r) => !r.isSwap && r.refundMinorUnits == 500);
+    expect(
+      [for (final p in cash.parts) (p.method, p.amountMinorUnits)],
+      [('CASH', 500)],
+    );
+    expect(cash.lines.single.productName, 'Flour');
+    expect(cash.lines.single.qtyText, '0.5 piece');
+    // A refund made today of an older sale is listed today.
+    expect(cash.createdAt.isAfter(cash.saleDate.subtract(const Duration(seconds: 1))), isTrue);
+  });
+
+  test('items refunded together are one part, and two banks are two parts', () async {
+    await saveSale(id: 'two', storeId: 'counter', qtyBilling: 5, takeNowBilling: 0);
+    Future<void> row(String id, int amount, String method, String? bank, DateTime at) =>
+        db.insert('sale_pickups', {
+          'id': id, 'sale_id': 'two', 'sale_item_id': 'item-two',
+          'kind': 'CANCEL', 'quantity_milliunits': amount,
+          'refund_minor_units': amount, 'refund_method': method,
+          'bank_name': bank, 'created_by': 'owner-1',
+          'created_at': at.toIso8601String(),
+        });
+    final now = DateTime.now();
+    final later = now.add(const Duration(seconds: 1));
+    await row('a', 200, 'CASH', null, now);
+    await row('b', 300, 'CASH', null, now);
+    await row('c', 200, 'BANK', 'CBE', later);
+    await row('d', 300, 'BANK', 'Awash', later);
+    final list = await pickups.listRefunds(
+      from: now.subtract(const Duration(days: 1)),
+      to: now.add(const Duration(days: 1)),
+    );
+    expect(
+      [for (final r in list) [for (final p in r.parts) '${p.method} ${p.bankName} ${p.amountMinorUnits}']],
+      [
+        unorderedEquals(['BANK CBE 200', 'BANK Awash 300']),
+        ['CASH null 500'],
+      ],
+    );
+  });
+
+  test('an edit and a refund bring a deleted store back', () async {
+    await saveSale(id: 'del', storeId: 'counter', qtyBilling: 3, takeNowBilling: 0);
+    Future<void> delete() => db.update(
+        'stores', {'deleted_at': DateTime.now().toIso8601String()},
+        where: "id = 'counter'");
+    Future<Object?> deleted() async =>
+        (await db.query('stores', where: "id = 'counter'")).single['deleted_at'];
+    await delete();
+    await sales.editSale(const SaleEdit(
+      saleId: 'del', expectedRevision: 0, kind: 'ITEMS',
+      newLines: [SaleEditLine(productId: 'prod-1', unitIndex: 0,
+          quantityMilliunits: 2000, unitPriceMinorUnits: 1000)],
+      newPayments: SalePaymentSplit(cash: 2000, bank: 0, loan: 0),
+    ), userId: 'owner-1');
+    expect(await deleted(), isNull);
+    await delete();
+    final item = (await db.query('sale_items', where: "sale_id = 'del'")).single['id'] as String;
+    await pickups.cancelRemainder(
+      saleId: 'del', cancelMilliunits: {item: 1000},
+      refundMethod: 'BANK', userId: 'owner-1',
+    );
+    expect(await deleted(), isNull);
   });
 
   test('half a carton is sent in kg, and a refund ends the list', () async {

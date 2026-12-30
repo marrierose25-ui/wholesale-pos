@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
@@ -158,5 +159,125 @@ void main() {
       ]),
       throwsA(isA<Exception>()),
     );
+  });
+
+  test('undo give puts the ቀሪ እቃ and the list back', () async {
+    final listId = await saleCollectLater('sale-3');
+    final line = (await picklists.getItems(listId)).single;
+    await picklists.updateItemQuantities(listId, [
+      line.copyWith(takenQty: 30),
+    ]);
+    Future<void> undo(int quantity, {String by = ownerId}) =>
+        picklists.undoGive(
+          listId,
+          line.id,
+          quantity,
+          userId: by,
+        );
+    Matcher says(String text) => throwsA(
+      predicate((e) => '$e'.contains(text), 'says "$text"'),
+    );
+    await expectLater(undo(1, by: 'nobody'), says('Only the owner can do this.'));
+    await expectLater(undo(31), says('Only 30 can be undone.'));
+
+    await undo(10);
+    expect((await picklists.getItems(listId)).single.takenQty, 20);
+    expect((await picklists.getPicklists()).single.status, 'PARTIAL');
+    var waiting = (await pickups.listWaiting()).single.lines.single;
+    expect(waiting.collectedMilliunits, 20000);
+    expect(waiting.waitingMilliunits, 40000);
+    expect(waiting.atWarehouseMilliunits, 10000);
+    // The row reaches the server like every hand-over.
+    final row = (await db.query(
+      'sale_pickups',
+      where: "kind = 'UNDO_PICKUP'",
+    )).single;
+    expect(row['quantity_milliunits'], 10000);
+    expect(
+      await db.query('sync_outbox', where: 'entity_id = ?', whereArgs: [
+        row['id'],
+      ]),
+      hasLength(1),
+    );
+    expect(
+      (await db.query(
+        'audit_logs',
+        where: "action = 'PICKLIST_GIVE_UNDONE'",
+      )).single['details'],
+      contains('of Zeyt to Abebe Kebede.'),
+    );
+
+    // Given again, it is as if nothing was undone.
+    await picklists.updateItemQuantities(listId, [
+      line.copyWith(takenQty: 30),
+    ]);
+    waiting = (await pickups.listWaiting()).single.lines.single;
+    expect(waiting.collectedMilliunits, 30000);
+
+    await db.update('sales', {'status': 'VOIDED'});
+    await expectLater(undo(1), says('This sale is voided.'));
+  });
+
+  test('undo of a hand-over from ቀሪ እቃ', () async {
+    final listId = await saleCollectLater('sale-4');
+    final line = (await picklists.getItems(listId)).single;
+    await picklists.updateItemQuantities(listId, [
+      line.copyWith(takenQty: 30),
+    ]);
+    await pickups.recordPickup(
+      saleId: 'sale-4',
+      quantitiesMilliunits: {'item-sale-4': 12000},
+      userId: ownerId,
+    );
+    Future<void> undo(int quantity, {String by = ownerId}) =>
+        pickups.undoPickup(
+          saleId: 'sale-4',
+          saleItemId: 'item-sale-4',
+          quantityMilliunits: quantity,
+          userId: by,
+        );
+    Matcher says(String text) => throwsA(
+      predicate((e) => '$e'.contains(text), 'says "$text"'),
+    );
+    await expectLater(undo(1000, by: ''), says('Only the owner can do this.'));
+    // The 30 of the list are undone on the list.
+    await expectLater(undo(12001), says('Undo them there.'));
+    await undo(12000);
+    final waiting = (await pickups.listWaiting()).single.lines.single;
+    expect(waiting.collectedMilliunits, 30000);
+    expect(waiting.waitingMilliunits, 30000);
+    expect(
+      (await db.query(
+        'audit_logs',
+        where: "action = 'PICKUP_UNDONE'",
+      )).single['details'],
+      'Undid handing over 12 of Zeyt to Abebe Kebede.',
+    );
+  });
+
+  test('an undo made on another device arrives', () async {
+    await saleCollectLater('sale-5');
+    Map<String, dynamic> row(String id, String kind, int quantity) => {
+      'id': id,
+      'sale_id': 'sale-5',
+      'sale_item_id': 'item-sale-5',
+      'kind': kind,
+      'quantity_milliunits': quantity,
+      'refund_minor_units': 0,
+      'created_by': ownerId,
+      'created_at': '2026-12-30T08:00:00Z',
+    };
+    await SyncPullApplier(db).apply(
+      SyncPullResult(
+        changes: {
+          'sale_pickups': [
+            row('p-1', 'PICKUP', 9000),
+            row('p-2', 'UNDO_PICKUP', 4000),
+          ],
+        },
+      ),
+    );
+    final waiting = (await pickups.listWaiting()).single.lines.single;
+    expect(waiting.collectedMilliunits, 5000);
   });
 }

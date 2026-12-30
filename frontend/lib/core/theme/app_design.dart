@@ -125,6 +125,10 @@ class AppDesign {
   static Color get link =>
       isDark ? const Color(0xFF6E9BF5) : const Color(0xFF2B6CB8);
 
+  /// The strip on top of each history entry on a phone.
+  static Color get historyStrip =>
+      Color.alphaBlend(accent.withValues(alpha: isDark ? 0.36 : 0.24), card);
+
   /// The accent to use for icons/labels sitting ON a surface.
   static Color get accent => isDark ? blueBright : blue;
 

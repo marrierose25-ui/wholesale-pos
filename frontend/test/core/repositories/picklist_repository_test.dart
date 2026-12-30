@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -296,5 +297,98 @@ void main() {
       // The PICKUP row stays; the ledger is append-only.
       expect(await pickupRows(), hasLength(1));
     });
+  });
+
+  Future<void> seedOwner(Database d) => d.insert('users', {
+    'id': 'u1',
+    'username': 'owner',
+    'password_hash': 'x',
+    'salt': 'x',
+    'role': 'OWNER',
+    'permissions': '[]',
+    'created_at': now.toIso8601String(),
+  });
+
+  test('1.5 kg given, 0.5 undone: 1 kg stays given', () async {
+    await seedOwner(db);
+    final line = PicklistItem(
+      id: 'i1',
+      picklistId: 'p1',
+      productName: 'Sugar',
+      requestedQty: 2000,
+      takenQty: 0,
+      qtyScale: 1000,
+      unit: 'Kg',
+      updatedAt: now,
+    );
+    await repository.createPicklist(header(), [line]);
+    await repository.updateItemQuantities('p1', [
+      line.copyWith(takenQty: 1500),
+    ], userId: 'u1');
+    await repository.undoGive('p1', 'i1', 500, userId: 'u1');
+    final row = (await db.query('picklist_items')).single;
+    expect(row['taken_qty'], 1000);
+    expect(row['undone_qty'], 500);
+    expect(row['qty_scale'], 1000);
+  });
+
+  test('a waiting give of 5 and an undo of 2 end at 3 on both', () async {
+    await seedOwner(db);
+    final dir = await Directory.systemTemp.createTemp('undo');
+    final other = await LocalDatabase.openAt('${dir.path}/b.db');
+    addTearDown(() async {
+      await other.close();
+      await dir.delete(recursive: true);
+    });
+    await seedOwner(other);
+    final b = SqflitePicklistRepository(other);
+    for (final r in [repository, b]) {
+      await r.createPicklist(header(), [item()]);
+      await r.updateItemQuantities('p1', [item(taken: 5)], userId: 'u1');
+    }
+    await repository.undoGive('p1', 'i1', 2, userId: 'u1');
+    final undone = Map<String, dynamic>.of(
+      (await db.query('picklist_items')).single,
+    );
+    Future<void> pull() => SyncPullApplier(
+      other,
+    ).apply(SyncPullResult(changes: {'picklist_items': [undone]}));
+
+    // B's own give has not reached the server: its row is left alone.
+    await pull();
+    expect((await b.getItems('p1')).single.takenQty, 5);
+    // Sent, so the server's row (the undo) arrives.
+    await other.delete('sync_outbox');
+    await pull();
+    expect((await b.getItems('p1')).single.takenQty, 3);
+    expect((await repository.getItems('p1')).single.takenQty, 3);
+  });
+
+  test('a line that left its sale cannot be given back to the list', () async {
+    await seedOwner(db);
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.insert('sales', {
+      'id': 's1',
+      'receipt_number': 'R-1',
+      'cashier_id': 'u1',
+      'device_id': 'd',
+      'shift_id': 'sh',
+      'subtotal_minor_units': 0,
+      'discount_minor_units': 0,
+      'total_minor_units': 0,
+      'amount_paid_minor_units': 0,
+      'change_minor_units': 0,
+      'status': 'COMPLETED',
+      'created_at': now.toIso8601String(),
+    });
+    await repository.createPicklist(header(), [item()]);
+    await repository.updateItemQuantities('p1', [item(taken: 5)], userId: 'u1');
+    // Its sale has no such line any more, as after a swap.
+    await db.update('picklists', {'sale_id': 's1'});
+    await expectLater(
+      repository.undoGive('p1', 'i1', 2, userId: 'u1'),
+      throwsA(predicate((e) => '$e'.contains('no longer on the sale'))),
+    );
+    expect((await repository.getItems('p1')).single.takenQty, 5);
   });
 }

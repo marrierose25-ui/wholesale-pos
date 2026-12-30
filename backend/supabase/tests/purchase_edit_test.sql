@@ -339,6 +339,15 @@ SELECT pg_temp.expect_error('only the owner pays workers',
        'nope', 'r4-mv-cash')$q$,
   'owner');
 
+SELECT pg_temp.expect_error('the drawer has no cash for the workers',
+  $q$SELECT public.pos_pay_workers(
+       '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 600,
+       'weekly part pay', 'r4-mv-1')$q$,
+  'Not enough cash in the Register. It holds 0 Br.');
+SELECT public.pos_add_cash_movement('7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner',
+  public.pos_ensure_shift('7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 'r4'),
+  'DEPOSIT', 50000, 'change', NULL, 'r4-mv-in');
+
 SELECT public.pos_pay_workers(
   '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 600,
   'weekly part pay', 'r4-mv-1');

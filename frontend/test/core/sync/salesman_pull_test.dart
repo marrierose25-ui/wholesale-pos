@@ -241,6 +241,86 @@ void main() {
     expect(after.numberLabel, 'S-00007');
   });
 
+  test('an undone give arrives from another device', () async {
+    cloud.tables['salesman_sales'] = [
+      sale('s1', given: '2026-12-25T07:00:00Z'),
+    ];
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').givenAt, isNotNull);
+    cloud.tables['salesman_sales'] = [
+      {
+        ...sale('s1'),
+        'give_undone_at': '2026-12-25T08:00:00Z',
+        'give_undone_by': 'owner',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'received_at': '2026-12-25T09:30:00Z',
+      },
+    ];
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').givenAt, isNull);
+    expect(
+      (await db.query('salesman_sales')).single['give_undone_by'],
+      'owner',
+    );
+  });
+
+  test('an undo the cloud refused counts the payment again', () async {
+    cloud.tables['salesman_payments']!.single['method'] = 'BANK';
+    await sync();
+    final paid = (await repo.book(userId: 'owner')).sale('s1').payments.single;
+    await repo.undoPayment(paid, userId: 'owner');
+    expect((await repo.book(userId: 'owner')).sale('s1').paid, 0);
+    final entry = (await db.query(
+      'sync_outbox',
+      where: 'entity_type = ?',
+      whereArgs: [SyncEntities.salesmanPayment],
+    )).single;
+    await SqfliteSyncOutboxRepository(
+      db,
+    ).markQuarantined({entry['id'] as String: 'This sale is cancelled.'});
+    await sync();
+    expect((await repo.book(userId: 'owner')).sale('s1').paid, 500);
+  });
+
+  test('returns, undos and cancel refunds arrive', () async {
+    cloud.tables['salesman_returns'] = [
+      row('r1', {
+        'sale_id': 's1',
+        'quantity_milliunits': 5000,
+        'cash_minor_units': 100,
+        'bank_minor_units': 0,
+        'bank_name': null,
+        'reason': 'broken',
+        'created_by': 'owner',
+      }),
+    ];
+    cloud.tables['salesman_payments'] = [
+      row('p1', {
+        'sale_id': 's1',
+        'method': 'CASH',
+        'amount_minor_units': 500,
+        'status': 'REJECTED',
+        'undone_at': '2026-12-25T07:00:00Z',
+        'undone_by': 'owner',
+      }),
+    ];
+    cloud.tables['salesman_sales'] = [
+      {
+        ...sale('s1', given: '2026-12-25T06:00:00Z'),
+        'refund_cash_minor_units': 100,
+        'refund_bank_minor_units': 0,
+      },
+    ];
+    await sync();
+    await sync();
+    final s = (await repo.book(userId: 'owner')).sale('s1');
+    expect(s.returns.single.reason, 'broken');
+    expect(s.returns.single.quantityMilliunits, 5000);
+    expect(s.payments.single.undoneAt, isNotNull);
+    expect(s.payments.single.counts, isFalse);
+    expect(s.refundCashMinorUnits, 100);
+  });
+
   test('purchase edits and workers\' pay are asked for too', () {
     expect(
       CloudSyncPuller.tableOrder,

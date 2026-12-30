@@ -126,16 +126,13 @@ void main() {
       // Quantity 2 at the prefilled 500.00 Br -> 1,000.00 Br total.
       await tester.enterText(
         find.descendant(
-          of: find.byType(QtyStepper),
+          of: find.byType(PhoneLine),
           matching: find.byType(TextField),
-        ),
+        ).first,
         '2',
       );
       await tester.pump();
       expect(find.text('1,000 Br'), findsWidgets);
-      // Phone redesign (Dec 2026): the picked line is filled in a sheet.
-      await tester.tap(find.text('Done'));
-      await pumpFrames(10);
 
       // Pick Walk-in customer (no default).
       await tester.enterText(

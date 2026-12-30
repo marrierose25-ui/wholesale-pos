@@ -159,6 +159,7 @@ export const PULL_TABLES: Record<
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
+  bulk_order_cancels: { from: "bulk_order_cancels", select: "*" },
   // Shop print header: one mutable row per tenant.
   shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
@@ -238,6 +239,7 @@ export const PULL_TABLES: Record<
   salesman_customers: { from: "salesman_customers", select: "*" },
   salesman_sales: { from: "salesman_sales", select: "*" },
   salesman_payments: { from: "salesman_payments", select: "*" },
+  salesman_returns: { from: "salesman_returns", select: "*" },
   salesman_adjustments: { from: "salesman_adjustments", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
@@ -325,6 +327,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulk_order_payments: "bulk_order_payment",
   bulk_order_payment: "bulk_order_payment",
   bulkOrderPayments: "bulk_order_payment",
+  bulk_order_cancels: "bulk_order_cancel",
+  bulk_order_cancel: "bulk_order_cancel",
+  bulkOrderCancels: "bulk_order_cancel",
   shop_profile: "shop_profile",
   shopProfile: "shop_profile",
   salesman_item: "salesman_item",
@@ -333,6 +338,7 @@ const ENTITY_ALIAS: Record<string, string> = {
   salesman_sale: "salesman_sale",
   salesman_payment: "salesman_payment",
   salesman_adjustment: "salesman_adjustment",
+  salesman_return: "salesman_return",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -392,10 +398,12 @@ const MUTABLE_ENTITIES = new Set([
   // Faktur cities are renamed in place.
   "faktur_city",
   // Salesman: loads, their bought price and the steps of a sale change after
-  // creation. Payments, corrections and customers are written once.
+  // creation, and the owner decides a payment. Corrections and customers are
+  // written once.
   "salesman_item",
   "salesman_item_cost",
   "salesman_sale",
+  "salesman_payment",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

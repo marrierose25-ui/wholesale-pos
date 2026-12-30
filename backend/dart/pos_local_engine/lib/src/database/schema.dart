@@ -411,7 +411,7 @@ CREATE TABLE sale_pickups (
   id TEXT PRIMARY KEY,
   sale_id TEXT NOT NULL,
   sale_item_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'CANCEL')),
+  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL')),
   quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits >= 0),
   refund_minor_units INTEGER NOT NULL DEFAULT 0
     CHECK (refund_minor_units >= 0),
@@ -847,7 +847,8 @@ CREATE TABLE bulk_customers (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT,
-  city_id TEXT
+  city_id TEXT,
+  discount_on INTEGER NOT NULL DEFAULT 0
 )
 ''',
   '''
@@ -972,6 +973,34 @@ CREATE TRIGGER bulk_order_payments_no_delete
   END
 ''',
   '''
+CREATE TABLE bulk_order_cancels (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+  line_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+  was_pickup INTEGER NOT NULL CHECK (was_pickup IN (0, 1)),
+  refund_method TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)
+''',
+  'CREATE INDEX bulk_order_cancels_order_id ON bulk_order_cancels(order_id)',
+  '''
+CREATE TRIGGER bulk_order_cancels_no_update
+  BEFORE UPDATE ON bulk_order_cancels
+  BEGIN
+    SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+  END
+''',
+  '''
+CREATE TRIGGER bulk_order_cancels_no_delete
+  BEFORE DELETE ON bulk_order_cancels
+  BEGIN
+    SELECT RAISE(ABORT, 'bulk_order_cancels is append-only');
+  END
+''',
+  '''
 CREATE TABLE bulk_order_takes (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES bulk_orders(id),
@@ -1020,6 +1049,8 @@ CREATE TABLE picklist_items (
   product_name TEXT NOT NULL,
   requested_qty INTEGER NOT NULL,
   taken_qty INTEGER NOT NULL DEFAULT 0,
+  undone_qty INTEGER NOT NULL DEFAULT 0 CHECK (undone_qty >= 0),
+  qty_scale INTEGER NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000)),
   unit TEXT,
   unit_price_minor_units INTEGER NOT NULL DEFAULT 0,
   line_total_minor_units INTEGER NOT NULL DEFAULT 0,
@@ -1092,8 +1123,13 @@ CREATE TABLE salesman_sales (
   released_by TEXT,
   given_at TEXT,
   given_by TEXT,
+  give_undone_at TEXT,
+  give_undone_by TEXT,
   cancelled_at TEXT,
   cancelled_by TEXT,
+  refund_cash_minor_units INTEGER CHECK (refund_cash_minor_units >= 0),
+  refund_bank_minor_units INTEGER CHECK (refund_bank_minor_units >= 0),
+  refund_bank_name TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -1108,10 +1144,30 @@ CREATE TABLE salesman_payments (
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
   bank_name TEXT,
   created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  status TEXT CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+  decided_by TEXT,
+  decided_at TEXT,
+  shift_id TEXT,
+  undone_at TEXT,
+  undone_by TEXT
 )
 ''',
   'CREATE INDEX salesman_payments_sale_id ON salesman_payments(sale_id)',
+  '''
+CREATE TABLE salesman_returns (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL REFERENCES salesman_sales(id),
+  quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+  cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+  bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+  bank_name TEXT,
+  reason TEXT NOT NULL CHECK (trim(reason) <> ''),
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)
+''',
+  'CREATE INDEX salesman_returns_sale_id ON salesman_returns(sale_id)',
   '''
 CREATE TABLE salesman_adjustments (
   id TEXT PRIMARY KEY,

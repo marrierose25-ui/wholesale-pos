@@ -456,7 +456,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (service == null) return;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => _QuarantineReviewDialog(service: service),
+      builder: (dialogContext) => _QuarantineReviewDialog(
+        service: service,
+        userId: widget.currentUser.id,
+        isOwner: _isOwner,
+      ),
     );
   }
 
@@ -1149,7 +1153,14 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
 class _QuarantineReviewDialog extends StatefulWidget {
   final SyncService service;
 
-  const _QuarantineReviewDialog({required this.service});
+  final String userId;
+  final bool isOwner;
+
+  const _QuarantineReviewDialog({
+    required this.service,
+    required this.userId,
+    required this.isOwner,
+  });
 
   @override
   State<_QuarantineReviewDialog> createState() =>
@@ -1191,7 +1202,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
     } else if (report.missing > 0) {
       message =
           'The cloud has no staged copy of this record, so it stays '
-          'quarantined. Discard it if it is no longer needed.';
+          'quarantined. The owner can discard it.';
     } else {
       message = 'The cloud refused it again — see the reason below.';
     }
@@ -1205,16 +1216,22 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
   }
 
   Future<void> _discard(SyncOutboxEntry entry) async {
+    final preview = await widget.service.previewDiscard(entry.id);
+    if (!mounted) return;
+    if (!preview.canDiscard) {
+      await showResult(
+        context,
+        ok: false,
+        title: "Can't be thrown away",
+        detail: preview.message,
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Discard rejected record?'),
-        content: Text(
-          'This permanently removes the ${entry.entityType} record '
-          '${entry.entityId} and its saved payload from this device. '
-          'The cloud never accepted it, so it will not appear anywhere '
-          'else either.',
-        ),
+        content: Text(preview.message),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -1228,7 +1245,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
       ),
     );
     if (confirmed != true) return;
-    await widget.service.discardQuarantined([entry.id]);
+    await widget.service.discardQuarantined([entry.id], userId: widget.userId);
     await _reload();
   }
 
@@ -1273,6 +1290,7 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
                           tooltip: 'Retry upload',
                           onPressed: () => _retry(e),
                         ),
+                        if (widget.isOwner)
                         IconButton(
                           icon: const Icon(CupertinoIcons.trash),
                           tooltip: 'Discard record',

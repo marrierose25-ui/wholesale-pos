@@ -48,7 +48,7 @@ String _stepLabel(BulkOrder o) {
 /// orders with untaken lines sit side by side as history-style cards —
 /// customer + phone, doc no, date, the first two "item · left qty" lines and
 /// a green "n items left" chip. Tap opens the detail; Give ticks quantity off
-/// (bulk lines through [BulkOrderRepository.take]). Pills "To give (n)" /
+/// (bulk lines through [BulkOrderRepository.take]). Lists "To give (n)" /
 /// "Given today". Give all / Print list / Delete list live on the detail's ⋮.
 class WarehouseScreen extends StatefulWidget {
   final bool embedded;
@@ -59,7 +59,7 @@ class WarehouseScreen extends StatefulWidget {
   /// seams without bulk orders (tests, reduced backends).
   final BulkOrderRepository? bulkOrders;
 
-  /// Released Salesman sales, given all at once. Null hides the pill.
+  /// Released Salesman sales, given all at once. Null hides the choice.
   final SalesmanRepository? salesman;
 
   /// Credit customer directory — the phone numbers shown under the card
@@ -122,7 +122,7 @@ class _GiveCard {
   final BulkOrder? order;
   final SalesmanSale? salesmanSale;
 
-  /// The pill it sits under: Orders, Faktur, Salesman.
+  /// The choice it sits under: Orders, Faktur, Salesman.
   int get tab => isBulk ? 1 : salesmanSale != null ? 2 : 0;
 
   const _GiveCard({
@@ -161,7 +161,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool _loading = true;
   String? _error;
   int _tab = 0;
-  int _viewMode = 0;
+  int? _pickupCount;
   String? _selectedCity;
 
   Timer? _pollTimer;
@@ -178,6 +178,10 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool get _canTake => _isOwner || _canFill || _canCreate;
   bool get _canSeeMoney => _canCreate || _canFill;
   bool get _hasPickups => widget.pickupRepository != null && widget.currentUser.can('pickups');
+  /// ቀሪ እቃ is the last choice, after Orders, Faktur and Salesman.
+  int get _pickupsTab => widget.salesman != null ? 3 : 2;
+  bool get _showPickups =>
+      _hasPickups && (!_hasOrders || _tab == _pickupsTab);
   bool get _hasOrders => _canCreate || _canFill || _canBulkTake;
 
   /// Only the owner or a `bulk_orders_take` tick can give bulk lines; other
@@ -193,7 +197,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
   @override
   void initState() {
     super.initState();
-    if (!_hasOrders && _hasPickups) _viewMode = 1;
     refresh();
     if (_canFill) {
       _pollTimer = Timer.periodic(_pollInterval, (_) => _pollQueue());
@@ -202,7 +205,10 @@ class WarehouseScreenState extends State<WarehouseScreen>
 
   void openPickups() {
     if (!_hasPickups) return;
-    setState(() => _viewMode = 1);
+    setState(() {
+      _tab = _pickupsTab;
+      _selectedCity = null;
+    });
   }
 
   @override
@@ -456,6 +462,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           userId: widget.currentUser.id,
           canEdit: _canCreate || _isOwner,
           canTake: _canTake,
+          canUndoGive: _isOwner,
           onTakeOffSale: (context, {required wholeList}) =>
               _takeOffSale(context, entry.picklist, wholeList: wholeList),
           onEditSale:
@@ -516,6 +523,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
               ? widget.bulkOrders
               : null,
           showMoney: _canSeeMoney,
+          currentUser: widget.currentUser,
         ),
       ),
     );
@@ -531,11 +539,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
           title: 'ቀሪ እቃ history',
           source: pickups_ui.PickupHistorySource(
             pickups,
-            bulkOrders:
-                widget.currentUser.can('bulk_orders') ||
-                    widget.currentUser.can('bulk_orders_take')
-                ? widget.bulkOrders
-                : null,
+            // Whoever sees the ቀሪ እቃ list sees its fakturs in history too.
+            bulkOrders: widget.bulkOrders,
           ),
           emptyText: 'No ቀሪ እቃ in this period',
         ),
@@ -568,14 +573,14 @@ class WarehouseScreenState extends State<WarehouseScreen>
           for (final i in entry.items)
             HistoryLine(
               label: i.productName,
-              qtyText: _qtyText(i.requestedQty, i.unit),
+              qtyText: _qtyText(i.formatQty(i.requestedQty), i.unit),
             )
         else
           for (final i in entry.items)
             if (!i.isFulfilled)
               HistoryLine(
                 label: i.productName,
-                qtyText: _qtyText(i.requestedQty - i.takenQty, i.unit),
+                qtyText: _qtyText(i.formatQty(i.requestedQty - i.takenQty), i.unit),
               ),
       ],
       chips: [
@@ -676,8 +681,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
-  String _qtyText(int n, String? unit) =>
-      (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
+  String _qtyText(String n, String? unit) =>
+      (unit == null || unit.isEmpty) ? n : '$n $unit';
 
   String _milliText(int milli, String? unit) {
     final text = MoneyUtils.milliunitsToString(milli);
@@ -714,10 +719,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
       ),
   ]..sort((a, b) => a.time.compareTo(b.time));
 
-  bool get hasOpenCity => _viewMode == 0 ? _selectedCity != null : (_pickupsKey.currentState?.hasOpenCity ?? false);
+  bool get hasOpenCity => _selectedCity != null;
 
   bool closeCity() {
-    if (_viewMode != 0) return _pickupsKey.currentState?.closeCity() ?? false;
     if (_selectedCity == null) return false;
     setState(() => _selectedCity = null);
     widget.onCityChanged?.call();
@@ -737,7 +741,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
         title: 'Warehouse',
         showBack: openedOverAPage(context),
         chips: [
-          if (!_loading && _viewMode == 0)
+          if (!_loading && !_showPickups)
             StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),
         ],
         actions: [
@@ -760,20 +764,41 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
-  /// The Orders / ቀሪ እቃ switch stays in one place above both lists.
+  /// The switch stays in one place above every list.
   Widget _body() {
-    if (!_hasOrders || !_hasPickups) return _list();
+    if (!_hasOrders) return _list();
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: AppSegmented(
-            tabs: const ['Orders', 'ቀሪ እቃ'],
-            selectedIndex: _viewMode,
-            onSelect: (i) => setState(() {
-              _viewMode = i;
-              _selectedCity = null;
-            }),
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              heightFactor: 1,
+              child: AppSegmented(
+                tabs: [
+                  'Orders',
+                  'Faktur',
+                  if (widget.salesman != null) 'Salesman',
+                  if (_hasPickups) 'ቀሪ እቃ',
+                ],
+                counts: [
+                  _open.length,
+                  _bulkGive.length,
+                  if (widget.salesman != null) _salesmanGive.length,
+                  if (_hasPickups) _showPickups ? _pickupCount : null,
+                ],
+                selectedIndex: _tab,
+                onSelect: (i) {
+                  setState(() {
+                    _tab = i;
+                    _selectedCity = null;
+                  });
+                  widget.onCityChanged?.call();
+                },
+              ),
+            ),
           ),
         ),
         Expanded(child: _list()),
@@ -782,7 +807,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   }
 
   Widget _list() {
-    if (_viewMode == 1 && _hasPickups) {
+    if (_showPickups) {
       return pickups_ui.PickupsScreen(
           key: _pickupsKey,
           repository: widget.pickupRepository!,
@@ -792,10 +817,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           onDataChanged: widget.onDataChanged,
           swapLauncher: widget.swapLauncher,
           embedded: true,
-          onCityChanged: () {
-            if (mounted) setState(() {});
-            widget.onCityChanged?.call();
-          },
+          onCountChanged: (n) => setState(() => _pickupCount = n),
         );
     }
     if (_loading) return const Center(child: CupertinoActivityIndicator());
@@ -851,26 +873,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
         children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: AppPillBar(
-                  items: [
-                    AppPillItem('Orders', count: _open.length),
-                    AppPillItem('Faktur', count: _bulkGive.length),
-                    if (widget.salesman != null)
-                      AppPillItem('Salesman', count: _salesmanGive.length),
-                  ],
-                  selectedIndex: _tab,
-                  onSelect: (i) => setState(() { _tab = i; _selectedCity = null; }),
-                  padding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
@@ -1085,6 +1087,93 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
       .toList();
 
   int _given(BulkOrderLine l) => BulkOrderMath.taken(l, _order.takes);
+
+  Future<void> _undoGiveLine(BulkOrderLine l) async {
+    final given = _given(l);
+    if (given <= 0 || _order.archivedAt != null) return;
+    await showTakeQuantitySheet(
+      context,
+      title: l.productNameSnapshot,
+      unitLabel: l.unitLabel ?? '',
+      maxMilli: given,
+      confirmLabel: 'Undo give',
+      onConfirm: (milli) async {
+        final qty = _qty(milli, l.unitLabel);
+        final yes = await confirmAction(
+          context,
+          title: 'Undo giving $qty of ${l.productNameSnapshot}?',
+          message: 'The list opens again.',
+          confirmLabel: 'Undo give',
+          danger: true,
+        );
+        if (!yes || !mounted) return false;
+        final done = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.untake(
+              lineId: l.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Give undone',
+          successDetail: (_) => l.productNameSnapshot,
+          failTitle: 'Could not undo give',
+        );
+        if (done == true && mounted) {
+          _changed = true;
+          widget.onDataChanged?.call();
+          await _reload();
+        }
+        return done == true;
+      },
+    );
+  }
+
+  Future<void> _undoAllGives() async {
+    final given = _lines.where((l) => _given(l) > 0).toList();
+    if (given.isEmpty || _order.archivedAt != null) return;
+    final yes = await confirmAction(
+      context,
+      title: 'Undo all gives of this list?',
+      message: 'The list opens again.',
+      confirmLabel: 'Undo give',
+      danger: true,
+    );
+    if (!yes || !mounted) return;
+    await runAction<bool>(
+      context,
+      action: () async {
+        for (final l in given) {
+          await widget.repository.untake(
+            lineId: l.id,
+            quantityMilliunits: _given(l),
+            userId: widget.currentUser.id,
+          );
+        }
+        return true;
+      },
+      successTitle: 'Give undone',
+      failTitle: 'Could not undo give',
+    );
+    _changed = true;
+    widget.onDataChanged?.call();
+    if (mounted) await _reload();
+  }
+
+  Widget? _lineMenu(BulkOrderLine l) {
+    final items = <MoreMenuItem>[
+      if (widget.canTake && _left(l) > 0 && !_later(l))
+        MoreMenuItem(label: 'Send this to ቀሪ እቃ', onTap: () => _leave(l)),
+      if (widget.currentUser.role == 'OWNER' &&
+          _given(l) > 0 &&
+          _order.archivedAt == null)
+        MoreMenuItem(label: 'Undo give', onTap: () => _undoGiveLine(l)),
+    ];
+    return items.isEmpty ? null : MoreMenu(items: items);
+  }
+
   int _left(BulkOrderLine l) => BulkOrderMath.untaken(l, _order.takes);
   int _ordered(BulkOrderLine l) => BulkOrderMath.activeQty(l);
 
@@ -1261,6 +1350,10 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             items: [
               if (widget.canTake && _anyLeft)
                 MoreMenuItem(label: 'Give all', onTap: _giveAll),
+              if (widget.currentUser.role == 'OWNER' &&
+                  _order.archivedAt == null &&
+                  _lines.any((l) => _given(l) > 0))
+                MoreMenuItem(label: 'Undo all gives', onTap: _undoAllGives),
               MoreMenuItem(
                 label: 'Print list',
                 onTap: () => printDocument(
@@ -1355,17 +1448,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             color: left <= 0 ? AppDesign.amountGreen : null,
           ),
           _giveCell(l),
-          if (widget.canTake && left > 0 && !_later(l))
-            MoreMenu(
-              items: [
-                MoreMenuItem(
-                  label: 'Send this to ቀሪ እቃ',
-                  onTap: () => _leave(l),
-                ),
-              ],
-            )
-          else
-            const SizedBox.shrink(),
+          _lineMenu(l) ?? const SizedBox.shrink(),
         ];
       },
       phoneRow: (i) {
@@ -1389,15 +1472,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
               ),
             ),
             _giveCell(l),
-            if (widget.canTake && left > 0 && !_later(l))
-              MoreMenu(
-                items: [
-                  MoreMenuItem(
-                    label: 'Send this to ቀሪ እቃ',
-                    onTap: () => _leave(l),
-                  ),
-                ],
-              ),
+            ?_lineMenu(l),
           ],
         );
       },

@@ -376,7 +376,8 @@ BEGIN
   v_cashiers := public.pos_cashier_performance(tenant, NULL, NULL);
   IF NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(v_cashiers) c
-     WHERE (c->>'total_revenue')::bigint = 16000)
+     WHERE c->>'cashier_id' = 'd6-owner'
+       AND (c->>'total_revenue')::bigint = 32000)
   THEN RAISE EXCEPTION 'D6 cashier performance wrong: %', v_cashiers; END IF;
 
   -- Loan sale waiting row carries loan 20,000, 16,000 left after 4,000 off.
@@ -1272,15 +1273,17 @@ BEGIN
         WHERE customer_id = t),
       'salesman', (SELECT jsonb_build_object(
           'left', (SELECT SUM(public.pos_salesman_left(t, id, NULL)) FROM public.salesman_items WHERE customer_id = t),
-          'profit', SUM(public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units)
-            - public.pos_salesman_amount(s.quantity_milliunits, k.bought_price_minor_units)),
+          'profit', SUM(public.pos_salesman_amount(s.quantity_milliunits - r.n, s.unit_price_minor_units)
+            - public.pos_salesman_amount(s.quantity_milliunits - r.n, k.bought_price_minor_units)),
           'cash', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'CASH'),
           'bank', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'BANK'),
           'done', COUNT(*) FILTER (WHERE s.given_at IS NOT NULL
-            AND public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units) =
-              (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND sale_id = s.id)))
+            AND public.pos_salesman_amount(s.quantity_milliunits - r.n, s.unit_price_minor_units) =
+              (SELECT COALESCE(SUM(amount_minor_units), 0) FROM public.salesman_payments WHERE customer_id = t AND sale_id = s.id)))
         FROM public.salesman_sales s JOIN public.salesman_item_costs k
           ON k.customer_id = t AND k.id = s.item_id
+        CROSS JOIN LATERAL (SELECT COALESCE(SUM(quantity_milliunits), 0)::bigint AS n
+          FROM public.salesman_returns WHERE customer_id = t AND sale_id = s.id) r
         WHERE s.customer_id = t AND s.cancelled_at IS NULL));
     -- The server books the week's purchases before its fakturs, the tablet in
     -- the order they happened: the last rounding of an average cost (a
@@ -1324,4 +1327,185 @@ BEGIN
   RAISE NOTICE 'week replay ok';
 END $test$;
 
+
+-- Item 3: the Register can't go below zero (pos_keep_drawer).
+DO $drawer$
+DECLARE
+  t uuid := gen_random_uuid();
+  gh text := public.pos_actor_grant_hash(gen_random_uuid()::text);
+  shift_id text := 'df-shift';
+  v_err text;
+  v_drawer bigint;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Drawer floor shop');
+  INSERT INTO public.pos_users
+    (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('owner', t, 'owner', 'OWNER', '', '', true, '[]');
+  INSERT INTO public.actor_grants
+    (grant_hash, customer_id, user_id, device_fingerprint, expires_at)
+    VALUES (gh, t, 'owner', 'test-device', now() + interval '1 hour');
+  INSERT INTO public.stores (id, customer_id, name, created_at, updated_at)
+    VALUES ('df-store', t, 'Store', now(), now());
+  INSERT INTO public.pos_products
+    (id, customer_id, name, code, unit, selling_price_minor_units, is_active,
+     created_at, updated_at)
+    VALUES ('df-product', t, 'Sugar', 'df-sugar', 'Piece', 100, 1, now(), now());
+  INSERT INTO public.store_inventory
+    (id, customer_id, store_id, product_id, on_hand_milliunits,
+     reorder_milliunits, created_at, updated_at)
+    VALUES ('df-stock', t, 'df-store', 'df-product', 100000, 0, now(), now());
+  INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
+    VALUES ('df-customer', t, 'Customer', now(), now());
+  INSERT INTO public.bulk_customers
+    (id, customer_id, pos_customer_id, added_by, created_at, updated_at)
+    VALUES ('df-bulk-customer', t, 'df-customer', 'owner', now(), now());
+  INSERT INTO public.shifts
+    (id, customer_id, cashier_id, opening_cash_minor_units, status, opened_at)
+    VALUES (shift_id, t, 'owner', 10100, 'OPEN', now());
+
+  -- Cash out of 150 Br from a 100 Br drawer is refused with the exact message.
+  BEGIN
+    PERFORM public.pos_add_cash_movement(t, 'owner', shift_id, 'WITHDRAWAL',
+      15000, 'Too much', NULL, NULL, NULL);
+    RAISE EXCEPTION 'drawer: 150 Br withdrawal was allowed';
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLERRM;
+    IF v_err <> 'Not enough cash in the Register. It holds 101 Br. Do Cash in first, or use the bank.'
+    THEN RAISE EXCEPTION 'drawer: wrong message %', v_err; END IF;
+  END;
+  IF (SELECT count(*) FROM public.cash_movements WHERE customer_id = t) <> 0
+  THEN RAISE EXCEPTION 'drawer: refused withdrawal left a row'; END IF;
+  IF public.pos_drawer_now(t) <> 10100 THEN
+    RAISE EXCEPTION 'drawer: refused withdrawal changed the drawer'; END IF;
+
+  -- A bank refund does not touch the drawer and goes through.
+  PERFORM public.pos_bulk_order_save_core(t, 'owner', jsonb_build_object(
+    'bulk_order', jsonb_build_object(
+      'id', 'df-order', 'customer_id', 'df-customer', 'store_id', 'df-store',
+      'status', 'OPEN', 'created_by', 'owner', 'created_at', now(), 'updated_at', now()),
+    'lines', jsonb_build_array(jsonb_build_object(
+      'id', 'df-line', 'order_id', 'df-order', 'line_no', 1, 'product_id', 'df-product',
+      'product_name_snapshot', 'Sugar', 'unit_factor_milliunits', 1000,
+      'quantity_milliunits', 1000, 'list_price_minor_units', 100,
+      'unit_price_minor_units', 100, 'workers_price_minor_units', 0,
+      'cancelled_milliunits', 0, 'created_at', now(), 'updated_at', now()))), false);
+  PERFORM public.pos_bulk_order_pay_core(t, 'owner', jsonb_build_object(
+    'bulk_order_payment', jsonb_build_object(
+      'id', 'df-pay', 'order_id', 'df-order', 'kind', 'PAYMENT', 'method', 'CASH',
+      'amount_minor_units', 100, 'items_part_minor_units', 100,
+      'workers_part_minor_units', 0, 'created_at', now(), 'created_by', 'owner')), false);
+  -- Now the drawer holds 200 Br; a cash refund of 150 Br goes through.
+  PERFORM public.pos_bulk_order_cancel_lines(t, 'owner', 'df-order',
+    '[{"line_id":"df-line","quantity_milliunits":1000}]', 'CASH');
+
+  IF public.pos_drawer_now(t) <> 10000 THEN
+    RAISE EXCEPTION 'drawer: cash refund did not leave the drawer: %', public.pos_drawer_now(t); END IF;
+
+  -- A synced cash out can bring the drawer below zero; then Cash in 20 Br
+  -- is allowed and brings it to -30 Br.
+  INSERT INTO public.cash_movements
+    (customer_id, id, shift_id, user_id, type, amount_minor_units, reason, created_at)
+    VALUES (t, 'df-sync-out', shift_id, 'owner', 'WITHDRAWAL', 15000, 'Offline', now());
+  IF public.pos_drawer_now(t) <> -5000 THEN
+    RAISE EXCEPTION 'drawer: synced cash out did not land'; END IF;
+  PERFORM public.pos_add_cash_movement(t, 'owner', shift_id, 'DEPOSIT',
+    2000, 'Cash in', NULL, NULL, NULL);
+  IF public.pos_drawer_now(t) <> -3000 THEN
+    RAISE EXCEPTION 'drawer: Cash in did not put right a negative drawer'; END IF;
+  RAISE NOTICE 'PASS drawer floor: 101 Br, take 150 refused; bank/cash refund; -50 + 20 = -30';
+END $drawer$;
+-- Item 3: every other way of taking cash out is refused on an empty Register.
+DO $empty$
+DECLARE
+  t uuid := gen_random_uuid();
+  v_items jsonb;
+  v_q text;
+  v_before text;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Empty drawer shop');
+  INSERT INTO public.pos_users
+    (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('ed-owner', t, 'owner', 'OWNER', '', '', true, '[]'),
+      ('ed-cashier', t, 'cashier', 'CASHIER', '', '', true, '["register"]');
+  INSERT INTO public.stores
+    (id, customer_id, name, pos_direct_deduction, created_at, updated_at)
+    VALUES ('ed-store', t, 'Store', true, now(), now());
+  INSERT INTO public.pos_products
+    (id, customer_id, name, code, unit, selling_price_minor_units, is_active,
+     created_at, updated_at)
+    VALUES ('ed-product', t, 'Sugar', 'ed-sugar', 'Piece', 5000, 1, now(), now());
+  INSERT INTO public.store_inventory
+    (id, customer_id, store_id, product_id, on_hand_milliunits,
+     reorder_milliunits, created_at, updated_at)
+    VALUES ('ed-stock', t, 'ed-store', 'ed-product', 100000, 0, now(), now());
+  INSERT INTO public.shifts
+    (id, customer_id, cashier_id, opening_cash_minor_units, status, opened_at)
+    VALUES ('ed-shift', t, 'ed-owner', 0, 'OPEN', now());
+  v_items := '[{"product_id":"ed-product","product_name_snapshot":"Sugar",
+    "unit_price_snapshot_minor_units":5000,"quantity_text":"2",
+    "billing_quantity_milliunits":2000,"unit_factor_milliunits":1000,
+    "line_discount_minor_units":0,"line_total_minor_units":10000,
+    "stock_store_id":"ed-store"}]';
+  PERFORM public.pos_create_sale(t, 'ed-owner', 'd', 'ed-shift', 'ED-1',
+    jsonb_set(v_items, '{0,id}', '"ed-i1"'), 'CASH', 0, 10000, NULL, 'ed-sale',
+    NULL, NULL, false, NULL);
+  PERFORM public.pos_create_sale(t, 'ed-owner', 'd', 'ed-shift', 'ED-2',
+    jsonb_set(v_items, '{0,id}', '"ed-i2"'), 'CASH', 0, 10000, 'Abebe',
+    'ed-later', NULL, NULL, true, NULL);
+  PERFORM public.pos_add_cash_movement(t, 'ed-owner', 'ed-shift', 'DEPOSIT',
+    5000, 'Cash in', NULL, 'ed-in', NULL);
+  INSERT INTO public.workers_pay_entries
+    (customer_id, id, kind, source_id, amount_minor_units, created_by, created_at)
+    VALUES (t, 'ed-wp', 'PURCHASE', 'ed-p', 5000, 'ed-owner', now());
+  PERFORM public.pos_cash_movement_void_request(t, 'ed-cashier', 'ed-in', 'wrong');
+  -- A cash out made without internet empties the drawer.
+  INSERT INTO public.cash_movements
+    (customer_id, id, shift_id, user_id, type, amount_minor_units, reason, created_at)
+    VALUES (t, 'ed-out', 'ed-shift', 'ed-owner', 'WITHDRAWAL',
+      public.pos_drawer_now(t), 'Offline', now());
+  SELECT concat_ws('/', public.pos_drawer_now(t),
+      (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t),
+      (SELECT count(*) FROM public.sales WHERE customer_id = t AND status = 'COMPLETED'),
+      (SELECT count(*) FROM public.sale_pickups WHERE customer_id = t))
+    INTO v_before;
+
+  FOREACH v_q IN ARRAY ARRAY[
+    $q$SELECT public.pos_void_sale($1, 'ed-owner', 'ed-sale', 'wrong', NULL)$q$,
+    $q$SELECT public.pos_sale_edit_apply_core($1, 'ed-owner', '{"sale_id":"ed-sale",
+      "revision_id":"ed-rev","revision_no":1,"kind":"ITEMS",
+      "lines":[{"product_id":"ed-product","quantity_milliunits":1000,"unit_price_minor_units":5000}],
+      "payments":[{"method":"CASH","amount_minor_units":5000}]}')$q$,
+    $q$SELECT public.pos_cancel_pickup_remainder($1, 'ed-owner', 'ed-later',
+      '[{"sale_item_id":"ed-i2","quantity_milliunits":2000}]', 'CASH', 'x')$q$,
+    $q$SELECT public.pos_swap_collect_later($1, 'ed-owner', 'ed-later',
+      '[{"sale_item_id":"ed-i2","quantity_milliunits":2000}]',
+      '{"sale":{"id":"ed-new","receipt_number":"ED-3","shift_id":"ed-shift",
+        "customer_name":"Abebe","collect_later":true,"payment_method":"CASH",
+        "amount_paid_minor_units":5000},
+        "items":[{"id":"ed-i3","product_id":"ed-product","product_name_snapshot":"Sugar",
+          "unit_price_snapshot_minor_units":5000,"quantity_text":"1",
+          "billing_quantity_milliunits":1000,"unit_factor_milliunits":1000,
+          "line_discount_minor_units":0,"line_total_minor_units":5000,
+          "stock_store_id":"ed-store"}]}')$q$,
+    $q$SELECT public.pos_cash_movement_void_approve($1, 'ed-owner', 'ed-in')$q$,
+    $q$SELECT public.pos_pay_workers($1, 'ed-owner', 5000, 'pay', 'ed-pay')$q$
+  ] LOOP
+    BEGIN
+      EXECUTE v_q USING t;
+      RAISE EXCEPTION 'allowed';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM NOT LIKE 'Not enough cash in the Register. It holds 0 Br.%' THEN
+        RAISE EXCEPTION 'empty drawer: % -> %', left(v_q, 60), SQLERRM;
+      END IF;
+    END;
+  END LOOP;
+
+  IF v_before IS DISTINCT FROM (SELECT concat_ws('/', public.pos_drawer_now(t),
+      (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t),
+      (SELECT count(*) FROM public.sales WHERE customer_id = t AND status = 'COMPLETED'),
+      (SELECT count(*) FROM public.sale_pickups WHERE customer_id = t))) THEN
+    RAISE EXCEPTION 'empty drawer: something changed, was %', v_before;
+  END IF;
+  RAISE NOTICE 'PASS empty drawer: void, edit, refund, swap, Cash in void, pay refused';
+END $empty$;
 ROLLBACK;

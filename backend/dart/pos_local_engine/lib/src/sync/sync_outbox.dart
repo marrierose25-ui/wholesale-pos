@@ -60,6 +60,9 @@ class SyncOutbox {
     SyncEntities.bulkOrderPayment: _LedgerOwner('bulk_order_payments', [
       'created_by',
     ]),
+    SyncEntities.bulkOrderCancel: _LedgerOwner('bulk_order_cancels', [
+      'created_by',
+    ]),
     SyncEntities.shopProfile: _LedgerOwner('shop_profile', ['updated_by']),
     SyncEntities.bulkCustomer: _LedgerOwner('bulk_customers', ['added_by']),
     SyncEntities.bulkCustomerPrice: _LedgerOwner('bulk_customer_prices', [
@@ -77,6 +80,9 @@ class SyncOutbox {
       'created_by',
     ]),
     SyncEntities.salesmanAdjustment: _LedgerOwner('salesman_adjustments', [
+      'created_by',
+    ]),
+    SyncEntities.salesmanReturn: _LedgerOwner('salesman_returns', [
       'created_by',
     ]),
   };

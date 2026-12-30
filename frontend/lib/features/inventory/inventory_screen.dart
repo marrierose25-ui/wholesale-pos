@@ -41,6 +41,8 @@ class InventoryScreen extends StatefulWidget {
   /// "Last purchase price" row.
   final DirectPurchaseRepository? directPurchaseRepository;
   final ReportingRepository? reporting;
+  final PickupRepository? pickupRepository;
+  final BulkOrderRepository? bulkOrderRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -59,6 +61,8 @@ class InventoryScreen extends StatefulWidget {
     this.purchaseOrderRepository,
     this.directPurchaseRepository,
     this.reporting,
+    this.pickupRepository,
+    this.bulkOrderRepository,
     this.onDataChanged,
     this.onOpenPurchased,
   });
@@ -674,6 +678,7 @@ class InventoryScreenState extends State<InventoryScreen>
               key: const Key('inventory_store_select'),
               value: _storeFilter ?? '',
               height: 44,
+              maxLines: phone ? 1 : null,
               options: [
                 const KitOption('', 'All stores'),
                 for (final s in _stores) KitOption(s.id, s.name),
@@ -687,7 +692,7 @@ class InventoryScreenState extends State<InventoryScreen>
             );
             final search = SearchBox(
               controller: _searchController,
-              hint: 'Search item name or SKU',
+              hint: phone ? 'Search item or SKU' : 'Search item name or SKU',
               onChanged: _setSearch,
               onClear: () {
                 _searchController.clear();
@@ -702,17 +707,16 @@ class InventoryScreenState extends State<InventoryScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (phone) ...[
-                        search,
-                        if (!tight) ...[const SizedBox(height: 8), storeSelect],
-                      ] else
-                        Row(
-                          children: [
-                            Expanded(child: search),
-                            const SizedBox(width: 12),
+                      Row(
+                        children: [
+                          Expanded(flex: phone ? 5 : 1, child: search),
+                          SizedBox(width: phone ? 8 : 12),
+                          if (phone)
+                            Expanded(flex: 4, child: storeSelect)
+                          else
                             SizedBox(width: 240, child: storeSelect),
-                          ],
-                        ),
+                        ],
+                      ),
                       if (_categories.isNotEmpty && !tight) ...[
                         const SizedBox(height: 10),
                         AppPillBar(
@@ -1008,6 +1012,8 @@ class InventoryScreenState extends State<InventoryScreen>
           purchaseOrderRepository: widget.purchaseOrderRepository,
           directPurchaseRepository: widget.directPurchaseRepository,
           reporting: widget.reporting,
+          pickupRepository: widget.pickupRepository,
+          bulkOrderRepository: widget.bulkOrderRepository,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,
         ),

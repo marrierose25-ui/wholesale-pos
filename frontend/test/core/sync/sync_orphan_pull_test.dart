@@ -322,4 +322,17 @@ void main() {
       expect(strikes, isEmpty);
     },
   );
+
+  test('an app that does not know a table ignores it and sync goes on',
+    () async {
+      final backend = _KeysetBackend()
+        ..serve('unknown_future_table', [
+          {'id': 'u-1', 'received_at': '2026-12-01T00:00:01Z'},
+        ])
+        ..serve('stores', [_store()..['received_at'] = '2026-12-01T00:00:02Z']);
+      final puller = CloudSyncPuller(backend: backend, db: db);
+      await puller.pullNow();
+      expect((await db.query('stores')).single['id'], _storeId);
+    },
+  );
 }

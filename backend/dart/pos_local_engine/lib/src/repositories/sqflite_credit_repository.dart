@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../sync/sync_outbox.dart';
+import 'audit_changes.dart';
 
 /// SQLite [CreditRepository]: the receivables directory and repayment
 /// ledger. Balances are always derived — loan tenders on completed sales,
@@ -50,7 +51,6 @@ class SqfliteCreditRepository implements CreditRepository {
     await _db.transaction((txn) async {
       final existing = await txn.query(
         'pos_customers',
-        columns: ['customer_no'],
         where: 'id = ?',
         whereArgs: [id],
         limit: 1,
@@ -81,6 +81,7 @@ class SqfliteCreditRepository implements CreditRepository {
         row.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      await AuditChanges.customer(txn, existing.firstOrNull, row.toMap());
       await _enqueueCustomer(txn, row.id);
     });
   }
@@ -124,6 +125,17 @@ class SqfliteCreditRepository implements CreditRepository {
         whereArgs: [customerId],
       );
       if (updated == 0) throw Exception('Customer not found.');
+      final gone = (await txn.query(
+        'pos_customers',
+        where: 'id = ?',
+        whereArgs: [customerId],
+      )).single;
+      await AuditChanges.customer(
+        txn,
+        {...gone, 'deleted_at': null},
+        gone,
+        userId: actorUserId,
+      );
       await _enqueueCustomer(txn, customerId);
     });
   }

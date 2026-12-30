@@ -9,7 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../helpers/sale_fixtures.dart';
 
 /// An auto-picklist line names the unit the cashier
-/// sold, and a fraction is picked in whole smallest units rounded up.
+/// sold, and a fraction is picked in exact smallest units.
 void main() {
   late Database db;
   late SqfliteSaleRepository repository;
@@ -88,6 +88,7 @@ void main() {
     required int billed,
     required int? factor,
     int price = 1200,
+    String? label,
   }) {
     final total = MoneyUtils.tryLineTotalMinorUnits(price, billed)!;
     return SaleItem(
@@ -97,7 +98,7 @@ void main() {
       stockStoreId: 'store-1',
       productNameSnapshot: productId,
       unitPriceSnapshotMinorUnits: price,
-      quantityText: '${billed / 1000}',
+      quantityText: '${billed / 1000}${label == null ? '' : ' $label'}',
       billingQuantityMilliunits: billed,
       unitFactorMilliunits: factor,
       lineDiscountMinorUnits: 0,
@@ -105,7 +106,7 @@ void main() {
     );
   }
 
-  Future<void> save(SaleItem item) async {
+  Future<void> save(SaleItem item, {bool collectLater = false}) async {
     await repository.saveSale(
       Sale(
         id: 'sale-1',
@@ -113,6 +114,8 @@ void main() {
         cashierId: 'user-1',
         deviceId: 'device-1',
         shiftId: 'shift-1',
+        collectLater: collectLater,
+        customerId: collectLater ? 'customer' : null,
         subtotalMinorUnits: item.lineTotalMinorUnits,
         discountMinorUnits: 0,
         totalMinorUnits: item.lineTotalMinorUnits,
@@ -153,12 +156,110 @@ void main() {
     expect(row['requested_qty'], 18);
   });
 
-  test('0.3 kg of a single-unit product is picked as 1 kg', () async {
+  test('0.3 kg of a single-unit product is picked as 0.3 kg', () async {
     final row = await saveOne(
       line(id: 'i1', productId: 'kg-prod', billed: 300, factor: null),
     );
     expect(row['unit'], 'kg');
-    expect(row['requested_qty'], 1);
+    expect(row['requested_qty'], 300);
+    expect(row['qty_scale'], 1000);
+  });
+
+  for (final (billed, kg, pieces) in [
+    (1500, 1500, 18), (2500, 2500, 30),
+    (1250, 1250, 15), (300, 300, 3600),
+  ]) {
+    test('warehouse keeps $billed thousandths of kg in scale 1000', () async {
+      final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: billed, factor: null));
+      expect((row['requested_qty'], row['qty_scale'], row['unit']), (kg, 1000, 'kg'));
+    });
+
+    test('warehouse asks for $billed of a carton in $pieces pieces', () async {
+      final row = await saveOne(
+        line(id: 'i1', productId: 'carton-prod', billed: billed, factor: 12000),
+      );
+      expect(
+        (row['requested_qty'], row['qty_scale'], row['unit']),
+        (pieces, pieces >= 1000 ? 1000 : 1, 'Piece'),
+      );
+    });
+  }
+
+  test('a carton of ten asks for exactly 12.5 pieces', () async {
+    await db.update('products', {
+      'pack_units_json': jsonEncode([
+        {'unit': 'Piece', 'factor_milliunits': 10000},
+      ]),
+    }, where: "id = 'carton-prod'");
+    final row = await saveOne(line(id: 'i1', productId: 'carton-prod', billed: 1250, factor: 10000));
+    expect((row['requested_qty'], row['qty_scale'], row['unit']), (12500, 1000, 'Piece'));
+  });
+
+  test('giving half a kg then one kg completes a 1.5 kg list', () async {
+    final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: 1500, factor: null));
+    final lists = SqflitePicklistRepository(db);
+    final listId = row['picklist_id'] as String;
+    var item = (await lists.getItems(listId)).single;
+    await lists.updateItemQuantities(listId, [item.copyWith(takenQty: 500)], userId: 'user-1');
+    item = (await lists.getItems(listId)).single;
+    expect(item.requestedQty - item.takenQty, 1000);
+    await lists.updateItemQuantities(listId, [item.copyWith(takenQty: 1500)], userId: 'user-1');
+    expect((await lists.getItems(listId)).single.isFulfilled, isTrue);
+    expect((await db.query('picklists')).single['status'], 'COMPLETED');
+  });
+
+  test('editing 1.5 kg to 2.5 kg after giving 1 kg leaves 1.5 kg', () async {
+    final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: 1500, factor: null));
+    final lists = SqflitePicklistRepository(db);
+    final listId = row['picklist_id'] as String;
+    final item = (await lists.getItems(listId)).single;
+    await lists.updateItemQuantities(listId, [item.copyWith(takenQty: 1000)], userId: 'user-1');
+    await repository.editSale(
+      SaleEdit(
+        saleId: 'sale-1', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'kg-prod', unitIndex: 0,
+            quantityMilliunits: 2500, unitPriceMinorUnits: 1200)],
+        newPayments: const SalePaymentSplit(cash: 3000, bank: 0, loan: 0),
+      ),
+      userId: 'user-1',
+    );
+    final updated = (await lists.getItems(listId)).single;
+    expect((updated.requestedMilliunits, updated.takenMilliunits, updated.leftMilliunits),
+        (2500, 1000, 1500));
+    expect((await db.query('store_inventory', where: "product_id = 'kg-prod'")).single['on_hand_milliunits'], 97500);
+  });
+
+  test('void after a partial give restores the sold stock once', () async {
+    final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: 1500, factor: null));
+    final lists = SqflitePicklistRepository(db);
+    final listId = row['picklist_id'] as String;
+    final item = (await lists.getItems(listId)).single;
+    await lists.updateItemQuantities(listId, [item.copyWith(takenQty: 500)], userId: 'user-1');
+    await repository.voidSale('sale-1', 'user-1', 'wrong goods');
+    expect((await db.query('store_inventory', where: "product_id = 'kg-prod'")).single['on_hand_milliunits'], 100000);
+    expect((await db.query('picklists')).single['deleted_at'], isNotNull);
+  });
+
+  test('return after a partial give only removes the remaining request', () async {
+    final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: 1500, factor: null));
+    final lists = SqflitePicklistRepository(db);
+    final listId = row['picklist_id'] as String;
+    final item = (await lists.getItems(listId)).single;
+    await lists.updateItemQuantities(listId, [item.copyWith(takenQty: 500)], userId: 'user-1');
+    await repository.editSale(
+      const SaleEdit(
+        saleId: 'sale-1', expectedRevision: 0, kind: 'RETURN',
+        refund: RefundWay.cash,
+        newLines: [SaleEditLine(productId: 'kg-prod', unitIndex: 0,
+            quantityMilliunits: 1000, unitPriceMinorUnits: 1200)],
+        newPayments: SalePaymentSplit(cash: 1200, bank: 0, loan: 0),
+      ),
+      userId: 'user-1',
+    );
+    final updated = (await lists.getItems(listId)).single;
+    expect((updated.requestedMilliunits, updated.takenMilliunits, updated.leftMilliunits),
+        (1000, 500, 500));
+    expect((await db.query('store_inventory', where: "product_id = 'kg-prod'")).single['on_hand_milliunits'], 99000);
   });
 
   test(
@@ -393,6 +494,82 @@ void main() {
       where: 'product_id = ?',
       whereArgs: ['carton-prod'],
     )).single['on_hand_milliunits'] as int;
+
+    test('void uses the current carton size while preserving sale value', () async {
+      await db.update('store_inventory', {'on_hand_milliunits': 120000},
+          where: 'product_id = ?', whereArgs: ['carton-prod']);
+      await db.update('products', {'avg_cost_mm': 1000000},
+          where: 'id = ?', whereArgs: ['carton-prod']);
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+      final movements = await db.query('stock_movements', where: 'id LIKE ?', whereArgs: ['void-size:%']);
+      expect(movements.single['quantity_milliunits'], 20000);
+      expect(movements.single['kind'], 'ADJUSTMENT_OUT');
+      final product = (await db.query('products', where: 'id = ?', whereArgs: ['carton-prod'])).single;
+      expect(product['avg_cost_mm'], 1200000);
+    });
+
+    test('edit then void uses the current carton size once', () async {
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.editSale(const SaleEdit(saleId: 'sale-1', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'carton-prod', unitIndex: 0, quantityMilliunits: 7000,
+            unitPriceMinorUnits: 1200)], newPayments: SalePaymentSplit(cash: 8400, bank: 0, loan: 0)),
+        userId: 'user-1');
+      expect(await onHand(), before + 30000);
+      final item = (await db.query('sale_items')).single;
+      expect(item['unit_factor_milliunits'], 12000);
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+    });
+
+    test('edit after a carton size change costs returned stock at the new size',
+        () async {
+      await db.update('store_inventory', {'on_hand_milliunits': 120000},
+          where: 'product_id = ?', whereArgs: ['carton-prod']);
+      await db.update('products', {'avg_cost_mm': 1000000},
+          where: 'id = ?', whereArgs: ['carton-prod']);
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.editSale(const SaleEdit(saleId: 'sale-1', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'carton-prod', unitIndex: 0, quantityMilliunits: 7000,
+            unitPriceMinorUnits: 1200)], newPayments: SalePaymentSplit(cash: 8400, bank: 0, loan: 0)),
+        userId: 'user-1');
+      expect(await onHand(), before + 30000);
+      final product = (await db.query('products',
+          where: 'id = ?', whereArgs: ['carton-prod'])).single;
+      expect(product['avg_cost_mm'], 1200000);
+      final movements = await db.query('stock_movements',
+          where: "kind = 'ADJUSTMENT_IN' AND product_id = ?",
+          whereArgs: ['carton-prod']);
+      expect(movements, hasLength(1));
+      expect(movements.single['unit_cost_mm'], 1200000);
+      expect(movements.single['quantity_milliunits'], 30000);
+    });
+
+    test('cancel then void returns the current size without doubling stock', () async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('pos_customers', {'id': 'customer', 'name': 'Customer', 'created_at': now});
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'), collectLater: true);
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      final pickups = SqflitePickupRepository(db);
+      await pickups.cancelRemainder(saleId: 'sale-1', cancelMilliunits: {'i1': 24000},
+          refundMethod: 'CASH', userId: 'user-1');
+      expect(await onHand(), before + 20000);
+      expect((await db.query('sale_pickups')).single['quantity_milliunits'], 24000);
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+    });
 
     test('12 to 24 Piece per Carton keeps 100 Carton and doubles pieces',
         () async {

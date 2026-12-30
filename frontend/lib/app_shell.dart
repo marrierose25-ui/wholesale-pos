@@ -559,6 +559,8 @@ class MainScaffoldState extends State<MainScaffold> {
       key: _registerKey,
       onShiftUpdated: _onDataChanged,
       currentUser: user,
+      getSetting: backend.getSetting,
+      setSetting: backend.setSetting,
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
       pickupRepository: backend.pickups,
@@ -566,6 +568,7 @@ class MainScaffoldState extends State<MainScaffold> {
       inventoryRepository: backend.posInventory,
       workersPayRepository: backend.workersPay,
       directPurchaseRepository: backend.directPurchases,
+      salesman: backend.salesman,
       onPrintDayReport: (context, day) => printDocument(
         context,
         () async => loadAndBuildDayReport(
@@ -699,6 +702,8 @@ class MainScaffoldState extends State<MainScaffold> {
             purchaseOrderRepository: backend.purchaseOrders,
             directPurchaseRepository: backend.directPurchases,
             reporting: backend.reporting,
+            pickupRepository: backend.pickups,
+            bulkOrderRepository: backend.bulkOrders,
             // The page reloads itself after its own change.
             onDataChanged: widget.onLocalChange,
             onOpenPurchased: openTab('purchased'),
@@ -736,6 +741,7 @@ class MainScaffoldState extends State<MainScaffold> {
           repository: salesman,
           currentUser: user,
           onDataChanged: _onDataChanged,
+          products: backend.products,
         ),
       );
     }

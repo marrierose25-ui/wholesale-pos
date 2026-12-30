@@ -52,6 +52,9 @@ void main() {
     () async {
       final shift = await SqfliteShiftRepository(db).ensureActiveShift('u-owner');
       await SqfliteShiftRepository(db).addCashMovement(
+        shift.id, 'DEPOSIT', 20000, 'Cash in', userId: 'u-owner',
+      );
+      await SqfliteShiftRepository(db).addCashMovement(
         shift.id,
         'WITHDRAWAL',
         20000,

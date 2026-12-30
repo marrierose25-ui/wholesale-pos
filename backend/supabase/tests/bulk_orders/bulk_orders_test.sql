@@ -117,12 +117,16 @@ DELETE FROM public.sync_mirror
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 ALTER TABLE public.bulk_order_takes DISABLE TRIGGER bulk_order_takes_no_delete;
 ALTER TABLE public.bulk_order_payments DISABLE TRIGGER bulk_order_payments_no_delete;
+ALTER TABLE public.bulk_order_cancels DISABLE TRIGGER bulk_order_cancels_no_delete;
 DELETE FROM public.bulk_order_takes
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 DELETE FROM public.bulk_order_payments
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.bulk_order_cancels
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 ALTER TABLE public.bulk_order_takes ENABLE TRIGGER bulk_order_takes_no_delete;
 ALTER TABLE public.bulk_order_payments ENABLE TRIGGER bulk_order_payments_no_delete;
+ALTER TABLE public.bulk_order_cancels ENABLE TRIGGER bulk_order_cancels_no_delete;
 DELETE FROM public.bulk_order_lines
  WHERE customer_id = '99999999-9999-9999-9999-999999999999';
 DELETE FROM public.bulk_orders
@@ -449,6 +453,41 @@ SELECT pg_temp.expect_true('take replay is a no-op',
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND id = 'bo-tk-1') = 1
   AND pg_temp.stock() = 83000, pg_temp.stock()::text);
+
+-- Removing a release must preserve goods already given, including an older
+-- release change arriving from another device.
+SAVEPOINT release_checks;
+SELECT pg_temp.expect_error('release: given goods prevent removal',
+  $q$SELECT public.pos_bulk_order_unrelease(
+    '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1')$q$,
+  '1 item was already given. Undo the Give first.');
+SELECT public.pos_bulk_order_save_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_set(jsonb_set(public.pos_bulk_order_payload(
+    '99999999-9999-9999-9999-999999999999', 'bo-1'),
+    '{bulk_order,released_at}', 'null'), '{bulk_order,released_by}', 'null'), true);
+SELECT pg_temp.expect_true('release: late removal keeps release',
+  (SELECT released_at IS NOT NULL FROM public.bulk_orders
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-1'));
+SELECT public.pos_bulk_order_take_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-release-return', 'order_id', 'bo-1', 'line_id', 'bo-l1',
+    'kind', 'RETURN', 'quantity_milliunits', 4000, 'created_at', now())));
+SELECT public.pos_bulk_order_unrelease(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
+SELECT public.pos_bulk_order_take_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-release-late-take', 'order_id', 'bo-1', 'line_id', 'bo-l1',
+    'kind', 'TAKE', 'quantity_milliunits', 1000, 'created_at', now())), true);
+SELECT pg_temp.expect_true('release: offline give releases again once',
+  (SELECT released_at IS NOT NULL AND released_by = 'bo-owner' FROM public.bulk_orders
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-1')
+  AND (SELECT count(*) = 1 FROM public.pos_audit_logs
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND action = 'BULK_ORDER_RELEASED' AND details LIKE '%given without a connection%'));
+ROLLBACK TO SAVEPOINT release_checks;
 
 SELECT pg_temp.expect_error('take over untaken refused',
   $q$SELECT public.pos_bulk_order_take_core(
@@ -828,5 +867,69 @@ SELECT pg_temp.expect_true('sync: given goods stay on the faktur',
        || jsonb_build_object('change_id', 'late', 'base_order', '{}'::jsonb,
          'base_lines', jsonb_build_array(pg_temp.bo_line('bo-sl1', 1, 3000, 700, 50)
            || jsonb_build_object('cancelled_milliunits', 0)))) AS m) x));
+
+-- Item 2: cancelled lines and their refunds are recorded for the history.
+SELECT pg_temp.expect_true('cancel: line and REFUND payment share one group',
+  (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND order_id = 'bo-1' AND line_id = 'bo-l2'
+      AND quantity_milliunits = 5000 AND created_by = 'bo-owner')
+  AND (SELECT c.group_id = p.group_id
+    FROM public.bulk_order_cancels c
+    JOIN public.bulk_order_payments p
+      ON p.customer_id = c.customer_id AND p.group_id = c.group_id
+    WHERE c.customer_id = '99999999-9999-9999-9999-999999999999'
+      AND p.kind = 'REFUND' LIMIT 1));
+
+UPDATE public.bulk_order_lines SET cancelled_milliunits = 1000
+WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-sl1';
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-1', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-sync', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: cancel row applied and cancelled_milliunits untouched',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-1') = 'APPLIED:'
+  AND (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1')
+  AND (SELECT cancelled_milliunits = 1000 FROM public.bulk_order_lines
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-sl1'));
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-1',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-1', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-sync', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: same cancel message twice is one row',
+  (SELECT count(*) = 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-1'));
+
+-- A different device's rejected cancellation must not enter refund history.
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-refused',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-refused', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'group_id', 'g-refused', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: refused cancellation is absent from history',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-refused') LIKE 'REJECTED:%'
+  AND NOT EXISTS (SELECT 1 FROM public.bulk_order_cancels
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-cancel-refused'));
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_cancel', 'bo-cancel-deferred',
+  jsonb_build_object('bulk_order_cancel', jsonb_build_object(
+    'id', 'bo-cancel-deferred', 'order_id', 'not-here', 'line_id', 'bo-sl1',
+    'group_id', 'g-def', 'quantity_milliunits', 1000, 'was_pickup', 1,
+    'refund_method', 'CASH', 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: cancel waits until the faktur lands',
+  pg_temp.verdict('bulk_order_cancel', 'bo-cancel-deferred') LIKE 'PENDING:DEFERRED:%');
 
 COMMIT;
