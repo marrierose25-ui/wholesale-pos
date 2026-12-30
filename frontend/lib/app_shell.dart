@@ -588,8 +588,6 @@ class MainScaffoldState extends State<MainScaffold> {
       onLogout: widget.onLogout,
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
-      syncRuntime: backend.syncRuntime,
-      driveBackup: backend.driveBackup,
     );
 
     // One destination per feature the account is ticked for, in registry order.

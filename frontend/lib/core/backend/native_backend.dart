@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/inventory.dart';
@@ -11,6 +12,8 @@ import '../sync/owner_action_reconciler.dart';
 import '../sync/sync_runtime.dart';
 import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
+import 'settings_extras.dart';
+import '../../features/settings/device_settings.dart';
 import '../../features/settings/local_data_ops_provider.dart';
 import '../payments/bank_picker.dart';
 import '../printing/print_document.dart';
@@ -153,9 +156,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   }
 
   /// Shown in Settings; null in a build or test without sync or Drive backup.
-  @override
   final SyncRuntime? syncRuntime;
-  @override
   final DriveBackup? driveBackup;
 
   NativeBackend({
@@ -267,6 +268,46 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
 
   @override
   LocalDataOps get localDataOps => _localDataOps;
+
+  @override
+  SettingsExtras? settingsExtras(User user, {required VoidCallback onLogout}) {
+    Future<SettingsBoot>? shared;
+    Future<SettingsBoot> boot() => shared ??= _settingsBoot();
+    return SettingsExtras(
+      sync: syncRuntime == null
+          ? null
+          : DeviceSyncSection(
+              backend: this,
+              user: user,
+              runtime: syncRuntime!,
+            ),
+      dataTop: DeviceDataTiles(
+        backend: this,
+        user: user,
+        driveBackup: driveBackup,
+        runtime: syncRuntime,
+        boot: boot,
+        top: true,
+      ),
+      dataBottom: DeviceDataTiles(
+        backend: this,
+        user: user,
+        runtime: syncRuntime,
+        boot: boot,
+        top: false,
+      ),
+      boot: boot,
+    );
+  }
+
+  Future<SettingsBoot> _settingsBoot() async {
+    final b = await settingsBootstrap();
+    return SettingsBoot(
+      remember: b.remember,
+      pendingOwnerActions: b.pendingOwnerActions,
+      pendingOwnerActionsCorrupt: b.pendingOwnerActionsCorrupt,
+    );
+  }
 
   /// Native tills offer backup / restore / device-seat management.
   @override

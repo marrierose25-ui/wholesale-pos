@@ -75,12 +75,6 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   Widget buildActivationGate({required VoidCallback onReady}) =>
       throw UnsupportedError('This backend is always provisioned.');
 
-  /// Native-only sync runtime (null on web).
-  dynamic get syncRuntime => null;
-
-  /// Native-only Google Drive backup handle (null on web).
-  dynamic get driveBackup => null;
-
   /// Cloud API client for web (null on native).
   CloudApiClient? get cloudApi => null;
 

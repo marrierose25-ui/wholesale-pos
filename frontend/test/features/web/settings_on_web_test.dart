@@ -45,7 +45,7 @@ void main() {
     );
   });
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {User? user}) async {
     tester.view.physicalSize = const Size(1400, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -53,13 +53,15 @@ void main() {
       MaterialApp(
         home: SettingsScreen(
           backend: backend,
-          currentUser: User(
-            id: 'o',
-            username: 'owner',
-            passwordHash: '',
-            salt: '',
-            role: 'OWNER',
-          ),
+          currentUser:
+              user ??
+              User(
+                id: 'o',
+                username: 'owner',
+                passwordHash: '',
+                salt: '',
+                role: 'OWNER',
+              ),
           onLogout: () {},
           isDarkMode: false,
           onToggleTheme: () {},
@@ -111,6 +113,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Shop phone'), findsOneWidget);
     expect(find.text('This device'), findsNothing);
+  });
+  testWidgets('a worker sees no owner sections', (tester) async {
+    await open(
+      tester,
+      user: User(
+        id: 'w1',
+        username: '0700000002',
+        passwordHash: '',
+        salt: '',
+        role: 'CASHIER',
+      ),
+    );
+    for (final key in ['shop', 'banks', 'data', 'users', 'audit']) {
+      expect(find.byKey(ValueKey('settings_$key')), findsNothing);
+    }
+    expect(find.text('My devices'), findsNothing);
+    expect(find.text('Users'), findsNothing);
+    expect(find.text('Audit log'), findsNothing);
+  });
+
+  testWidgets('a worker ticked for users and audit sees only those two more', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      user: User(
+        id: 'w2',
+        username: '0700000003',
+        passwordHash: '',
+        salt: '',
+        role: 'CASHIER',
+        permissions: const ['users', 'audit'],
+      ),
+    );
+    expect(find.byKey(const ValueKey('settings_users')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_audit')), findsOneWidget);
+    for (final key in ['shop', 'banks', 'data']) {
+      expect(find.byKey(ValueKey('settings_$key')), findsNothing);
+    }
+    expect(find.text('My devices'), findsNothing);
   });
 }
 

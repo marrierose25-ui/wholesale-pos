@@ -179,11 +179,11 @@ void main() {
             db: db,
             deviceId: 'test-device',
             users: repository,
+            syncRuntime: runtime,
           ),
           onLogout: () {},
           isDarkMode: true,
           onToggleTheme: () {},
-          syncRuntime: runtime,
         ),
       ),
     );

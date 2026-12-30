@@ -3,12 +3,14 @@ import 'package:flutter/widgets.dart';
 /// Settings sections that only a phone or PC has. The web has none.
 class SettingsExtras {
   final Widget? sync;
-  final List<Widget> dataTiles;
+  final Widget? dataTop;
+  final Widget? dataBottom;
   final Future<SettingsBoot> Function()? boot;
 
   const SettingsExtras({
     this.sync,
-    this.dataTiles = const <Widget>[],
+    this.dataTop,
+    this.dataBottom,
     this.boot,
   });
 }
