@@ -120,122 +120,115 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
         : note.trim();
     final movementId = const Uuid().v4();
     await _db.transaction((txn) async {
-      // Owner only — the server core refuses anybody else (H2 keeps the
-      // pill visible for register-tick users, but paying is the owner's).
-      final users = await txn.query(
-        'users',
-        columns: ['role', 'is_active'],
-        where: 'id = ? AND deleted_at IS NULL',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (users.isEmpty ||
-          users.first['is_active'] != 1 ||
-          users.first['role'] != 'OWNER') {
-        throw Exception('Only the owner can pay workers.');
-      }
-      if (amountMinor <= 0) {
-        throw Exception('Amount must be positive.');
-      }
-      final balanceRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM(amount_minor_units), 0) AS v '
-        'FROM workers_pay_entries',
-      );
-      final ledgerBalance =
-          (balanceRows.first['v'] as num?)?.toInt() ?? 0;
-      if (amountMinor > ledgerBalance) {
-        throw Exception('Amount is more than the workers have earned.');
-      }
-
-      // The caller's open shift, ensured like the server's pos_ensure_shift:
-      // a perpetual shift with opening cash 0 when none is open.
-      final openShifts = await txn.query(
-        'shifts',
-        where: "status = 'OPEN'",
-        limit: 1,
-      );
-      String shiftId;
-      if (openShifts.isNotEmpty) {
-        shiftId = openShifts.first['id'] as String;
-      } else {
-        final shift = Shift(
-          id: const Uuid().v4(),
-          cashierId: userId,
-          openingCashMinorUnits: 0,
-          status: 'OPEN',
-          openedAt: DateTime.now(),
+      await _shifts.keepDrawer(txn, () async {
+        // Owner only — the server core refuses anybody else (H2 keeps the
+        // pill visible for register-tick users, but paying is the owner's).
+        final users = await txn.query(
+          'users',
+          columns: ['role', 'is_active'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [userId],
+          limit: 1,
         );
-        await txn.insert('shifts', shift.toMap());
+        if (users.isEmpty ||
+            users.first['is_active'] != 1 ||
+            users.first['role'] != 'OWNER') {
+          throw Exception('Only the owner can pay workers.');
+        }
+        if (amountMinor <= 0) {
+          throw Exception('Amount must be positive.');
+        }
+        final balanceRows = await txn.rawQuery(
+          'SELECT COALESCE(SUM(amount_minor_units), 0) AS v '
+          'FROM workers_pay_entries',
+        );
+        final ledgerBalance =
+            (balanceRows.first['v'] as num?)?.toInt() ?? 0;
+        if (amountMinor > ledgerBalance) {
+          throw Exception('Amount is more than the workers have earned.');
+        }
+
+        // The caller's open shift, ensured like the server's pos_ensure_shift:
+        // a perpetual shift with opening cash 0 when none is open.
+        final openShifts = await txn.query(
+          'shifts',
+          where: "status = 'OPEN'",
+          limit: 1,
+        );
+        String shiftId;
+        if (openShifts.isNotEmpty) {
+          shiftId = openShifts.first['id'] as String;
+        } else {
+          final shift = Shift(
+            id: const Uuid().v4(),
+            cashierId: userId,
+            openingCashMinorUnits: 0,
+            status: 'OPEN',
+            openedAt: DateTime.now(),
+          );
+          await txn.insert('shifts', shift.toMap());
+          await SyncOutbox.upsert(
+            txn,
+            entityType: SyncEntities.shift,
+            entityId: shift.id,
+            payload: {'shift': shift.toMap()},
+          );
+          shiftId = shift.id;
+        }
+
+        final nowIso = DateTime.now().toIso8601String();
+        await txn.insert('cash_movements', {
+          'id': movementId,
+          'shift_id': shiftId,
+          'user_id': userId,
+          'type': 'WITHDRAWAL',
+          'amount_minor_units': amountMinor,
+          'reason': reason,
+          'purpose': 'WORKERS_PAY',
+          'created_at': nowIso,
+        });
+
+        final payEntry = {
+          'id': 'wp:pay:$movementId',
+          'kind': 'PAYOUT',
+          'source_id': movementId,
+          'amount_minor_units': -amountMinor,
+          'note': reason,
+          'created_by': userId,
+          'created_at': nowIso,
+        };
+        await txn.insert('workers_pay_entries', payEntry);
         await SyncOutbox.upsert(
           txn,
-          entityType: SyncEntities.shift,
-          entityId: shift.id,
-          payload: {'shift': shift.toMap()},
+          entityType: SyncEntities.workersPayEntry,
+          entityId: payEntry['id'] as String,
+          payload: {'workers_pay_entry': payEntry},
         );
-        shiftId = shift.id;
-      }
+        await txn.insert('audit_logs', {
+          'id': const Uuid().v4(),
+          'user_id': userId,
+          'action': 'WORKERS_PAID',
+          'details': 'Paid workers ${MoneyUtils.formatBr(amountMinor)}.',
+          'created_at': nowIso,
+        });
 
-      // The drawer must hold the cash: every withdrawal (including this
-      // one) leaves it. Read INSIDE the transaction for a consistent view.
-      // Local time, matching how the register stores created_at.
-      final drawer =
-          await _shifts.drawerBalanceAt(DateTime.now(), shiftId, txn);
-      if (amountMinor > drawer) {
-        throw Exception('Not enough cash in the drawer.');
-      }
-
-      final nowIso = DateTime.now().toIso8601String();
-      await txn.insert('cash_movements', {
-        'id': movementId,
-        'shift_id': shiftId,
-        'user_id': userId,
-        'type': 'WITHDRAWAL',
-        'amount_minor_units': amountMinor,
-        'reason': reason,
-        'purpose': 'WORKERS_PAY',
-        'created_at': nowIso,
-      });
-
-      final payEntry = {
-        'id': 'wp:pay:$movementId',
-        'kind': 'PAYOUT',
-        'source_id': movementId,
-        'amount_minor_units': -amountMinor,
-        'note': reason,
-        'created_by': userId,
-        'created_at': nowIso,
-      };
-      await txn.insert('workers_pay_entries', payEntry);
-      await SyncOutbox.upsert(
-        txn,
-        entityType: SyncEntities.workersPayEntry,
-        entityId: payEntry['id'] as String,
-        payload: {'workers_pay_entry': payEntry},
-      );
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': userId,
-        'action': 'WORKERS_PAID',
-        'details': 'Paid workers ${MoneyUtils.formatBr(amountMinor)}.',
-        'created_at': nowIso,
-      });
-
-      // Outbox: the cash movement (with its photo slot, always empty here)
-      // and the ledger entry travel together.
-      final movement = await txn.query(
-        'cash_movements',
-        where: 'id = ?',
-        whereArgs: [movementId],
-        limit: 1,
-      );
-      if (movement.isNotEmpty) {
-        await SyncOutbox.upsert(
-          txn,
-          entityType: SyncEntities.cashMovement,
-          entityId: movementId,
-          payload: {'cash_movement': movement.first},
+        // Outbox: the cash movement (with its photo slot, always empty here)
+        // and the ledger entry travel together.
+        final movement = await txn.query(
+          'cash_movements',
+          where: 'id = ?',
+          whereArgs: [movementId],
+          limit: 1,
         );
-      }
+        if (movement.isNotEmpty) {
+          await SyncOutbox.upsert(
+            txn,
+            entityType: SyncEntities.cashMovement,
+            entityId: movementId,
+            payload: {'cash_movement': movement.first},
+          );
+        }
+      });
     });
     return movementId;
   }

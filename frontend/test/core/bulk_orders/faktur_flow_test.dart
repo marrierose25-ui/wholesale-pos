@@ -124,6 +124,18 @@ void main() {
     await bulk.addBulkCustomer('c-1', cityId: city.id, userId: 'owner-1');
   });
 
+  Future<void> addCashIn([int amount = 100000]) async {
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': 'shift-1',
+      'user_id': 'owner-1',
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
   tearDown(() async => db.close());
 
   Future<int> onHand(String productId) async {
@@ -580,6 +592,7 @@ void main() {
 
   test('D-fix2: cancelling a paid faktur writes one REFUND and returns stock',
       () async {
+    await addCashIn();
     await bulk.save(order: order(), userId: 'owner-1');
     await bulk.release('f1', userId: 'owner-1');
     await bulk.payFaktur(orderId: 'f1',

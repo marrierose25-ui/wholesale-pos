@@ -8,6 +8,7 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'rows_by_parent.dart';
 import 'stock_posting.dart';
+import 'sqflite_shift_repository.dart';
 
 /// SQLite [BulkOrderRepository]: large sales paid later.
 ///
@@ -18,9 +19,10 @@ import 'stock_posting.dart';
 class SqfliteBulkOrderRepository implements BulkOrderRepository {
   static const _uuid = Uuid();
   final Database _db;
+  final SqfliteShiftRepository _shifts;
   final StockPosting _posting = StockPosting();
 
-  SqfliteBulkOrderRepository(this._db);
+  SqfliteBulkOrderRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
   Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
     final rows = await txn.query(
@@ -431,164 +433,89 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   }) async {
     await requireFeature(_db, userId, feature: 'bulk_orders');
     await _db.transaction((txn) async {
-      final existing = await txn.query(
-        'bulk_orders',
-        where: 'id = ?',
-        whereArgs: [order.id],
-        limit: 1,
-      );
-      if (order.frontBalance < 0) throw Exception('የፊት ቀሪ cannot be negative.');
-      if (order.customerId == 'walk-in' || order.customerId == 'giveaway') throw Exception('This customer cannot have a faktur.');
-      final now = DateTime.now();
-      final isNew = existing.isEmpty;
+      await _shifts.keepDrawer(txn, () async {
+        final existing = await txn.query(
+          'bulk_orders',
+          where: 'id = ?',
+          whereArgs: [order.id],
+          limit: 1,
+        );
+        if (order.frontBalance < 0) throw Exception('የፊት ቀሪ cannot be negative.');
+        if (order.customerId == 'walk-in' || order.customerId == 'giveaway') throw Exception('This customer cannot have a faktur.');
+        final now = DateTime.now();
+        final isNew = existing.isEmpty;
 
-      if (isNew) {
-        // CREATE: always an unchecked, unreleased OPEN order.
-        final customer = await txn.query(
-          'pos_customers',
-          columns: ['id'],
-          where: 'id = ? AND deleted_at IS NULL',
-          whereArgs: [order.customerId],
-          limit: 1,
-        );
-        if (customer.isEmpty) throw Exception('Customer not found.');
-        final onList = await txn.query(
-          'bulk_customers',
-          columns: ['id'],
-          where: 'customer_id = ? AND deleted_at IS NULL',
-          whereArgs: [order.customerId],
-          limit: 1,
-        );
-        if (onList.isEmpty) {
-          throw Exception('This customer is not on the faktur list.');
-        }
-        await _posting.requireLiveStore(txn, order.storeId);
-        if (order.lines.isEmpty) {
-          throw Exception('A faktur needs at least one item.');
-        }
-        final maxNoRows = await txn.rawQuery(
-          'SELECT COALESCE(MAX(order_no), 0) + 1 AS next_no FROM bulk_orders',
-        );
-        final nextOrderNo = (maxNoRows.first['next_no'] as num).toInt();
-        final iso = now.toIso8601String();
-        await txn.insert('bulk_orders', {
-          'id': order.id,
-          'order_no': nextOrderNo,
-          'customer_id': order.customerId,
-          'store_id': order.storeId,
-          'status': 'OPEN',
-          'note': order.note,
-          'front_balance_minor_units': order.frontBalance,
-          'discount_on': order.discountOn ? 1 : 0,
-          'created_by': userId,
-          'checked_at': iso,
-          'checked_by': userId,
-          'created_at': iso,
-          'updated_at': iso,
-        });
-        var lineNo = 1;
-        for (final line in order.lines) {
-          if (line.isDeleted) continue;
-          // Nobody types a price at create — every line gets the
-          // customer's fixed price or the product's selling price.
-          final price = await _bulkLinePrice(
-            txn,
-            customerId: order.customerId,
-            productId: line.productId,
-            unitLabel: line.unitLabel,
-            unitFactor: line.unitFactorMilliunits,
-            discount: order.discountOn,
-          );
-          await _insertLine(
-            txn,
-            order.id,
-            line,
-            lineNo++,
-            now,
-            unitPriceOverride: price,
-          );
-        }
-        // Stamp checked_at == created_at and every line's cost snapshot,
-        // then reserve the whole quantity out of stock at create.
-        final saved = await _hydrate(txn, await _orderRow(txn, order.id));
-        for (final line in saved.lines) {
-          if (line.isDeleted) continue;
-          final product = await txn.query(
-            'products',
-            columns: ['avg_cost_mm'],
-            where: 'id = ?',
-            whereArgs: [line.productId],
+        if (isNew) {
+          // CREATE: always an unchecked, unreleased OPEN order.
+          final customer = await txn.query(
+            'pos_customers',
+            columns: ['id'],
+            where: 'id = ? AND deleted_at IS NULL',
+            whereArgs: [order.customerId],
             limit: 1,
           );
-          await txn.update(
-            'bulk_order_lines',
-            {
-              'unit_cost_mm': product.isEmpty
-                  ? null
-                  : (product.first['avg_cost_mm'] as num?)?.toInt(),
-              'updated_at': iso,
-            },
-            where: 'id = ?',
-            whereArgs: [line.id],
+          if (customer.isEmpty) throw Exception('Customer not found.');
+          final onList = await txn.query(
+            'bulk_customers',
+            columns: ['id'],
+            where: 'customer_id = ? AND deleted_at IS NULL',
+            whereArgs: [order.customerId],
+            limit: 1,
           );
-        }
-        final createdName = await _customerName(txn, order.customerId);
-        await _posting.audit(
-          txn,
-          userId,
-          'BULK_ORDER_CREATED',
-          'Created faktur ${_rowLabel({'id': order.id, 'order_no': nextOrderNo})} for '
-              '$createdName (${MoneyUtils.formatBr(_previewTotal(order))}).',
-        );
-        await _enqueueOrder(txn, order.id, userId, base: null);
-        await _applyReserveDelta(txn, orderId: order.id, before: {}, userId: userId);
-        return;
-      }
-
-      // EDIT.
-      final row = existing.first;
-      if (row['archived_at'] != null) throw Exception('This faktur is in history.');
-      if (order.storeId != row['store_id'] as String) {
-        throw Exception('The store cannot change after the faktur is created.');
-      }
-      final owner = await _isOwner(txn, userId);
-      // An unreleased faktur may be edited by the owner or a
-      // cashier with 'bulk_orders'; once released, only the owner may edit.
-      if (row['released_at'] != null) await _requireOwner(txn, userId);
-      final customerId = row['customer_id'] as String;
-      final saved = await _hydrate(txn, row);
-      final takes = saved.takes;
-      final before = BulkOrderMath.reservedByProduct(saved);
-      final base = await _snapshot(txn, order.id);
-      final byId = {for (final l in saved.lines) l.id: l};
-      final incomingIds = <String>{};
-
-      for (final line in order.lines) {
-        if (line.isDeleted) continue;
-        incomingIds.add(line.id);
-        final stored = byId[line.id];
-        if (stored == null) {
-          // New line on an existing order; a checked order stamps its cost
-          // like CHECK does.
-          final newPrice = owner
-              ? line.unitPriceMinorUnits
-              : await _bulkLinePrice(
-                  txn,
-                  customerId: customerId,
-                  productId: line.productId,
-                  unitLabel: line.unitLabel,
-                  unitFactor: line.unitFactorMilliunits,
-                  discount: order.discountOn,
-                );
-          final newId = await _insertLine(
-            txn,
-            order.id,
-            line,
-            line.lineNo,
-            now,
-            unitPriceOverride: newPrice,
+          if (onList.isEmpty) {
+            throw Exception('This customer is not on the faktur list.');
+          }
+          await _posting.requireLiveStore(txn, order.storeId);
+          if (order.lines.isEmpty) {
+            throw Exception('A faktur needs at least one item.');
+          }
+          final maxNoRows = await txn.rawQuery(
+            'SELECT COALESCE(MAX(order_no), 0) + 1 AS next_no FROM bulk_orders',
           );
-          {
+          final nextOrderNo = (maxNoRows.first['next_no'] as num).toInt();
+          final iso = now.toIso8601String();
+          await txn.insert('bulk_orders', {
+            'id': order.id,
+            'order_no': nextOrderNo,
+            'customer_id': order.customerId,
+            'store_id': order.storeId,
+            'status': 'OPEN',
+            'note': order.note,
+            'front_balance_minor_units': order.frontBalance,
+            'discount_on': order.discountOn ? 1 : 0,
+            'created_by': userId,
+            'checked_at': iso,
+            'checked_by': userId,
+            'created_at': iso,
+            'updated_at': iso,
+          });
+          var lineNo = 1;
+          for (final line in order.lines) {
+            if (line.isDeleted) continue;
+            // Nobody types a price at create — every line gets the
+            // customer's fixed price or the product's selling price.
+            final price = await _bulkLinePrice(
+              txn,
+              customerId: order.customerId,
+              productId: line.productId,
+              unitLabel: line.unitLabel,
+              unitFactor: line.unitFactorMilliunits,
+              discount: order.discountOn,
+            );
+            await _insertLine(
+              txn,
+              order.id,
+              line,
+              lineNo++,
+              now,
+              unitPriceOverride: price,
+            );
+          }
+          // Stamp checked_at == created_at and every line's cost snapshot,
+          // then reserve the whole quantity out of stock at create.
+          final saved = await _hydrate(txn, await _orderRow(txn, order.id));
+          for (final line in saved.lines) {
+            if (line.isDeleted) continue;
             final product = await txn.query(
               'products',
               columns: ['avg_cost_mm'],
@@ -602,119 +529,196 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
                 'unit_cost_mm': product.isEmpty
                     ? null
                     : (product.first['avg_cost_mm'] as num?)?.toInt(),
-                'updated_at': now.toIso8601String(),
+                'updated_at': iso,
               },
               where: 'id = ?',
-              whereArgs: [newId],
+              whereArgs: [line.id],
             );
           }
-          continue;
+          final createdName = await _customerName(txn, order.customerId);
+          await _posting.audit(
+            txn,
+            userId,
+            'BULK_ORDER_CREATED',
+            'Created faktur ${_rowLabel({'id': order.id, 'order_no': nextOrderNo})} for '
+                '$createdName (${MoneyUtils.formatBr(_previewTotal(order))}).',
+          );
+          await _enqueueOrder(txn, order.id, userId, base: null);
+          await _applyReserveDelta(txn, orderId: order.id, before: {}, userId: userId);
+          return;
         }
-        final takenQty = BulkOrderMath.taken(stored, takes);
-        if (BulkOrderMath.activeQty(line) < takenQty) {
-          throw Exception(
-            'Quantity cannot go below the quantity already taken.',
+
+        // EDIT.
+        final row = existing.first;
+        if (row['archived_at'] != null) throw Exception('This faktur is in history.');
+        if (order.storeId != row['store_id'] as String) {
+          throw Exception('The store cannot change after the faktur is created.');
+        }
+        final owner = await _isOwner(txn, userId);
+        // An unreleased faktur may be edited by the owner or a
+        // cashier with 'bulk_orders'; once released, only the owner may edit.
+        if (row['released_at'] != null) await _requireOwner(txn, userId);
+        final customerId = row['customer_id'] as String;
+        final saved = await _hydrate(txn, row);
+        final takes = saved.takes;
+        final before = BulkOrderMath.reservedByProduct(saved);
+        final base = await _snapshot(txn, order.id);
+        final byId = {for (final l in saved.lines) l.id: l};
+        final incomingIds = <String>{};
+
+        for (final line in order.lines) {
+          if (line.isDeleted) continue;
+          incomingIds.add(line.id);
+          final stored = byId[line.id];
+          if (stored == null) {
+            // New line on an existing order; a checked order stamps its cost
+            // like CHECK does.
+            final newPrice = owner
+                ? line.unitPriceMinorUnits
+                : await _bulkLinePrice(
+                    txn,
+                    customerId: customerId,
+                    productId: line.productId,
+                    unitLabel: line.unitLabel,
+                    unitFactor: line.unitFactorMilliunits,
+                    discount: order.discountOn,
+                  );
+            final newId = await _insertLine(
+              txn,
+              order.id,
+              line,
+              line.lineNo,
+              now,
+              unitPriceOverride: newPrice,
+            );
+            {
+              final product = await txn.query(
+                'products',
+                columns: ['avg_cost_mm'],
+                where: 'id = ?',
+                whereArgs: [line.productId],
+                limit: 1,
+              );
+              await txn.update(
+                'bulk_order_lines',
+                {
+                  'unit_cost_mm': product.isEmpty
+                      ? null
+                      : (product.first['avg_cost_mm'] as num?)?.toInt(),
+                  'updated_at': now.toIso8601String(),
+                },
+                where: 'id = ?',
+                whereArgs: [newId],
+              );
+            }
+            continue;
+          }
+          final takenQty = BulkOrderMath.taken(stored, takes);
+          if (BulkOrderMath.activeQty(line) < takenQty) {
+            throw Exception(
+              'Quantity cannot go below the quantity already taken.',
+            );
+          }
+          if (stored.cancelledMilliunits > line.cancelledMilliunits &&
+              !(await _isOwner(txn, userId))) {
+            throw Exception('Only the owner can reduce a cancellation.');
+          }
+          if (takenQty > 0 && line.deletedAt != null) {
+            throw Exception('Cancel the line instead of deleting it.');
+          }
+          final sameUnit = line.productId == stored.productId &&
+              line.unitLabel == stored.unitLabel &&
+              line.unitFactorMilliunits == stored.unitFactorMilliunits;
+          final oldDiscount = row['discount_on'] == 1;
+          final oldAutoPrice = await _bulkLinePrice(txn, customerId: customerId,
+            productId: stored.productId, unitLabel: stored.unitLabel,
+            unitFactor: stored.unitFactorMilliunits, discount: oldDiscount);
+          final newAutoPrice = await _bulkLinePrice(txn, customerId: customerId,
+            productId: stored.productId, unitLabel: stored.unitLabel,
+            unitFactor: stored.unitFactorMilliunits, discount: order.discountOn);
+          final switchAuto = oldDiscount != order.discountOn && sameUnit &&
+            stored.unitPriceMinorUnits == oldAutoPrice &&
+            (!owner || line.unitPriceMinorUnits == stored.unitPriceMinorUnits ||
+              line.unitPriceMinorUnits == newAutoPrice);
+          final editPrice = switchAuto
+              ? newAutoPrice
+              : owner
+              ? line.unitPriceMinorUnits
+              : sameUnit
+              ? stored.unitPriceMinorUnits
+              : await _bulkLinePrice(
+                  txn,
+                  customerId: customerId,
+                  productId: line.productId,
+                  unitLabel: line.unitLabel,
+                  unitFactor: line.unitFactorMilliunits,
+                  discount: order.discountOn,
+                );
+          await txn.update(
+            'bulk_order_lines',
+            {
+              'quantity_milliunits': line.quantityMilliunits,
+              'list_price_minor_units': line.listPriceMinorUnits,
+              'unit_price_minor_units': editPrice,
+              'workers_price_minor_units': line.workersPriceMinorUnits,
+              'unit_label': line.unitLabel,
+              'unit_factor_milliunits': line.unitFactorMilliunits,
+              'cancelled_milliunits': line.cancelledMilliunits,
+              'updated_at': now.toIso8601String(),
+            },
+            where: 'id = ?',
+            whereArgs: [line.id],
           );
         }
-        if (stored.cancelledMilliunits > line.cancelledMilliunits &&
-            !(await _isOwner(txn, userId))) {
-          throw Exception('Only the owner can reduce a cancellation.');
+        // Lines absent from the payload: taken ones refuse the edit, the
+        // rest are soft-deleted.
+        for (final stored in saved.lines) {
+          if (stored.isDeleted || incomingIds.contains(stored.id)) continue;
+          final takenQty = BulkOrderMath.taken(stored, takes);
+          if (takenQty > 0) {
+            throw Exception('A taken line cannot be deleted.');
+          }
+          await txn.update(
+            'bulk_order_lines',
+            {
+              'deleted_at': now.toIso8601String(),
+              'updated_at': now.toIso8601String(),
+            },
+            where: 'id = ?',
+            whereArgs: [stored.id],
+          );
         }
-        if (takenQty > 0 && line.deletedAt != null) {
-          throw Exception('Cancel the line instead of deleting it.');
-        }
-        final sameUnit = line.productId == stored.productId &&
-            line.unitLabel == stored.unitLabel &&
-            line.unitFactorMilliunits == stored.unitFactorMilliunits;
-        final oldDiscount = row['discount_on'] == 1;
-        final oldAutoPrice = await _bulkLinePrice(txn, customerId: customerId,
-          productId: stored.productId, unitLabel: stored.unitLabel,
-          unitFactor: stored.unitFactorMilliunits, discount: oldDiscount);
-        final newAutoPrice = await _bulkLinePrice(txn, customerId: customerId,
-          productId: stored.productId, unitLabel: stored.unitLabel,
-          unitFactor: stored.unitFactorMilliunits, discount: order.discountOn);
-        final switchAuto = oldDiscount != order.discountOn && sameUnit &&
-          stored.unitPriceMinorUnits == oldAutoPrice &&
-          (!owner || line.unitPriceMinorUnits == stored.unitPriceMinorUnits ||
-            line.unitPriceMinorUnits == newAutoPrice);
-        final editPrice = switchAuto
-            ? newAutoPrice
-            : owner
-            ? line.unitPriceMinorUnits
-            : sameUnit
-            ? stored.unitPriceMinorUnits
-            : await _bulkLinePrice(
-                txn,
-                customerId: customerId,
-                productId: line.productId,
-                unitLabel: line.unitLabel,
-                unitFactor: line.unitFactorMilliunits,
-                discount: order.discountOn,
-              );
-        await txn.update(
-          'bulk_order_lines',
-          {
-            'quantity_milliunits': line.quantityMilliunits,
-            'list_price_minor_units': line.listPriceMinorUnits,
-            'unit_price_minor_units': editPrice,
-            'workers_price_minor_units': line.workersPriceMinorUnits,
-            'unit_label': line.unitLabel,
-            'unit_factor_milliunits': line.unitFactorMilliunits,
-            'cancelled_milliunits': line.cancelledMilliunits,
-            'updated_at': now.toIso8601String(),
-          },
-          where: 'id = ?',
-          whereArgs: [line.id],
-        );
-      }
-      // Lines absent from the payload: taken ones refuse the edit, the
-      // rest are soft-deleted.
-      for (final stored in saved.lines) {
-        if (stored.isDeleted || incomingIds.contains(stored.id)) continue;
-        final takenQty = BulkOrderMath.taken(stored, takes);
-        if (takenQty > 0) {
-          throw Exception('A taken line cannot be deleted.');
-        }
-        await txn.update(
-          'bulk_order_lines',
-          {
-            'deleted_at': now.toIso8601String(),
-            'updated_at': now.toIso8601String(),
-          },
-          where: 'id = ?',
-          whereArgs: [stored.id],
-        );
-      }
 
-      await txn.update(
-        'bulk_orders',
-        {'note': order.note, 'front_balance_minor_units': order.frontBalance, 'discount_on': order.discountOn ? 1 : 0, 'updated_at': now.toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [order.id],
-      );
+        await txn.update(
+          'bulk_orders',
+          {'note': order.note, 'front_balance_minor_units': order.frontBalance, 'discount_on': order.discountOn ? 1 : 0, 'updated_at': now.toIso8601String()},
+          where: 'id = ?',
+          whereArgs: [order.id],
+        );
 
-      await _enqueueOrder(txn, order.id, userId, base: base);
-      // Refund guard: if the edit over-collects, money must go back first.
-      await _applyRefundIfNeeded(
-        txn,
-        orderId: order.id,
-        way: refundMethod == null
-            ? null
-            : RefundWay(
-                refundMethod,
-                cashMinor: refundCashMinor,
-                bankName: bankName,
-              ),
-        userId: userId,
-      );
-      final editedInfo = await _labelInfo(txn, order.id);
-      await _posting.audit(
-        txn,
-        userId,
-        'BULK_ORDER_EDITED',
-        'Edited faktur ${_orderSentence(editedInfo)}.',
-      );
-      await _applyReserveDelta(txn, orderId: order.id, before: before, userId: userId);
+        await _enqueueOrder(txn, order.id, userId, base: base);
+        // Refund guard: if the edit over-collects, money must go back first.
+        await _applyRefundIfNeeded(
+          txn,
+          orderId: order.id,
+          way: refundMethod == null
+              ? null
+              : RefundWay(
+                  refundMethod,
+                  cashMinor: refundCashMinor,
+                  bankName: bankName,
+                ),
+          userId: userId,
+        );
+        final editedInfo = await _labelInfo(txn, order.id);
+        await _posting.audit(
+          txn,
+          userId,
+          'BULK_ORDER_EDITED',
+          'Edited faktur ${_orderSentence(editedInfo)}.',
+        );
+        await _applyReserveDelta(txn, orderId: order.id, before: before, userId: userId);
+      });
     });
   }
 
@@ -1764,137 +1768,139 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      if (quantitiesMilliunits == null) {
-        await _requireOwner(txn, userId);
-      } else {
-        await requireFeature(txn, userId, feature: 'bulk_orders', aliases: const ['pickups']);
-      }
-      final order = await _hydrate(txn, await _orderRow(txn, orderId));
-      final base = await _snapshot(txn, orderId);
-      if (order.status != 'OPEN') {
-        throw Exception('Only an open order can be cancelled.');
-      }
-      if (order.archivedAt != null && (quantitiesMilliunits == null || order.lines.any((l) =>
-          (quantitiesMilliunits[l.id] ?? 0) > 0 && !BulkOrderMath.isLeftForPickup(l, order.takes)))) {
-        throw Exception('This faktur is in history.');
-      }
-      if (quantitiesMilliunits != null && order.lines.any((l) =>
-          (quantitiesMilliunits[l.id] ?? 0) > 0 && !BulkOrderMath.isLeftForPickup(l, order.takes))) {
-        await _requireOwner(txn, userId);
-      }
-      final before = BulkOrderMath.reservedByProduct(order);
-      final now = DateTime.now();
-      final iso = now.toIso8601String();
-      final groupId = _uuid.v4();
-      final cancelRows = <Map<String, Object?>>[];
-      var touched = false;
-
-      for (final line in order.lines) {
-        if (line.isDeleted) continue;
-        final untakenQty = BulkOrderMath.untaken(line, order.takes);
-        if (untakenQty <= 0) continue;
-        final qty = quantitiesMilliunits == null
-            ? untakenQty
-            : (quantitiesMilliunits[line.id] ?? 0);
-        if (qty <= 0) continue;
-        if (qty > untakenQty) {
-          throw Exception('Cancellation exceeds the untaken quantity.');
+      await _shifts.keepDrawer(txn, () async {
+        if (quantitiesMilliunits == null) {
+          await _requireOwner(txn, userId);
+        } else {
+          await requireFeature(txn, userId, feature: 'bulk_orders', aliases: const ['pickups']);
         }
-        await txn.update(
-          'bulk_order_lines',
-          {
-            'cancelled_milliunits': line.cancelledMilliunits + qty,
-            'updated_at': iso,
-          },
-          where: 'id = ?',
-          whereArgs: [line.id],
-        );
-        cancelRows.add({
-          'id': _uuid.v4(),
-          'order_id': orderId,
-          'line_id': line.id,
-          'group_id': groupId,
-          'quantity_milliunits': qty,
-          'was_pickup': BulkOrderMath.isLeftForPickup(line, order.takes) ? 1 : 0,
-          'refund_method': refundMethod ?? '',
-          'created_by': userId,
-          'created_at': iso,
-        });
-        touched = true;
-      }
-      if (!touched && quantitiesMilliunits != null) {
-        throw Exception('Nothing to cancel on this order.');
-      }
-
-      // CANCELLED only for a whole-order cancel (quantitiesMilliunits == null)
-      // with nothing ever taken; a partial cancel keeps the faktur OPEN and
-      // its remaining lines still count as revenue.
-      final fresh = await _hydrate(txn, await _orderRow(txn, orderId));
-      final anyTaken = fresh.lines.any(
-        (l) => !l.isDeleted && BulkOrderMath.taken(l, fresh.takes) > 0,
-      );
-      if (quantitiesMilliunits == null && !anyTaken) {
-        await txn.update(
-          'bulk_orders',
-          {
-            'status': 'CANCELLED',
-            'cancelled_at': iso,
-            'cancelled_by': userId,
-            'updated_at': iso,
-          },
-          where: 'id = ?',
-          whereArgs: [orderId],
-        );
-      } else {
-        await txn.update(
-          'bulk_orders',
-          {'updated_at': iso},
-          where: 'id = ?',
-          whereArgs: [orderId],
-        );
-      }
-
-      // Queued before its refund: a push may end between the two rows, and the
-      // server accepts a cashier's refund only after the cancelled goods.
-      await _enqueueOrder(txn, orderId, userId, base: base);
-      for (final row in cancelRows) {
-        await txn.insert('bulk_order_cancels', row);
-        await _enqueueCancel(txn, row['id'] as String);
-      }
-      final after = await _hydrate(txn, await _orderRow(txn, orderId));
-      final value = order.grandTotal - after.grandTotal;
-      final paid = order.totals.paid;
-      // ቀሪ እቃ goods are sold already, whether or not the payment was marked:
-      // their whole value goes back. Other goods give back what was paid.
-      final rest = quantitiesMilliunits != null &&
-          order.lines.every((l) => (quantitiesMilliunits[l.id] ?? 0) <= 0 ||
-              BulkOrderMath.isLeftForPickup(l, order.takes));
-      if ((paid > 0 || rest) && value > 0) {
-        if (refundMethod == null) throw Exception('Choose how to give the money back.');
-        if (refundMethod == 'REST' && value > order.balance) {
-          throw Exception('Only ${MoneyUtils.formatBr(order.balance)} is unpaid. Give the money back by cash or bank.');
+        final order = await _hydrate(txn, await _orderRow(txn, orderId));
+        final base = await _snapshot(txn, orderId);
+        if (order.status != 'OPEN') {
+          throw Exception('Only an open order can be cancelled.');
         }
-        if (refundMethod != 'REST') {
-          if (refundMethod == 'LOAN') throw Exception('Choose how to give the money back.');
-          final fromPaid = value < paid ? value : paid;
-          await _writeRefund(txn, order: after, way: RefundWay(refundMethod, cashMinor: refundCashMinor, bankName: bankName),
-              amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId,
-              groupId: groupId);
+        if (order.archivedAt != null && (quantitiesMilliunits == null || order.lines.any((l) =>
+            (quantitiesMilliunits[l.id] ?? 0) > 0 && !BulkOrderMath.isLeftForPickup(l, order.takes)))) {
+          throw Exception('This faktur is in history.');
         }
-      }
-      final cancelInfo = await _labelInfo(txn, orderId);
-      await _posting.audit(
-        txn,
-        userId,
-        'BULK_ORDER_CANCELLED',
-        'Cancelled lines on faktur ${_orderSentence(cancelInfo)}.',
-      );
-      await _applyReserveDelta(
-        txn,
-        orderId: orderId,
-        before: before,
-        userId: userId,
-      );
+        if (quantitiesMilliunits != null && order.lines.any((l) =>
+            (quantitiesMilliunits[l.id] ?? 0) > 0 && !BulkOrderMath.isLeftForPickup(l, order.takes))) {
+          await _requireOwner(txn, userId);
+        }
+        final before = BulkOrderMath.reservedByProduct(order);
+        final now = DateTime.now();
+        final iso = now.toIso8601String();
+        final groupId = _uuid.v4();
+        final cancelRows = <Map<String, Object?>>[];
+        var touched = false;
+
+        for (final line in order.lines) {
+          if (line.isDeleted) continue;
+          final untakenQty = BulkOrderMath.untaken(line, order.takes);
+          if (untakenQty <= 0) continue;
+          final qty = quantitiesMilliunits == null
+              ? untakenQty
+              : (quantitiesMilliunits[line.id] ?? 0);
+          if (qty <= 0) continue;
+          if (qty > untakenQty) {
+            throw Exception('Cancellation exceeds the untaken quantity.');
+          }
+          await txn.update(
+            'bulk_order_lines',
+            {
+              'cancelled_milliunits': line.cancelledMilliunits + qty,
+              'updated_at': iso,
+            },
+            where: 'id = ?',
+            whereArgs: [line.id],
+          );
+          cancelRows.add({
+            'id': _uuid.v4(),
+            'order_id': orderId,
+            'line_id': line.id,
+            'group_id': groupId,
+            'quantity_milliunits': qty,
+            'was_pickup': BulkOrderMath.isLeftForPickup(line, order.takes) ? 1 : 0,
+            'refund_method': refundMethod ?? '',
+            'created_by': userId,
+            'created_at': iso,
+          });
+          touched = true;
+        }
+        if (!touched && quantitiesMilliunits != null) {
+          throw Exception('Nothing to cancel on this order.');
+        }
+
+        // CANCELLED only for a whole-order cancel (quantitiesMilliunits == null)
+        // with nothing ever taken; a partial cancel keeps the faktur OPEN and
+        // its remaining lines still count as revenue.
+        final fresh = await _hydrate(txn, await _orderRow(txn, orderId));
+        final anyTaken = fresh.lines.any(
+          (l) => !l.isDeleted && BulkOrderMath.taken(l, fresh.takes) > 0,
+        );
+        if (quantitiesMilliunits == null && !anyTaken) {
+          await txn.update(
+            'bulk_orders',
+            {
+              'status': 'CANCELLED',
+              'cancelled_at': iso,
+              'cancelled_by': userId,
+              'updated_at': iso,
+            },
+            where: 'id = ?',
+            whereArgs: [orderId],
+          );
+        } else {
+          await txn.update(
+            'bulk_orders',
+            {'updated_at': iso},
+            where: 'id = ?',
+            whereArgs: [orderId],
+          );
+        }
+
+        // Queued before its refund: a push may end between the two rows, and the
+        // server accepts a cashier's refund only after the cancelled goods.
+        await _enqueueOrder(txn, orderId, userId, base: base);
+        for (final row in cancelRows) {
+          await txn.insert('bulk_order_cancels', row);
+          await _enqueueCancel(txn, row['id'] as String);
+        }
+        final after = await _hydrate(txn, await _orderRow(txn, orderId));
+        final value = order.grandTotal - after.grandTotal;
+        final paid = order.totals.paid;
+        // ቀሪ እቃ goods are sold already, whether or not the payment was marked:
+        // their whole value goes back. Other goods give back what was paid.
+        final rest = quantitiesMilliunits != null &&
+            order.lines.every((l) => (quantitiesMilliunits[l.id] ?? 0) <= 0 ||
+                BulkOrderMath.isLeftForPickup(l, order.takes));
+        if ((paid > 0 || rest) && value > 0) {
+          if (refundMethod == null) throw Exception('Choose how to give the money back.');
+          if (refundMethod == 'REST' && value > order.balance) {
+            throw Exception('Only ${MoneyUtils.formatBr(order.balance)} is unpaid. Give the money back by cash or bank.');
+          }
+          if (refundMethod != 'REST') {
+            if (refundMethod == 'LOAN') throw Exception('Choose how to give the money back.');
+            final fromPaid = value < paid ? value : paid;
+            await _writeRefund(txn, order: after, way: RefundWay(refundMethod, cashMinor: refundCashMinor, bankName: bankName),
+                amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId,
+                groupId: groupId);
+          }
+        }
+        final cancelInfo = await _labelInfo(txn, orderId);
+        await _posting.audit(
+          txn,
+          userId,
+          'BULK_ORDER_CANCELLED',
+          'Cancelled lines on faktur ${_orderSentence(cancelInfo)}.',
+        );
+        await _applyReserveDelta(
+          txn,
+          orderId: orderId,
+          before: before,
+          userId: userId,
+        );
+      });
     });
   }
 

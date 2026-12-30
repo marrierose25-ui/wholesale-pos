@@ -69,6 +69,18 @@ void main() {
     final shifts = SqfliteShiftRepository(db);
     shiftId = (await shifts.ensureActiveShift('owner')).id;
   });
+  Future<void> addCashIn([int amount = 100000]) async {
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': shiftId,
+      'user_id': 'owner',
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
   tearDown(() => db.close());
 
   Sale sale(
@@ -252,6 +264,7 @@ void main() {
   });
 
   test('E-fix11: a bank sale refunded by cash, everywhere the same', () async {
+    await addCashIn(1000000);
     await sales.saveSale(
       sale(
         's',

@@ -1324,4 +1324,91 @@ BEGIN
   RAISE NOTICE 'week replay ok';
 END $test$;
 
+
+-- Item 3: the Register can't go below zero (pos_keep_drawer).
+DO $drawer$
+DECLARE
+  t uuid := gen_random_uuid();
+  gh text := public.pos_actor_grant_hash(gen_random_uuid()::text);
+  shift_id text := 'df-shift';
+  v_err text;
+  v_drawer bigint;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Drawer floor shop');
+  INSERT INTO public.pos_users
+    (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('owner', t, 'owner', 'OWNER', '', '', true, '[]');
+  INSERT INTO public.actor_grants
+    (grant_hash, customer_id, user_id, device_fingerprint, expires_at)
+    VALUES (gh, t, 'owner', 'test-device', now() + interval '1 hour');
+  INSERT INTO public.stores (id, customer_id, name, created_at, updated_at)
+    VALUES ('df-store', t, 'Store', now(), now());
+  INSERT INTO public.pos_products
+    (id, customer_id, name, code, unit, selling_price_minor_units, is_active,
+     created_at, updated_at)
+    VALUES ('df-product', t, 'Sugar', 'df-sugar', 'Piece', 100, 1, now(), now());
+  INSERT INTO public.store_inventory
+    (id, customer_id, store_id, product_id, on_hand_milliunits,
+     reorder_milliunits, created_at, updated_at)
+    VALUES ('df-stock', t, 'df-store', 'df-product', 100000, 0, now(), now());
+  INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
+    VALUES ('df-customer', t, 'Customer', now(), now());
+  INSERT INTO public.bulk_customers
+    (id, customer_id, pos_customer_id, added_by, created_at, updated_at)
+    VALUES ('df-bulk-customer', t, 'df-customer', 'owner', now(), now());
+  INSERT INTO public.shifts
+    (id, customer_id, cashier_id, opening_cash_minor_units, status, opened_at)
+    VALUES (shift_id, t, 'owner', 10100, 'OPEN', now());
+
+  -- Cash out of 150 Br from a 100 Br drawer is refused with the exact message.
+  BEGIN
+    PERFORM public.pos_add_cash_movement(t, 'owner', shift_id, 'WITHDRAWAL',
+      15000, 'Too much', NULL, NULL, NULL);
+    RAISE EXCEPTION 'drawer: 150 Br withdrawal was allowed';
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLERRM;
+    IF v_err <> 'Not enough cash in the Register. It holds 101 Br. Do Cash in first, or use the bank.'
+    THEN RAISE EXCEPTION 'drawer: wrong message %', v_err; END IF;
+  END;
+  IF (SELECT count(*) FROM public.cash_movements WHERE customer_id = t) <> 0
+  THEN RAISE EXCEPTION 'drawer: refused withdrawal left a row'; END IF;
+  IF public.pos_drawer_now(t) <> 10100 THEN
+    RAISE EXCEPTION 'drawer: refused withdrawal changed the drawer'; END IF;
+
+  -- A bank refund does not touch the drawer and goes through.
+  PERFORM public.pos_bulk_order_save_core(t, 'owner', jsonb_build_object(
+    'bulk_order', jsonb_build_object(
+      'id', 'df-order', 'customer_id', 'df-customer', 'store_id', 'df-store',
+      'status', 'OPEN', 'created_by', 'owner', 'created_at', now(), 'updated_at', now()),
+    'lines', jsonb_build_array(jsonb_build_object(
+      'id', 'df-line', 'order_id', 'df-order', 'line_no', 1, 'product_id', 'df-product',
+      'product_name_snapshot', 'Sugar', 'unit_factor_milliunits', 1000,
+      'quantity_milliunits', 1000, 'list_price_minor_units', 100,
+      'unit_price_minor_units', 100, 'workers_price_minor_units', 0,
+      'cancelled_milliunits', 0, 'created_at', now(), 'updated_at', now()))), false);
+  PERFORM public.pos_bulk_order_pay_core(t, 'owner', jsonb_build_object(
+    'bulk_order_payment', jsonb_build_object(
+      'id', 'df-pay', 'order_id', 'df-order', 'kind', 'PAYMENT', 'method', 'CASH',
+      'amount_minor_units', 100, 'items_part_minor_units', 100,
+      'workers_part_minor_units', 0, 'created_at', now(), 'created_by', 'owner')), false);
+  -- Now the drawer holds 200 Br; a cash refund of 150 Br goes through.
+  PERFORM public.pos_bulk_order_cancel_lines(t, 'owner', 'df-order',
+    '[{"line_id":"df-line","quantity_milliunits":1000}]', 'CASH');
+
+  IF public.pos_drawer_now(t) <> 10000 THEN
+    RAISE EXCEPTION 'drawer: cash refund did not leave the drawer: %', public.pos_drawer_now(t); END IF;
+
+  -- A synced cash out can bring the drawer below zero; then Cash in 20 Br
+  -- is allowed and brings it to -30 Br.
+  INSERT INTO public.cash_movements
+    (customer_id, id, shift_id, user_id, type, amount_minor_units, reason, created_at)
+    VALUES (t, 'df-sync-out', shift_id, 'owner', 'WITHDRAWAL', 15000, 'Offline', now());
+  IF public.pos_drawer_now(t) <> -5000 THEN
+    RAISE EXCEPTION 'drawer: synced cash out did not land'; END IF;
+  PERFORM public.pos_add_cash_movement(t, 'owner', shift_id, 'DEPOSIT',
+    2000, 'Cash in', NULL, NULL, NULL);
+  IF public.pos_drawer_now(t) <> -3000 THEN
+    RAISE EXCEPTION 'drawer: Cash in did not put right a negative drawer'; END IF;
+  RAISE NOTICE 'PASS drawer floor: 101 Br, take 150 refused; bank/cash refund; -50 + 20 = -30';
+END $drawer$;
 ROLLBACK;

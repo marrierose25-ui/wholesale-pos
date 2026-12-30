@@ -96,6 +96,18 @@ void main() {
     });
   });
 
+  Future<void> addCashIn([int amount = 100000]) async {
+    await db.insert('cash_movements', {
+      'id': 'cash-in-item3',
+      'shift_id': 'shift-1',
+      'user_id': 'owner-1',
+      'type': 'DEPOSIT',
+      'amount_minor_units': amount,
+      'reason': 'Cash in',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
   tearDown(() async => db.close());
 
   BulkOrderLine line({
@@ -491,6 +503,7 @@ void main() {
   );
 
   test('cancel after partial payment requires refund rows', () async {
+    await addCashIn();
     await bulk.save(order: order(), userId: 'worker-1');
     await bulk.payFaktur(orderId: 'bo-1',
       cashMinor: 15000,

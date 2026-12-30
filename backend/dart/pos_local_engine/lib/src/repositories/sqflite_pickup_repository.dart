@@ -10,6 +10,7 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'sqflite_sale_repository.dart';
 import 'stock_posting.dart';
+import 'sqflite_shift_repository.dart';
 
 /// SQLite implementation of the collect-later ledger.
 ///
@@ -20,9 +21,10 @@ import 'stock_posting.dart';
 class SqflitePickupRepository implements PickupRepository {
   static const _uuid = Uuid();
   final Database _db;
+  final SqfliteShiftRepository _shifts;
   final StockPosting _posting = StockPosting();
 
-  SqflitePickupRepository(this._db);
+  SqflitePickupRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
   Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
     final rows = await txn.query(
@@ -1131,7 +1133,7 @@ class SqflitePickupRepository implements PickupRepository {
     String? bankName,
     required String userId,
   }) =>
-      _db.transaction((txn) => _cancelInTransaction(
+      _db.transaction((txn) => _shifts.keepDrawer(txn, () => _cancelInTransaction(
         txn,
         saleId: saleId,
         cancelMilliunits: cancelMilliunits,
@@ -1139,7 +1141,7 @@ class SqflitePickupRepository implements PickupRepository {
         refundCashMinor: refundCashMinor,
         bankName: bankName,
         userId: userId,
-      ));
+      )));
 
   @override
   Future<SwapResult> swap({
@@ -1153,43 +1155,45 @@ class SqflitePickupRepository implements PickupRepository {
       throw Exception('A swap replacement must be collect-later.');
     }
     return _db.transaction((txn) async {
-      final old = await txn.query(
-        'sales',
-        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
-        whereArgs: [saleId],
-        limit: 1,
-      );
-      if (old.isEmpty) throw Exception('Waiting sale not found.');
-      if (newSale.customerId != old.first['customer_id'] ||
-          (newSale.customerName ?? '') !=
-              (old.first['customer_name'] as String? ?? '')) {
-        throw Exception('A swap must keep the same customer.');
-      }
-      final shift = await _openShift(txn);
-      if (newSale.shiftId != shift['id']) {
-        throw Exception('A swap replacement uses the caller’s open shift.');
-      }
-      final refund = await _cancelInTransaction(
-        txn,
-        saleId: saleId,
-        cancelMilliunits: cancelMilliunits,
-        refundMethod: 'CASH',
-        userId: userId,
-        note: 'SWAP:${newSale.receiptNumber}',
-      );
-      await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
-      await _posting.audit(
-        txn,
-        userId,
-        'PICKUP_SWAP',
-        'Swapped ${old.first['receipt_number']} -> '
-        '${newSale.receiptNumber}, refund ${MoneyUtils.formatBr(refund)}.',
-      );
-      return SwapResult(
-        refundMinor: refund,
-        newSaleId: newSale.id,
-        newReceiptNumber: newSale.receiptNumber,
-      );
+      return _shifts.keepDrawer(txn, () async {
+        final old = await txn.query(
+          'sales',
+          where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+          whereArgs: [saleId],
+          limit: 1,
+        );
+        if (old.isEmpty) throw Exception('Waiting sale not found.');
+        if (newSale.customerId != old.first['customer_id'] ||
+            (newSale.customerName ?? '') !=
+                (old.first['customer_name'] as String? ?? '')) {
+          throw Exception('A swap must keep the same customer.');
+        }
+        final shift = await _openShift(txn);
+        if (newSale.shiftId != shift['id']) {
+          throw Exception('A swap replacement uses the caller’s open shift.');
+        }
+        final refund = await _cancelInTransaction(
+          txn,
+          saleId: saleId,
+          cancelMilliunits: cancelMilliunits,
+          refundMethod: 'CASH',
+          userId: userId,
+          note: 'SWAP:${newSale.receiptNumber}',
+        );
+        await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
+        await _posting.audit(
+          txn,
+          userId,
+          'PICKUP_SWAP',
+          'Swapped ${old.first['receipt_number']} -> '
+          '${newSale.receiptNumber}, refund ${MoneyUtils.formatBr(refund)}.',
+        );
+        return SwapResult(
+          refundMinor: refund,
+          newSaleId: newSale.id,
+          newReceiptNumber: newSale.receiptNumber,
+        );
+      });
     });
   }
 

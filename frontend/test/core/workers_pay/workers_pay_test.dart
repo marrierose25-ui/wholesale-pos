@@ -257,7 +257,7 @@ void main() {
     await expectLater(
       workersPay.payWorkers(amountMinor: 60001, userId: ownerId),
       throwsA(
-        predicate((e) => e.toString().contains('Not enough cash in the drawer')),
+        predicate((e) => e.toString().contains('Not enough cash in the Register. It holds 600 Br. Do Cash in first, or use the bank.')),
       ),
     );
     await db.delete(

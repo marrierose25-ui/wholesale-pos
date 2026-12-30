@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../sync/pending_owner_actions.dart';
 import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
+import 'sqflite_shift_repository.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
@@ -16,6 +17,7 @@ import 'stock_posting.dart';
 
 class SqfliteSaleRepository implements SaleRepository {
   final Database _db;
+  final SqfliteShiftRepository _shifts;
 
   /// Reporting queries live in [ReportingRepository]; the overrides below are
   /// thin compatibility delegates so existing [SaleRepository] consumers and
@@ -24,7 +26,8 @@ class SqfliteSaleRepository implements SaleRepository {
   final ReportingRepository _reporting;
 
   SqfliteSaleRepository(this._db, {ReportingRepository? reporting})
-    : _reporting = reporting ?? SqfliteReportingRepository(_db);
+    : _shifts = SqfliteShiftRepository(_db),
+      _reporting = reporting ?? SqfliteReportingRepository(_db);
 
   /// Compatibility façade — delegates to [ReportingRepository]. Scheduled for
   /// removal once all consumers migrate to the reporting contract.
@@ -39,540 +42,542 @@ class SqfliteSaleRepository implements SaleRepository {
       throw Exception('Invalid sale edit kind.');
     }
     await _db.transaction((txn) async {
-      final saleRows = await txn.query(
-        'sales',
-        where: 'id = ?',
-        whereArgs: [edit.saleId],
-        limit: 1,
-      );
-      if (saleRows.isEmpty) throw Exception('Sale not found');
-      final sale = saleRows.first;
-      if (sale['status'] == 'VOIDED') {
-        throw Exception('This sale is already voided.');
-      }
-      final pending = await txn.query(
-        'void_requests',
-        columns: ['id'],
-        where: "sale_id = ? AND status = 'PENDING'",
-        whereArgs: [edit.saleId],
-        limit: 1,
-      );
-      if (pending.isNotEmpty) {
-        throw Exception('A void request is already pending for this sale.');
-      }
-      final currentRevision = (sale['edit_count'] as num?)?.toInt() ?? 0;
-      if (edit.expectedRevision != currentRevision) {
-        throw Exception(
-          'This sale was changed on another device. Open it again.',
-        );
-      }
-
-      final now = DateTime.now();
-      final iso = now.toIso8601String();
-      final revisionId = const Uuid().v4();
-      final revisionNo = currentRevision + 1;
-      final oldItems = await txn.query(
-        'sale_items',
-        where: 'sale_id = ?',
-        whereArgs: [edit.saleId],
-        orderBy: 'rowid ASC',
-      );
-      final oldPayments = await txn.query(
-        'sale_payments',
-        where: 'sale_id = ?',
-        whereArgs: [edit.saleId],
-        orderBy: 'rowid ASC',
-      );
-      final discount = (sale['discount_minor_units'] as num?)?.toInt() ?? 0;
-
-      int roundRatio(int value, int numerator, int denominator) =>
-          denominator <= 0
-          ? 0
-          : (value * numerator + denominator ~/ 2) ~/ denominator;
-      int oldQty(Object? qty, Object? factor) {
-        final q = (qty as num?)?.toInt() ?? 0;
-        final f = (factor as num?)?.toInt() ?? 1000;
-        return roundRatio(q, f, 1000);
-      }
-
-      // Old quantities and store by product, for the stock diff.
-      final oldBaseByProduct = <String, int>{};
-      final storeByProduct = <String, String>{};
-      final snapshotCostByProduct = <String, int?>{};
-      for (final item in oldItems) {
-        final productId = item['product_id'] as String;
-        final qty = oldQty(
-          item['billing_quantity_milliunits'],
-          item['unit_factor_milliunits'],
-        );
-        oldBaseByProduct[productId] = (oldBaseByProduct[productId] ?? 0) + qty;
-        final storeId = item['stock_store_id'] as String?;
-        if (storeId != null) storeByProduct.putIfAbsent(productId, () => storeId);
-        snapshotCostByProduct.putIfAbsent(
-          productId,
-          () => (item['unit_cost_mm'] as num?)?.toInt(),
-        );
-      }
-      final fallbackStoreId = oldItems.isEmpty
-          ? null
-          : oldItems.first['stock_store_id'] as String?;
-
-      int subtotal = 0;
-      final newBaseByProduct = <String, int>{};
-      final newItemMaps = <Map<String, dynamic>>[];
-      // A stock_movement references the original sale_item id. Reuse the old
-      // line of the same product even when the quantity or price changed, or
-      // deleting it during the rewrite breaks that FK.
-      final consumedOldIds = <String>{};
-      for (final line in edit.newLines) {
-        if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
-          throw Exception('Sale contains an invalid line item.');
-        }
-        if (sale['customer_id'] == 'giveaway') {
-          if (line.unitPriceMinorUnits != 0) {
-            throw Exception('Home/Giveaway can not be edited.');
-          }
-        } else if (line.unitPriceMinorUnits == 0 &&
-            // A line that was already free before this rule may stay.
-            !oldItems.any(
-              (i) =>
-                  i['product_id'] == line.productId &&
-                  i['unit_price_snapshot_minor_units'] == 0,
-            )) {
-          throw Exception('Only Home/Giveaway can have a zero price.');
-        }
-        final productRows = await txn.query(
-          'products',
-          columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
+      await _shifts.keepDrawer(txn, () async {
+        final saleRows = await txn.query(
+          'sales',
           where: 'id = ?',
-          whereArgs: [line.productId],
+          whereArgs: [edit.saleId],
           limit: 1,
         );
-        if (productRows.isEmpty) throw Exception('A line item is not valid.');
-        final productRow = productRows.first;
-        final factor = Product.unitFactorMilliunitsForChain(
-          line.unitIndex,
-          Product.packUnitsFromJson(productRow['pack_units_json']),
-        );
-        final baseQty = roundRatio(line.quantityMilliunits, factor, 1000);
-        final lineTotal = roundRatio(
-          line.quantityMilliunits,
-          line.unitPriceMinorUnits,
-          1000,
-        );
-        subtotal += lineTotal;
-        newBaseByProduct[line.productId] =
-            (newBaseByProduct[line.productId] ?? 0) + baseQty;
-
-        final key =
-            '${line.productId}|${line.quantityMilliunits}|${line.unitPriceMinorUnits}';
-        final reused = oldItems.where(
-          (item) =>
-              '${item['product_id']}|${item['billing_quantity_milliunits']}|'
-                  '${item['unit_price_snapshot_minor_units']}' ==
-              key,
-        );
-        String? oldId;
-        for (final candidate in reused) {
-          final candidateId = candidate['id'] as String;
-          if (!consumedOldIds.contains(candidateId)) {
-            oldId = candidateId;
-            break;
-          }
+        if (saleRows.isEmpty) throw Exception('Sale not found');
+        final sale = saleRows.first;
+        if (sale['status'] == 'VOIDED') {
+          throw Exception('This sale is already voided.');
         }
-        if (oldId == null) {
-          for (final item in oldItems) {
-            if (item['product_id'] != line.productId) continue;
-            final candidateId = item['id'] as String;
+        final pending = await txn.query(
+          'void_requests',
+          columns: ['id'],
+          where: "sale_id = ? AND status = 'PENDING'",
+          whereArgs: [edit.saleId],
+          limit: 1,
+        );
+        if (pending.isNotEmpty) {
+          throw Exception('A void request is already pending for this sale.');
+        }
+        final currentRevision = (sale['edit_count'] as num?)?.toInt() ?? 0;
+        if (edit.expectedRevision != currentRevision) {
+          throw Exception(
+            'This sale was changed on another device. Open it again.',
+          );
+        }
+
+        final now = DateTime.now();
+        final iso = now.toIso8601String();
+        final revisionId = const Uuid().v4();
+        final revisionNo = currentRevision + 1;
+        final oldItems = await txn.query(
+          'sale_items',
+          where: 'sale_id = ?',
+          whereArgs: [edit.saleId],
+          orderBy: 'rowid ASC',
+        );
+        final oldPayments = await txn.query(
+          'sale_payments',
+          where: 'sale_id = ?',
+          whereArgs: [edit.saleId],
+          orderBy: 'rowid ASC',
+        );
+        final discount = (sale['discount_minor_units'] as num?)?.toInt() ?? 0;
+
+        int roundRatio(int value, int numerator, int denominator) =>
+            denominator <= 0
+            ? 0
+            : (value * numerator + denominator ~/ 2) ~/ denominator;
+        int oldQty(Object? qty, Object? factor) {
+          final q = (qty as num?)?.toInt() ?? 0;
+          final f = (factor as num?)?.toInt() ?? 1000;
+          return roundRatio(q, f, 1000);
+        }
+
+        // Old quantities and store by product, for the stock diff.
+        final oldBaseByProduct = <String, int>{};
+        final storeByProduct = <String, String>{};
+        final snapshotCostByProduct = <String, int?>{};
+        for (final item in oldItems) {
+          final productId = item['product_id'] as String;
+          final qty = oldQty(
+            item['billing_quantity_milliunits'],
+            item['unit_factor_milliunits'],
+          );
+          oldBaseByProduct[productId] = (oldBaseByProduct[productId] ?? 0) + qty;
+          final storeId = item['stock_store_id'] as String?;
+          if (storeId != null) storeByProduct.putIfAbsent(productId, () => storeId);
+          snapshotCostByProduct.putIfAbsent(
+            productId,
+            () => (item['unit_cost_mm'] as num?)?.toInt(),
+          );
+        }
+        final fallbackStoreId = oldItems.isEmpty
+            ? null
+            : oldItems.first['stock_store_id'] as String?;
+
+        int subtotal = 0;
+        final newBaseByProduct = <String, int>{};
+        final newItemMaps = <Map<String, dynamic>>[];
+        // A stock_movement references the original sale_item id. Reuse the old
+        // line of the same product even when the quantity or price changed, or
+        // deleting it during the rewrite breaks that FK.
+        final consumedOldIds = <String>{};
+        for (final line in edit.newLines) {
+          if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
+            throw Exception('Sale contains an invalid line item.');
+          }
+          if (sale['customer_id'] == 'giveaway') {
+            if (line.unitPriceMinorUnits != 0) {
+              throw Exception('Home/Giveaway can not be edited.');
+            }
+          } else if (line.unitPriceMinorUnits == 0 &&
+              // A line that was already free before this rule may stay.
+              !oldItems.any(
+                (i) =>
+                    i['product_id'] == line.productId &&
+                    i['unit_price_snapshot_minor_units'] == 0,
+              )) {
+            throw Exception('Only Home/Giveaway can have a zero price.');
+          }
+          final productRows = await txn.query(
+            'products',
+            columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
+            where: 'id = ?',
+            whereArgs: [line.productId],
+            limit: 1,
+          );
+          if (productRows.isEmpty) throw Exception('A line item is not valid.');
+          final productRow = productRows.first;
+          final factor = Product.unitFactorMilliunitsForChain(
+            line.unitIndex,
+            Product.packUnitsFromJson(productRow['pack_units_json']),
+          );
+          final baseQty = roundRatio(line.quantityMilliunits, factor, 1000);
+          final lineTotal = roundRatio(
+            line.quantityMilliunits,
+            line.unitPriceMinorUnits,
+            1000,
+          );
+          subtotal += lineTotal;
+          newBaseByProduct[line.productId] =
+              (newBaseByProduct[line.productId] ?? 0) + baseQty;
+
+          final key =
+              '${line.productId}|${line.quantityMilliunits}|${line.unitPriceMinorUnits}';
+          final reused = oldItems.where(
+            (item) =>
+                '${item['product_id']}|${item['billing_quantity_milliunits']}|'
+                    '${item['unit_price_snapshot_minor_units']}' ==
+                key,
+          );
+          String? oldId;
+          for (final candidate in reused) {
+            final candidateId = candidate['id'] as String;
             if (!consumedOldIds.contains(candidateId)) {
               oldId = candidateId;
               break;
             }
           }
+          if (oldId == null) {
+            for (final item in oldItems) {
+              if (item['product_id'] != line.productId) continue;
+              final candidateId = item['id'] as String;
+              if (!consumedOldIds.contains(candidateId)) {
+                oldId = candidateId;
+                break;
+              }
+            }
+          }
+          if (oldId != null) consumedOldIds.add(oldId);
+          // Quantity_text carries the billed unit, the same
+          // "12 kuntal" text a normal sale stores.
+          final packUnits = Product.packUnitsFromJson(
+            productRow['pack_units_json'],
+          );
+          final unitLabel = line.unitIndex <= 0
+              ? ((productRow['unit'] as String?) ?? '').trim()
+              : (line.unitIndex - 1 < packUnits.length
+                    ? packUnits[line.unitIndex - 1].unit.trim()
+                    : '');
+          final qtyText = MoneyUtils.milliunitsToString(line.quantityMilliunits);
+          newItemMaps.add({
+            'id': oldId ?? const Uuid().v4(),
+            'sale_id': edit.saleId,
+            'product_id': line.productId,
+            'stock_store_id': storeByProduct[line.productId] ?? fallbackStoreId,
+            'product_name_snapshot': productRow['name'],
+            'unit_price_snapshot_minor_units': line.unitPriceMinorUnits,
+            'quantity_text': unitLabel.isEmpty ? qtyText : '$qtyText $unitLabel',
+            'billing_quantity_milliunits': line.quantityMilliunits,
+            'unit_factor_milliunits': factor,
+            'line_discount_minor_units': 0,
+            'line_total_minor_units': lineTotal,
+            'notes': oldItems
+                .where((i) => i['id'] == oldId)
+                .firstOrNull?['notes'],
+            'unit_cost_mm': oldId == null
+                ? (productRow['avg_cost_mm'] as num?)?.toInt()
+                : snapshotCostByProduct[line.productId],
+          });
         }
-        if (oldId != null) consumedOldIds.add(oldId);
-        // Quantity_text carries the billed unit, the same
-        // "12 kuntal" text a normal sale stores.
-        final packUnits = Product.packUnitsFromJson(
-          productRow['pack_units_json'],
-        );
-        final unitLabel = line.unitIndex <= 0
-            ? ((productRow['unit'] as String?) ?? '').trim()
-            : (line.unitIndex - 1 < packUnits.length
-                  ? packUnits[line.unitIndex - 1].unit.trim()
-                  : '');
-        final qtyText = MoneyUtils.milliunitsToString(line.quantityMilliunits);
-        newItemMaps.add({
-          'id': oldId ?? const Uuid().v4(),
-          'sale_id': edit.saleId,
-          'product_id': line.productId,
-          'stock_store_id': storeByProduct[line.productId] ?? fallbackStoreId,
-          'product_name_snapshot': productRow['name'],
-          'unit_price_snapshot_minor_units': line.unitPriceMinorUnits,
-          'quantity_text': unitLabel.isEmpty ? qtyText : '$qtyText $unitLabel',
-          'billing_quantity_milliunits': line.quantityMilliunits,
-          'unit_factor_milliunits': factor,
-          'line_discount_minor_units': 0,
-          'line_total_minor_units': lineTotal,
-          'notes': oldItems
-              .where((i) => i['id'] == oldId)
-              .firstOrNull?['notes'],
-          'unit_cost_mm': oldId == null
-              ? (productRow['avg_cost_mm'] as num?)?.toInt()
-              : snapshotCostByProduct[line.productId],
+        await _refuseEditingHandledGoods(txn, oldItems, newItemMaps);
+        final total = subtotal - discount;
+        final oldPaymentSplit = _splitOf(sale, oldPayments);
+        final giveBack = (sale['total_minor_units'] as num).toInt() - total;
+        final returned = edit.kind == 'RETURN' && edit.refund != null
+            ? SaleEditMath.afterRefund(oldPaymentSplit, giveBack, edit.refund!)
+            : null;
+        final newPayments = returned?.left ?? edit.newPayments;
+        if (newPayments.total != total) {
+          throw Exception('Sale totals do not match the line items or payment.');
+        }
+        if (newPayments.loan > 0) {
+          final customerId = sale['customer_id'] as String?;
+          if (customerId == null || customerId.trim().isEmpty) {
+            throw Exception('Pick a saved customer to leave money on loan.');
+          }
+          if (customerId == 'walk-in' || customerId == 'giveaway') {
+            throw Exception(
+              customerId == 'giveaway'
+                  ? 'Home/Giveaway cannot leave money on loan.'
+                  : 'Berari pays in full. Pick a saved customer to leave money on loan.',
+            );
+          }
+          final customer = await txn.query(
+            'pos_customers',
+            columns: ['id'],
+            where: 'id = ? AND deleted_at IS NULL',
+            whereArgs: [customerId],
+            limit: 1,
+          );
+          if (customer.isEmpty) {
+            throw Exception('Pick a saved customer to leave money on loan.');
+          }
+        }
+
+        final beforeJson = jsonEncode({
+          'lines': oldItems,
+          'payments': oldPayments,
+          'totals': {
+            'subtotal': sale['subtotal_minor_units'],
+            'discount': discount,
+            'total': sale['total_minor_units'],
+          },
         });
-      }
-      await _refuseEditingHandledGoods(txn, oldItems, newItemMaps);
-      final total = subtotal - discount;
-      final oldPaymentSplit = _splitOf(sale, oldPayments);
-      final giveBack = (sale['total_minor_units'] as num).toInt() - total;
-      final returned = edit.kind == 'RETURN' && edit.refund != null
-          ? SaleEditMath.afterRefund(oldPaymentSplit, giveBack, edit.refund!)
-          : null;
-      final newPayments = returned?.left ?? edit.newPayments;
-      if (newPayments.total != total) {
-        throw Exception('Sale totals do not match the line items or payment.');
-      }
-      if (newPayments.loan > 0) {
-        final customerId = sale['customer_id'] as String?;
-        if (customerId == null || customerId.trim().isEmpty) {
-          throw Exception('Pick a saved customer to leave money on loan.');
+
+        final oldBankName = oldPayments
+            .where((p) => p['method'] == 'BANK')
+            .firstOrNull?['bank_name'] as String?;
+        // An edit that names no bank keeps the ones written before.
+        final newBanks = newPayments.banks.isNotEmpty
+            ? newPayments.banks
+            : newPayments.bankName != null
+            ? [(name: newPayments.bankName, amount: newPayments.bank)]
+            : SaleEditMath.banksFor(
+                [
+                  for (final p in oldPayments)
+                    if (p['method'] == 'BANK')
+                      (
+                        name: p['bank_name'] as String?,
+                        amount: (p['amount_minor_units'] as num).toInt(),
+                      ),
+                ],
+                newPayments.bank,
+                from: edit.refund?.bankName,
+              );
+        if (newBanks.any((b) => b.amount < 0) ||
+            newBanks.fold(0, (sum, b) => sum + b.amount) != newPayments.bank) {
+          throw Exception('Sale totals do not match the line items or payment.');
         }
-        if (customerId == 'walk-in' || customerId == 'giveaway') {
-          throw Exception(
-            customerId == 'giveaway'
-                ? 'Home/Giveaway cannot leave money on loan.'
-                : 'Berari pays in full. Pick a saved customer to leave money on loan.',
-          );
-        }
-        final customer = await txn.query(
-          'pos_customers',
-          columns: ['id'],
-          where: 'id = ? AND deleted_at IS NULL',
-          whereArgs: [customerId],
-          limit: 1,
+        final deltas = SaleEditMath.paymentDeltas(
+          oldPaymentSplit,
+          newPayments,
         );
-        if (customer.isEmpty) {
-          throw Exception('Pick a saved customer to leave money on loan.');
-        }
-      }
+        // A return that does not say how gives back what left the payments.
+        final refundCash =
+            returned?.cash ??
+            (edit.kind == 'RETURN' && deltas.cash < 0 ? -deltas.cash : 0);
+        final refundBank =
+            returned?.bank ??
+            (edit.kind == 'RETURN' && deltas.bank < 0 ? -deltas.bank : 0);
+        final refundShiftId = refundCash + refundBank > 0
+            ? await _openShiftId(txn)
+            : null;
+        final refundBankName = refundBank > 0
+            ? edit.refund?.bankName ?? (returned == null ? oldBankName : null)
+            : null;
 
-      final beforeJson = jsonEncode({
-        'lines': oldItems,
-        'payments': oldPayments,
-        'totals': {
-          'subtotal': sale['subtotal_minor_units'],
-          'discount': discount,
-          'total': sale['total_minor_units'],
-        },
-      });
-
-      final oldBankName = oldPayments
-          .where((p) => p['method'] == 'BANK')
-          .firstOrNull?['bank_name'] as String?;
-      // An edit that names no bank keeps the ones written before.
-      final newBanks = newPayments.banks.isNotEmpty
-          ? newPayments.banks
-          : newPayments.bankName != null
-          ? [(name: newPayments.bankName, amount: newPayments.bank)]
-          : SaleEditMath.banksFor(
-              [
-                for (final p in oldPayments)
-                  if (p['method'] == 'BANK')
-                    (
-                      name: p['bank_name'] as String?,
-                      amount: (p['amount_minor_units'] as num).toInt(),
-                    ),
-              ],
-              newPayments.bank,
-              from: edit.refund?.bankName,
-            );
-      if (newBanks.any((b) => b.amount < 0) ||
-          newBanks.fold(0, (sum, b) => sum + b.amount) != newPayments.bank) {
-        throw Exception('Sale totals do not match the line items or payment.');
-      }
-      final deltas = SaleEditMath.paymentDeltas(
-        oldPaymentSplit,
-        newPayments,
-      );
-      // A return that does not say how gives back what left the payments.
-      final refundCash =
-          returned?.cash ??
-          (edit.kind == 'RETURN' && deltas.cash < 0 ? -deltas.cash : 0);
-      final refundBank =
-          returned?.bank ??
-          (edit.kind == 'RETURN' && deltas.bank < 0 ? -deltas.bank : 0);
-      final refundShiftId = refundCash + refundBank > 0
-          ? await _openShiftId(txn)
-          : null;
-      final refundBankName = refundBank > 0
-          ? edit.refund?.bankName ?? (returned == null ? oldBankName : null)
-          : null;
-
-      final movementIds = <String>[];
-      final posting = StockPosting();
-      for (final productId in {
-        ...oldBaseByProduct.keys,
-        ...newBaseByProduct.keys,
-      }) {
-        final delta =
-            (newBaseByProduct[productId] ?? 0) -
-            (oldBaseByProduct[productId] ?? 0);
-        if (delta == 0) continue;
-        final storeId = storeByProduct[productId] ?? fallbackStoreId;
-        if (storeId == null) continue;
-        final stock = await posting.stockRowOrNull(txn, storeId, productId);
-        if (stock == null && delta > 0) {
-          throw Exception('Product is not stocked in the selected store.');
-        }
-        if (delta > 0) {
-          final updated = await txn.rawUpdate(
-            'UPDATE store_inventory SET on_hand_milliunits = '
-            'on_hand_milliunits - ?, updated_at = ? WHERE id = ? '
-            'AND on_hand_milliunits >= ? AND deleted_at IS NULL',
-            [delta, iso, stock!['id'], delta],
-          );
-          if (updated != 1) {
-            throw Exception('Insufficient stock in the selected store.');
+        final movementIds = <String>[];
+        final posting = StockPosting();
+        for (final productId in {
+          ...oldBaseByProduct.keys,
+          ...newBaseByProduct.keys,
+        }) {
+          final delta =
+              (newBaseByProduct[productId] ?? 0) -
+              (oldBaseByProduct[productId] ?? 0);
+          if (delta == 0) continue;
+          final storeId = storeByProduct[productId] ?? fallbackStoreId;
+          if (storeId == null) continue;
+          final stock = await posting.stockRowOrNull(txn, storeId, productId);
+          if (stock == null && delta > 0) {
+            throw Exception('Product is not stocked in the selected store.');
           }
-        } else {
-          final restored = -delta;
-          final snapshotCost = snapshotCostByProduct[productId];
-          if (snapshotCost != null) {
-            final onHandRows = await txn.rawQuery(
-              'SELECT COALESCE(SUM(on_hand_milliunits), 0) AS total '
-              'FROM store_inventory WHERE product_id = ? AND deleted_at IS NULL',
-              [productId],
-            );
-            final avgRows = await txn.query(
-              'products',
-              columns: ['avg_cost_mm'],
-              where: 'id = ?',
-              whereArgs: [productId],
-              limit: 1,
-            );
-            final newAvg = CostMath.newAverage(
-              (onHandRows.first['total'] as num?)?.toInt() ?? 0,
-              (avgRows.first['avg_cost_mm'] as num?)?.toInt(),
-              restored,
-              snapshotCost,
-            );
-            await txn.update(
-              'products',
-              {'avg_cost_mm': newAvg},
-              where: 'id = ?',
-              whereArgs: [productId],
-            );
-          }
-          if (stock == null) {
-            await posting.stockRowOrCreate(txn, storeId, productId);
-          } else {
-            await txn.rawUpdate(
+          if (delta > 0) {
+            final updated = await txn.rawUpdate(
               'UPDATE store_inventory SET on_hand_milliunits = '
-              'on_hand_milliunits + ?, updated_at = ? WHERE id = ?',
-              [restored, iso, stock['id']],
+              'on_hand_milliunits - ?, updated_at = ? WHERE id = ? '
+              'AND on_hand_milliunits >= ? AND deleted_at IS NULL',
+              [delta, iso, stock!['id'], delta],
             );
+            if (updated != 1) {
+              throw Exception('Insufficient stock in the selected store.');
+            }
+          } else {
+            final restored = -delta;
+            final snapshotCost = snapshotCostByProduct[productId];
+            if (snapshotCost != null) {
+              final onHandRows = await txn.rawQuery(
+                'SELECT COALESCE(SUM(on_hand_milliunits), 0) AS total '
+                'FROM store_inventory WHERE product_id = ? AND deleted_at IS NULL',
+                [productId],
+              );
+              final avgRows = await txn.query(
+                'products',
+                columns: ['avg_cost_mm'],
+                where: 'id = ?',
+                whereArgs: [productId],
+                limit: 1,
+              );
+              final newAvg = CostMath.newAverage(
+                (onHandRows.first['total'] as num?)?.toInt() ?? 0,
+                (avgRows.first['avg_cost_mm'] as num?)?.toInt(),
+                restored,
+                snapshotCost,
+              );
+              await txn.update(
+                'products',
+                {'avg_cost_mm': newAvg},
+                where: 'id = ?',
+                whereArgs: [productId],
+              );
+            }
+            if (stock == null) {
+              await posting.stockRowOrCreate(txn, storeId, productId);
+            } else {
+              await txn.rawUpdate(
+                'UPDATE store_inventory SET on_hand_milliunits = '
+                'on_hand_milliunits + ?, updated_at = ? WHERE id = ?',
+                [restored, iso, stock['id']],
+              );
+            }
           }
+          // The same id the server gives this movement, so a sync pull matches
+          // the two instead of counting the edit twice.
+          final movementId = '$revisionId:edit:$storeId:$productId';
+          movementIds.add(movementId);
+          await txn.insert('stock_movements', {
+            'id': movementId,
+            'sale_id': edit.saleId,
+            'sale_item_id': null,
+            'operation_id': null,
+            'kind': delta > 0 ? 'ADJUSTMENT_OUT' : 'ADJUSTMENT_IN',
+            'store_id': storeId,
+            'product_id': productId,
+            'quantity_milliunits': delta.abs(),
+            'unit_cost_mm': delta > 0 ? null : snapshotCostByProduct[productId],
+            'occurred_at': sale['created_at'],
+            'created_at': iso,
+            'created_by': userId,
+            // Counts in the visible stock until the cloud's copy arrives.
+            'status': 'PENDING',
+          });
         }
-        // The same id the server gives this movement, so a sync pull matches
-        // the two instead of counting the edit twice.
-        final movementId = '$revisionId:edit:$storeId:$productId';
-        movementIds.add(movementId);
-        await txn.insert('stock_movements', {
-          'id': movementId,
-          'sale_id': edit.saleId,
-          'sale_item_id': null,
-          'operation_id': null,
-          'kind': delta > 0 ? 'ADJUSTMENT_OUT' : 'ADJUSTMENT_IN',
-          'store_id': storeId,
-          'product_id': productId,
-          'quantity_milliunits': delta.abs(),
-          'unit_cost_mm': delta > 0 ? null : snapshotCostByProduct[productId],
-          'occurred_at': sale['created_at'],
-          'created_at': iso,
-          'created_by': userId,
-          // Counts in the visible stock until the cloud's copy arrives.
-          'status': 'PENDING',
-        });
-      }
 
-      // Update in place instead of delete-all: stock_movements and
-      // sale_pickups point at the original sale_item ids, so replacing those
-      // rows would break their foreign keys.
-      final keepIds = <String>{
-        for (final item in newItemMaps) item['id'] as String,
-      };
-      for (final item in newItemMaps) {
-        final id = item['id'] as String;
-        final existing = await txn.query(
-          'sale_items',
-          columns: ['id'],
-          where: 'id = ?',
-          whereArgs: [id],
-          limit: 1,
-        );
-        if (existing.isEmpty) {
-          await txn.insert('sale_items', item);
-        } else {
-          await txn.update(
+        // Update in place instead of delete-all: stock_movements and
+        // sale_pickups point at the original sale_item ids, so replacing those
+        // rows would break their foreign keys.
+        final keepIds = <String>{
+          for (final item in newItemMaps) item['id'] as String,
+        };
+        for (final item in newItemMaps) {
+          final id = item['id'] as String;
+          final existing = await txn.query(
             'sale_items',
-            item,
+            columns: ['id'],
             where: 'id = ?',
             whereArgs: [id],
+            limit: 1,
           );
+          if (existing.isEmpty) {
+            await txn.insert('sale_items', item);
+          } else {
+            await txn.update(
+              'sale_items',
+              item,
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
         }
-      }
-      for (final old in oldItems) {
-        final id = old['id'] as String;
-        if (keepIds.contains(id)) continue;
-        await removeSaleLine(txn, id);
-      }
-      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso, revisionId);
-      await txn.delete(
-        'sale_payments',
-        where: 'sale_id = ?',
-        whereArgs: [edit.saleId],
-      );
-      final newPaymentMaps = <Map<String, dynamic>>[];
-      for (final entry in [
-        ('CASH', newPayments.cash, null),
-        for (final b in newBanks) ('BANK', b.amount, b.name),
-        ('LOAN', newPayments.loan, null),
-      ]) {
-        if (entry.$2 <= 0) continue;
-        newPaymentMaps.add({
-          'id': const Uuid().v4(),
-          'sale_id': edit.saleId,
-          'method': entry.$1,
-          'amount_minor_units': entry.$2,
-          'bank_name': entry.$3,
-          'created_at': iso,
-        });
-      }
-      for (final payment in newPaymentMaps) {
-        await txn.insert('sale_payments', payment);
-      }
-      final paymentChangeIds = <String>[];
-      for (final entry in [
-        ('CASH', deltas.cash),
-        ('BANK', deltas.bank),
-        ('LOAN', deltas.loan),
-      ]) {
-        if (entry.$2 == 0) continue;
-        final changeId = const Uuid().v4();
-        paymentChangeIds.add(changeId);
-        await txn.insert('sale_payment_changes', {
-          'id': changeId,
-          'sale_id': edit.saleId,
-          'revision_id': revisionId,
-          'method': entry.$1,
-          'delta_minor_units': entry.$2,
-          'created_at': iso,
-          'user_id': userId,
-        });
-      }
+        for (final old in oldItems) {
+          final id = old['id'] as String;
+          if (keepIds.contains(id)) continue;
+          await removeSaleLine(txn, id);
+        }
+        await _fitWarehouseListToSale(txn, sale, newItemMaps, iso, revisionId);
+        await txn.delete(
+          'sale_payments',
+          where: 'sale_id = ?',
+          whereArgs: [edit.saleId],
+        );
+        final newPaymentMaps = <Map<String, dynamic>>[];
+        for (final entry in [
+          ('CASH', newPayments.cash, null),
+          for (final b in newBanks) ('BANK', b.amount, b.name),
+          ('LOAN', newPayments.loan, null),
+        ]) {
+          if (entry.$2 <= 0) continue;
+          newPaymentMaps.add({
+            'id': const Uuid().v4(),
+            'sale_id': edit.saleId,
+            'method': entry.$1,
+            'amount_minor_units': entry.$2,
+            'bank_name': entry.$3,
+            'created_at': iso,
+          });
+        }
+        for (final payment in newPaymentMaps) {
+          await txn.insert('sale_payments', payment);
+        }
+        final paymentChangeIds = <String>[];
+        for (final entry in [
+          ('CASH', deltas.cash),
+          ('BANK', deltas.bank),
+          ('LOAN', deltas.loan),
+        ]) {
+          if (entry.$2 == 0) continue;
+          final changeId = const Uuid().v4();
+          paymentChangeIds.add(changeId);
+          await txn.insert('sale_payment_changes', {
+            'id': changeId,
+            'sale_id': edit.saleId,
+            'revision_id': revisionId,
+            'method': entry.$1,
+            'delta_minor_units': entry.$2,
+            'created_at': iso,
+            'user_id': userId,
+          });
+        }
 
-      final afterJson = jsonEncode({
-        'lines': newItemMaps,
-        'payments': newPaymentMaps,
-        'totals': {'subtotal': subtotal, 'discount': discount, 'total': total},
-      });
-      await txn.insert('sale_revisions', {
-        'id': revisionId,
-        'sale_id': edit.saleId,
-        'revision_no': revisionNo,
-        'edited_by': userId,
-        'edited_at': iso,
-        'kind': edit.kind,
-        'before_json': beforeJson,
-        'after_json': afterJson,
-        'note': edit.note,
-        'refund_cash_minor_units': refundCash,
-        'refund_bank_minor_units': refundBank,
-        'refund_bank_name': refundBankName,
-        'refund_shift_id': refundShiftId,
-      });
-      await _recordAccountRefund(
-        txn,
-        id: 'refund:$revisionId',
-        customerId: sale['customer_id'] as String?,
-        amount: returned?.owedAgain ?? 0,
-        bank: refundBank,
-        note: 'Refund for returned items',
-        shiftId: refundShiftId,
-        actorId: userId!,
-        now: iso,
-      );
-      await txn.update(
-        'sales',
-        {
-          'edited_at': iso,
-          'edit_count': revisionNo,
-          'subtotal_minor_units': subtotal,
-          'total_minor_units': total,
-          'amount_paid_minor_units': total,
-          'change_minor_units': 0,
-          'payment_method':
-              newPayments.loan > 0 &&
-                  newPayments.cash == 0 &&
-                  newPayments.bank == 0
-              ? 'LOAN'
-              : newPayments.cash > 0 && newPayments.bank > 0
-              ? 'MIXED'
-              : newPayments.bank > 0
-              ? 'BANK'
-              : 'CASH',
-        },
-        where: 'id = ?',
-        whereArgs: [edit.saleId],
-      );
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': userId,
-        'action': 'SALE_EDITED',
-        'details':
-            '${sale['receipt_number']} revision $revisionNo (${edit.kind}).'
-            '${_refundText(refundCash, refundBank, refundBankName)}',
-        'created_at': iso,
-      });
-      await SyncOutbox.upsert(
-        txn,
-        entityType: SyncEntities.saleEdit,
-        entityId: revisionId,
-        payload: {
-          'revision_id': revisionId,
+        final afterJson = jsonEncode({
+          'lines': newItemMaps,
+          'payments': newPaymentMaps,
+          'totals': {'subtotal': subtotal, 'discount': discount, 'total': total},
+        });
+        await txn.insert('sale_revisions', {
+          'id': revisionId,
           'sale_id': edit.saleId,
           'revision_no': revisionNo,
+          'edited_by': userId,
+          'edited_at': iso,
           'kind': edit.kind,
-          ...SyncOutbox.timestampsToUtc({'edited_at': iso}),
           'before_json': beforeJson,
           'after_json': afterJson,
-          'payment_changes': [
-            for (final entry in [
-              ('CASH', deltas.cash),
-              ('BANK', deltas.bank),
-              ('LOAN', deltas.loan),
-            ])
-              if (entry.$2 != 0)
-                {
-                  'method': entry.$1,
-                  'delta_minor_units': entry.$2,
-                  'created_at': iso,
-                },
-          ],
-          'stock_movement_ids': movementIds,
-          'payment_change_ids': paymentChangeIds,
-          if (refundCash + refundBank > 0)
-            'refund': {
-              ...RefundWay.ofAmounts(
-                refundCash,
-                refundBank,
-                refundBankName,
-              ).toJson(),
-              'shift_id': refundShiftId,
-            },
-        },
-      );
+          'note': edit.note,
+          'refund_cash_minor_units': refundCash,
+          'refund_bank_minor_units': refundBank,
+          'refund_bank_name': refundBankName,
+          'refund_shift_id': refundShiftId,
+        });
+        await _recordAccountRefund(
+          txn,
+          id: 'refund:$revisionId',
+          customerId: sale['customer_id'] as String?,
+          amount: returned?.owedAgain ?? 0,
+          bank: refundBank,
+          note: 'Refund for returned items',
+          shiftId: refundShiftId,
+          actorId: userId!,
+          now: iso,
+        );
+        await txn.update(
+          'sales',
+          {
+            'edited_at': iso,
+            'edit_count': revisionNo,
+            'subtotal_minor_units': subtotal,
+            'total_minor_units': total,
+            'amount_paid_minor_units': total,
+            'change_minor_units': 0,
+            'payment_method':
+                newPayments.loan > 0 &&
+                    newPayments.cash == 0 &&
+                    newPayments.bank == 0
+                ? 'LOAN'
+                : newPayments.cash > 0 && newPayments.bank > 0
+                ? 'MIXED'
+                : newPayments.bank > 0
+                ? 'BANK'
+                : 'CASH',
+          },
+          where: 'id = ?',
+          whereArgs: [edit.saleId],
+        );
+        await txn.insert('audit_logs', {
+          'id': const Uuid().v4(),
+          'user_id': userId,
+          'action': 'SALE_EDITED',
+          'details':
+              '${sale['receipt_number']} revision $revisionNo (${edit.kind}).'
+              '${_refundText(refundCash, refundBank, refundBankName)}',
+          'created_at': iso,
+        });
+        await SyncOutbox.upsert(
+          txn,
+          entityType: SyncEntities.saleEdit,
+          entityId: revisionId,
+          payload: {
+            'revision_id': revisionId,
+            'sale_id': edit.saleId,
+            'revision_no': revisionNo,
+            'kind': edit.kind,
+            ...SyncOutbox.timestampsToUtc({'edited_at': iso}),
+            'before_json': beforeJson,
+            'after_json': afterJson,
+            'payment_changes': [
+              for (final entry in [
+                ('CASH', deltas.cash),
+                ('BANK', deltas.bank),
+                ('LOAN', deltas.loan),
+              ])
+                if (entry.$2 != 0)
+                  {
+                    'method': entry.$1,
+                    'delta_minor_units': entry.$2,
+                    'created_at': iso,
+                  },
+            ],
+            'stock_movement_ids': movementIds,
+            'payment_change_ids': paymentChangeIds,
+            if (refundCash + refundBank > 0)
+              'refund': {
+                ...RefundWay.ofAmounts(
+                  refundCash,
+                  refundBank,
+                  refundBankName,
+                ).toJson(),
+                'shift_id': refundShiftId,
+              },
+          },
+        );
+      });
     });
   }
 
@@ -2077,73 +2082,75 @@ class SqfliteSaleRepository implements SaleRepository {
       throw Exception('A void reason of 1 to 240 characters is required.');
     }
     await _db.transaction((txn) async {
-      final saleMaps = await txn.query(
-        'sales',
-        where: 'id = ?',
-        whereArgs: [saleId],
-      );
-      if (saleMaps.isEmpty) {
-        throw Exception('Sale not found');
-      }
-      final users = await txn.query(
-        'users',
-        columns: ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (users.isEmpty ||
-          users.first['role'] != 'OWNER' ||
-          users.first['is_active'] != 1) {
-        throw Exception('Only an active owner can void a sale.');
-      }
-      final now = DateTime.now().toIso8601String();
-      await _voidInTransaction(
-        txn,
-        sale: saleMaps.first,
-        refund: refund,
-        reason: reason.trim(),
-        actorId: userId,
-        now: now,
-      );
+      await _shifts.keepDrawer(txn, () async {
+        final saleMaps = await txn.query(
+          'sales',
+          where: 'id = ?',
+          whereArgs: [saleId],
+        );
+        if (saleMaps.isEmpty) {
+          throw Exception('Sale not found');
+        }
+        final users = await txn.query(
+          'users',
+          columns: ['role', 'is_active'],
+          where: 'id = ?',
+          whereArgs: [userId],
+          limit: 1,
+        );
+        if (users.isEmpty ||
+            users.first['role'] != 'OWNER' ||
+            users.first['is_active'] != 1) {
+          throw Exception('Only an active owner can void a sale.');
+        }
+        final now = DateTime.now().toIso8601String();
+        await _voidInTransaction(
+          txn,
+          sale: saleMaps.first,
+          refund: refund,
+          reason: reason.trim(),
+          actorId: userId,
+          now: now,
+        );
 
-      // A direct owner void also settles any pending cashier request for the
-      // same sale so it stops showing up in the approval queue. The rows are
-      // read first, because each settled request still has to reach the cloud:
-      // the local queue would otherwise drain while the server kept it PENDING
-      // forever and kept showing a decision that has already been made.
-      final settled = await txn.query(
-        'void_requests',
-        columns: ['id'],
-        where: "sale_id = ? AND status = ?",
-        whereArgs: [saleId, VoidRequest.statusPending],
-      );
-      await txn.update(
-        'void_requests',
-        {
-          'status': VoidRequest.statusApproved,
-          'decided_by': userId,
-          'decided_at': DateTime.now().toIso8601String(),
-        },
-        where: "sale_id = ? AND status = ?",
-        whereArgs: [saleId, VoidRequest.statusPending],
-      );
-      for (final row in settled) {
-        await _enqueueVoidRequest(txn, row['id'] as String);
-      }
+        // A direct owner void also settles any pending cashier request for the
+        // same sale so it stops showing up in the approval queue. The rows are
+        // read first, because each settled request still has to reach the cloud:
+        // the local queue would otherwise drain while the server kept it PENDING
+        // forever and kept showing a decision that has already been made.
+        final settled = await txn.query(
+          'void_requests',
+          columns: ['id'],
+          where: "sale_id = ? AND status = ?",
+          whereArgs: [saleId, VoidRequest.statusPending],
+        );
+        await txn.update(
+          'void_requests',
+          {
+            'status': VoidRequest.statusApproved,
+            'decided_by': userId,
+            'decided_at': DateTime.now().toIso8601String(),
+          },
+          where: "sale_id = ? AND status = ?",
+          whereArgs: [saleId, VoidRequest.statusPending],
+        );
+        for (final row in settled) {
+          await _enqueueVoidRequest(txn, row['id'] as String);
+        }
 
-      // The void is authoritative locally but the cloud must re-verify the
-      // owner through pos-api: record the pending transition in
-      // the same transaction so it survives restarts until authorized.
-      await _cancelSaleLinkedPicklists(txn, saleId);
-      await PendingOwnerActions.record(
-        txn,
-        kind: PendingOwnerActions.voidSale,
-        targetId: saleId,
-        localUserId: userId,
-        reason: reason.trim(),
-      );
-      await _enqueueSale(txn, saleId);
+        // The void is authoritative locally but the cloud must re-verify the
+        // owner through pos-api: record the pending transition in
+        // the same transaction so it survives restarts until authorized.
+        await _cancelSaleLinkedPicklists(txn, saleId);
+        await PendingOwnerActions.record(
+          txn,
+          kind: PendingOwnerActions.voidSale,
+          targetId: saleId,
+          localUserId: userId,
+          reason: reason.trim(),
+        );
+        await _enqueueSale(txn, saleId);
+      });
     });
   }
 
@@ -2386,74 +2393,76 @@ class SqfliteSaleRepository implements SaleRepository {
     RefundWay? refund,
   }) async {
     await _db.transaction((txn) async {
-      final owner = await txn.query(
-        'users',
-        columns: ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [ownerId],
-        limit: 1,
-      );
-      if (owner.isEmpty ||
-          owner.first['role'] != 'OWNER' ||
-          owner.first['is_active'] != 1) {
-        throw Exception('Only an active owner can approve a void request.');
-      }
-      final requests = await txn.query(
-        'void_requests',
-        where: 'id = ?',
-        whereArgs: [requestId],
-        limit: 1,
-      );
-      if (requests.isEmpty) throw Exception('Void request not found');
-      if (requests.first['status'] != VoidRequest.statusPending) {
-        throw Exception('This void request has already been decided.');
-      }
-      final saleId = requests.first['sale_id'] as String;
-      final reason = requests.first['reason'] as String;
+      await _shifts.keepDrawer(txn, () async {
+        final owner = await txn.query(
+          'users',
+          columns: ['role', 'is_active'],
+          where: 'id = ?',
+          whereArgs: [ownerId],
+          limit: 1,
+        );
+        if (owner.isEmpty ||
+            owner.first['role'] != 'OWNER' ||
+            owner.first['is_active'] != 1) {
+          throw Exception('Only an active owner can approve a void request.');
+        }
+        final requests = await txn.query(
+          'void_requests',
+          where: 'id = ?',
+          whereArgs: [requestId],
+          limit: 1,
+        );
+        if (requests.isEmpty) throw Exception('Void request not found');
+        if (requests.first['status'] != VoidRequest.statusPending) {
+          throw Exception('This void request has already been decided.');
+        }
+        final saleId = requests.first['sale_id'] as String;
+        final reason = requests.first['reason'] as String;
 
-      final saleMaps = await txn.query(
-        'sales',
-        where: 'id = ?',
-        whereArgs: [saleId],
-      );
-      if (saleMaps.isEmpty) throw Exception('Sale not found');
-      final now = DateTime.now().toIso8601String();
-      await _voidInTransaction(
-        txn,
-        sale: saleMaps.first,
-        refund: refund,
-        reason: reason,
-        actorId: ownerId,
-        now: now,
-      );
+        final saleMaps = await txn.query(
+          'sales',
+          where: 'id = ?',
+          whereArgs: [saleId],
+        );
+        if (saleMaps.isEmpty) throw Exception('Sale not found');
+        final now = DateTime.now().toIso8601String();
+        await _voidInTransaction(
+          txn,
+          sale: saleMaps.first,
+          refund: refund,
+          reason: reason,
+          actorId: ownerId,
+          now: now,
+        );
 
-      await txn.update(
-        'void_requests',
-        {
-          'status': VoidRequest.statusApproved,
-          'decided_by': ownerId,
-          'decided_at': now,
-        },
-        where: 'id = ?',
-        whereArgs: [requestId],
-      );
+        await txn.update(
+          'void_requests',
+          {
+            'status': VoidRequest.statusApproved,
+            'decided_by': ownerId,
+            'decided_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [requestId],
+        );
 
-      await txn.insert('audit_logs', {
-        'id': const Uuid().v4(),
-        'user_id': ownerId,
-        'action': 'VOID_REQUEST_APPROVED',
-        'details': 'Void request $requestId approved for sale $saleId.',
-        'created_at': now,
+        await txn.insert('audit_logs', {
+          'id': const Uuid().v4(),
+          'user_id': ownerId,
+          'action': 'VOID_REQUEST_APPROVED',
+          'details': 'Void request $requestId approved for sale $saleId.',
+          'created_at': now,
+        });
+        await _cancelSaleLinkedPicklists(txn, saleId);
+        await _enqueueSale(txn, saleId);
+        await _enqueueVoidRequest(txn, requestId);
+        await PendingOwnerActions.record(
+          txn,
+          kind: PendingOwnerActions.approveVoid,
+          targetId: requestId,
+          localUserId: ownerId,
+        );
       });
-      await _cancelSaleLinkedPicklists(txn, saleId);
-      await _enqueueSale(txn, saleId);
-      await _enqueueVoidRequest(txn, requestId);
-      await PendingOwnerActions.record(
-        txn,
-        kind: PendingOwnerActions.approveVoid,
-        targetId: requestId,
-        localUserId: ownerId,
-      );
     });
   }
 

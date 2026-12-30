@@ -141,6 +141,9 @@ then shows which.
   are not in it.
 - A payment that a worker typed in Salesman waits here for the owner too.
 - **+ Cash in** and **− Cash out**, with a reason and a photo if you want.
+  The Register refuses any cash out or cash refund that would take it below
+  zero: do Cash in first, or use the bank. A Register that is already below
+  zero can still be put right with Cash in.
 - **Workers' pay:** what the workers earned on purchases and fakturs, and paying
   it (owner).
 - **Register history:** one card per day. Tap a day for its sales and cash, or

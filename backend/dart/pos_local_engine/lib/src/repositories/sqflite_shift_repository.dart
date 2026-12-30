@@ -149,6 +149,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       throw Exception('Proof photo is too large (limit ~150 KB).');
     }
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       final shifts = await txn.query(
         'shifts',
         where: "id = ? AND status = 'OPEN'",
@@ -197,6 +198,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       await _enqueueCashMovement(txn, movementId);
+      });
     });
   }
 
@@ -296,6 +298,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       final row = await _movementRow(txn, movementId);
       if (const ['PENDING', 'APPROVED'].contains(row['void_status'])) {
         throw Exception('This movement is already voided or waiting.');
@@ -333,6 +336,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         await _applyPayoutVoid(txn, movementId, userId, now);
       }
       await _enqueueCashVoid(txn, movementId, userId);
+      });
     });
   }
 
@@ -348,6 +352,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     }
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
+      await keepDrawer(txn, () async {
       await txn.update(
         'cash_movements',
         {'void_status': 'APPROVED', 'voided_by': userId, 'voided_at': now},
@@ -368,6 +373,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       await _applyPayoutVoid(txn, movementId, userId, now);
 
       await _enqueueCashVoid(txn, movementId, userId);
+      });
     });
   }
 
@@ -582,6 +588,26 @@ class SqfliteShiftRepository implements ShiftRepository {
     final db = executor ?? _db;
     return await _openingCash(db, shiftId) +
         (await _moves(db, shiftId, end: at.toIso8601String())).allCash;
+  }
+
+  /// Runs [change] and refuses it when it takes the open Register below zero.
+  /// A Register that is below zero already can still be put right.
+  Future<T> keepDrawer<T>(DatabaseExecutor txn, Future<T> Function() change) async {
+    Future<int?> drawer() async {
+      final id = (await txn.query('shifts', columns: ['id'],
+          where: "status = 'OPEN'", limit: 1)).firstOrNull?['id'] as String?;
+      return id == null ? null
+          : await _openingCash(txn, id) + (await _moves(txn, id)).allCash;
+    }
+    final before = await drawer();
+    final result = await change();
+    final after = await drawer();
+    if (before != null && after != null && after < 0 && after < before) {
+      throw Exception('Not enough cash in the Register. It holds '
+          '${MoneyUtils.formatBr(before < 0 ? 0 : before)}. '
+          'Do Cash in first, or use the bank.');
+    }
+    return result;
   }
 
   @override
