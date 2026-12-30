@@ -382,6 +382,7 @@ class SqflitePickupRepository implements PickupRepository {
         final atWarehouse = waiting <= 0 ? 0 : await _atWarehouseMilliunits(_db, itemId);
         lines.add(WaitingPickupLine(
           saleItemId: itemId,
+          productId: item['product_id'] as String?,
           productName: item['product_name_snapshot'] as String,
           orderedMilliunits: ordered,
           collectedMilliunits: collected,

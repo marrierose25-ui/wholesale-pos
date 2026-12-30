@@ -148,6 +148,7 @@ void main() {
     );
     final waiting = await pickups.listWaiting();
     expect(waiting.single.lines.single.waitingMilliunits, 600);
+    expect(waiting.single.lines.single.productId, 'prod-1');
 
     await expectLater(
       pickups.recordPickup(

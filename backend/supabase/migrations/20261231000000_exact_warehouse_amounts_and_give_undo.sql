@@ -1042,6 +1042,21 @@ BEGIN
     '  PERFORM public.pos_void_edit_stock(p_customer, p_user, v_sale_id);',
     '  PERFORM public.pos_void_edit_stock(p_customer, p_user, v_sale_id);' || chr(10) || v_block);
 END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_list_waiting_pickups(uuid,text,text)',
+    $old$    SELECT si.sale_id, si.id AS sale_item_id,
+           si.product_name_snapshot,$old$,
+    $new$    SELECT si.sale_id, si.id AS sale_item_id, si.product_id,
+           si.product_name_snapshot,$new$);
+  PERFORM public.pos_patch_function('public.pos_list_waiting_pickups(uuid,text,text)',
+    $old$    SELECT l.sale_id, l.sale_item_id, l.product_name_snapshot,$old$,
+    $new$    SELECT l.sale_id, l.sale_item_id, l.product_id, l.product_name_snapshot,$new$);
+  PERFORM public.pos_patch_function('public.pos_list_waiting_pickups(uuid,text,text)',
+    $old$             'sale_item_id', k.sale_item_id,
+             'product_name', k.product_name_snapshot,$old$,
+    $new$             'sale_item_id', k.sale_item_id, 'product_id', k.product_id,
+             'product_name', k.product_name_snapshot,$new$);
+END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;

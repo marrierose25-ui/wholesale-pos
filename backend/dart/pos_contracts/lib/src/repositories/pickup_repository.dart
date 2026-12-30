@@ -4,6 +4,7 @@ import 'package:pos_core/sales.dart';
 /// One sale line still waiting for a collect-later customer.
 class WaitingPickupLine {
   final String saleItemId;
+  final String? productId;
   final String productName;
   final int orderedMilliunits;
   final int collectedMilliunits;
@@ -33,6 +34,7 @@ class WaitingPickupLine {
 
   const WaitingPickupLine({
     required this.saleItemId,
+    this.productId,
     required this.productName,
     required this.orderedMilliunits,
     required this.collectedMilliunits,

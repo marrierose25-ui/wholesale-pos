@@ -38,6 +38,7 @@ class CloudPickupRepository implements PickupRepository {
             for (final line in (order['lines'] as List? ?? const []))
               WaitingPickupLine(
                 saleItemId: line['sale_item_id'] as String,
+                productId: line['product_id'] as String?,
                 productName: line['product_name'] as String,
                 orderedMilliunits: _int(line['ordered_milliunits']),
                 collectedMilliunits: _int(line['collected_milliunits']),

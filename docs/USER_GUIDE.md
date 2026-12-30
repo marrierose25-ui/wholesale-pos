@@ -125,6 +125,8 @@ amounts can be given in parts until the list is complete.
 - **Others** beside the categories holds the items without a category.
 - Open an item to see its stock, its prices and everything that happened to it.
   Deleting an item with stock shows the quantities by store before confirmation.
+  The confirmation also lists customers with goods waiting and unfinished
+  fakturs containing the item.
   When a carton size changes, an old sale keeps its billed size. Returned stock
   uses the current size of the same unit.
 - **⋮ > Stock operations:** Adjust, Transfer between stores, Stocktake (count).

@@ -41,6 +41,8 @@ class InventoryScreen extends StatefulWidget {
   /// "Last purchase price" row.
   final DirectPurchaseRepository? directPurchaseRepository;
   final ReportingRepository? reporting;
+  final PickupRepository? pickupRepository;
+  final BulkOrderRepository? bulkOrderRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -59,6 +61,8 @@ class InventoryScreen extends StatefulWidget {
     this.purchaseOrderRepository,
     this.directPurchaseRepository,
     this.reporting,
+    this.pickupRepository,
+    this.bulkOrderRepository,
     this.onDataChanged,
     this.onOpenPurchased,
   });
@@ -1008,6 +1012,8 @@ class InventoryScreenState extends State<InventoryScreen>
           purchaseOrderRepository: widget.purchaseOrderRepository,
           directPurchaseRepository: widget.directPurchaseRepository,
           reporting: widget.reporting,
+          pickupRepository: widget.pickupRepository,
+          bulkOrderRepository: widget.bulkOrderRepository,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,
         ),

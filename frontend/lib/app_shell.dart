@@ -700,6 +700,8 @@ class MainScaffoldState extends State<MainScaffold> {
             purchaseOrderRepository: backend.purchaseOrders,
             directPurchaseRepository: backend.directPurchases,
             reporting: backend.reporting,
+            pickupRepository: backend.pickups,
+            bulkOrderRepository: backend.bulkOrders,
             // The page reloads itself after its own change.
             onDataChanged: widget.onLocalChange,
             onOpenPurchased: openTab('purchased'),

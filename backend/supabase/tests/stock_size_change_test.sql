@@ -36,6 +36,13 @@ BEGIN
     'CASH', 0::bigint, 1200000::bigint, 'Customer', 'size-sale',
     jsonb_build_array(jsonb_build_object('id', 'size-pay', 'method', 'CASH',
       'amount_minor_units', 1200000)), NULL, true, NULL);
+  IF NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(public.pos_list_waiting_pickups(t, 'size-owner', NULL)->'orders') o,
+      jsonb_array_elements(o->'lines') l
+    WHERE l->>'sale_item_id' = 'size-line' AND l->>'product_id' = 'size-product'
+  ) THEN
+    RAISE EXCEPTION 'Waiting line is missing its product';
+  END IF;
   BEGIN
     PERFORM public.pos_void_sale(t, 'size-owner', 'size-sale', 'Unchanged size');
     IF (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t

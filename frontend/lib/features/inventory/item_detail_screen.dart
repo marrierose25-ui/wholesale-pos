@@ -8,6 +8,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/reporting.dart';
+import 'package:pos_core/pos_core.dart' show BulkOrderMath;
 
 import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
@@ -45,6 +46,8 @@ class ItemDetailScreen extends StatefulWidget {
   /// via [lastUnitCostPerSmallestUnitMm].
   final DirectPurchaseRepository? directPurchaseRepository;
   final ReportingRepository? reporting;
+  final PickupRepository? pickupRepository;
+  final BulkOrderRepository? bulkOrderRepository;
   final User? currentUser;
   final VoidCallback? onDataChanged;
 
@@ -58,6 +61,8 @@ class ItemDetailScreen extends StatefulWidget {
     this.purchaseOrderRepository,
     this.directPurchaseRepository,
     this.reporting,
+    this.pickupRepository,
+    this.bulkOrderRepository,
     this.currentUser,
     this.onDataChanged,
   });
@@ -454,6 +459,50 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         stockWarning = stocks.where((s) => s.onHandMilliunits != 0)
             .map((s) => '${s.storeName} ${_product.formatStockBreakdown(s.onHandMilliunits)}')
             .join(', ');
+        try {
+          final customers = <String>{};
+          var openFakturs = 0;
+          final pickups = widget.pickupRepository;
+          if (pickups != null) {
+            for (final order in await pickups.listWaiting()) {
+              if (order.lines.any((line) =>
+                  line.productId == _product.id && line.waitingMilliunits > 0)) {
+                customers.add(order.customerId ?? order.saleId);
+              }
+            }
+          }
+          final bulkOrders = widget.bulkOrderRepository;
+          if (bulkOrders != null) {
+            for (final order in await bulkOrders.list()) {
+              final lines = order.lines.where(
+                (line) => !line.isDeleted && line.productId == _product.id,
+              );
+              if (!order.isOpen || lines.isEmpty) continue;
+              if (order.archivedAt == null) {
+                openFakturs++;
+              } else if (lines.any(
+                (line) => BulkOrderMath.leftForPickup(line, order.takes) > 0,
+              )) {
+                customers.add(order.customerId);
+              }
+            }
+          }
+          stockWarning = [
+            if (stockWarning.isNotEmpty) stockWarning,
+            if (customers.isNotEmpty)
+              customers.length == 1
+                  ? '1 customer still has ቀሪ እቃ of it'
+                  : '${customers.length} customers still have ቀሪ እቃ of it',
+            if (openFakturs > 0)
+              openFakturs == 1 ? 'It is on 1 faktur that is not finished'
+                  : 'It is on $openFakturs fakturs that are not finished',
+          ].join('. ');
+        } catch (_) {
+          stockWarning = [
+            if (stockWarning.isNotEmpty) stockWarning,
+            'Could not check waiting goods',
+          ].join('. ');
+        }
       } catch (e) {
         if (mounted) await showResult(context, ok: false, title: 'Could not read stock', detail: friendlyError(e));
         return;
