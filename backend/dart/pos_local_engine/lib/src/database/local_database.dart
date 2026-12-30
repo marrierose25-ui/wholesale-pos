@@ -5,7 +5,7 @@ import 'package:sqflite_common/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:uuid/uuid.dart';
 
-import 'package:pos_contracts/pos_contracts.dart' show kLocalSchemaVersion;
+import 'package:pos_contracts/pos_contracts.dart';
 
 import '../sync/sync_outbox.dart';
 import '../sync/sync_pull_applier.dart';
