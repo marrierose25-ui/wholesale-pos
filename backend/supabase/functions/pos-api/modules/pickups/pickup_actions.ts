@@ -190,6 +190,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
     const slot = usedByItem.get(str(p.sale_item_id)) ??
       { pickup: 0, cancel: 0 };
     if (p.kind === "PICKUP") slot.pickup += Number(p.quantity_milliunits);
+    if (p.kind === "UNDO_PICKUP") slot.pickup -= Number(p.quantity_milliunits);
     if (p.kind === "CANCEL") slot.cancel += Number(p.quantity_milliunits);
     usedByItem.set(str(p.sale_item_id), slot);
   }
@@ -824,4 +825,26 @@ export async function swapCollectLater(db: any, ctx: Ctx, body: any) {
     new_receipt_number: res.new_receipt_number,
     duplicate: res.duplicate === true,
   });
+}
+
+export async function undoPickup(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const saleId = str(body?.sale_id);
+  const saleItemId = str(body?.sale_item_id);
+  const qty = Number(body?.quantity_milliunits ?? 0);
+  if (!saleId || !saleItemId || !Number.isInteger(qty) || qty <= 0) {
+    return json({ ok: false, error: "Enter a quantity above zero." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_undo_pickup", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_sale_id: saleId,
+    p_sale_item_id: saleItemId,
+    p_qty: qty,
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, pickup: data });
 }

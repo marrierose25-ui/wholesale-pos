@@ -35,6 +35,7 @@ class SalePickup {
   });
 
   bool get isPickup => kind == 'PICKUP';
+  bool get isUndo => kind == 'UNDO_PICKUP';
   bool get isCancel => kind == 'CANCEL';
 
   Map<String, dynamic> toMap() => {

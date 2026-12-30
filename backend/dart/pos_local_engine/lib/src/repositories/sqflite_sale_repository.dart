@@ -828,7 +828,7 @@ class SqfliteSaleRepository implements SaleRepository {
       final id = item['id'] as String;
       final base = newBaseById[id] ?? 0;
       final usedRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM(quantity_milliunits), 0) AS qty '
+        "SELECT COALESCE(SUM(CASE WHEN kind = 'UNDO_PICKUP' THEN -quantity_milliunits ELSE quantity_milliunits END), 0) AS qty "
         'FROM sale_pickups WHERE sale_item_id = ?',
         [id],
       );

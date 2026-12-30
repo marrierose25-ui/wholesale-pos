@@ -1,6 +1,21 @@
 -- Exact Warehouse quantities. Existing rows remain at scale 1.
 ALTER TABLE public.picklist_items ADD COLUMN qty_scale integer NOT NULL DEFAULT 1 CHECK (qty_scale IN (1, 1000));
 ALTER TABLE public.picklist_items ADD COLUMN undone_qty integer NOT NULL DEFAULT 0 CHECK (undone_qty >= 0);
+ALTER TABLE public.sale_pickups DROP CONSTRAINT IF EXISTS sale_pickups_kind_check;
+ALTER TABLE public.sale_pickups ADD CONSTRAINT sale_pickups_kind_check
+  CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL'));
+
+CREATE OR REPLACE FUNCTION public.pos_pickup_used(p_customer uuid, p_sale_item text) RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT COALESCE(SUM(
+    CASE kind
+      WHEN 'UNDO_PICKUP' THEN -quantity_milliunits
+      ELSE quantity_milliunits
+    END
+  ), 0)::bigint
+  FROM public.sale_pickups
+  WHERE customer_id = p_customer AND sale_item_id = p_sale_item;
+$$;
 -- The OUT shape changes, so recreate this function.
 DROP FUNCTION public.pos_warehouse_ask(uuid,text,bigint);
 
@@ -364,13 +379,7 @@ BEGIN
     END IF;
     v_ordered := public.pos_billed_to_smallest(
       v_item.billing_quantity_milliunits, v_item.unit_factor_milliunits);
-    SELECT COALESCE(SUM(pk.quantity_milliunits)
-                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
-         + COALESCE(SUM(pk.quantity_milliunits)
-                    FILTER (WHERE pk.kind = 'CANCEL'), 0)
-      INTO v_used
-    FROM public.sale_pickups pk
-    WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id;
+    v_used := public.pos_pickup_used(p_customer, v_item_id);
     v_waiting := GREATEST(v_ordered - v_used, 0);
     v_at_wh := public.pos_pickup_at_warehouse(p_customer, v_item_id);
     v_waiting := GREATEST(v_waiting - v_at_wh, 0);
@@ -817,8 +826,7 @@ DO $do$ BEGIN
       WHERE s.customer_id = p_customer AND s.status = 'COMPLETED' AND s.collect_later
         AND i.stock_store_id = p_store_id
         AND (COALESCE(i.billing_quantity_milliunits, 0) * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
-          > (SELECT COALESCE(SUM(p.quantity_milliunits), 0) FROM public.sale_pickups p
-             WHERE p.customer_id = p_customer AND p.sale_item_id = i.id)
+          > public.pos_pickup_used(p_customer, i.id)
       UNION
       SELECT o.pos_customer_id FROM public.bulk_orders o JOIN public.bulk_order_lines l
         ON l.customer_id = o.customer_id AND l.order_id = o.id
@@ -1101,6 +1109,84 @@ $old$, $new$    v_undone := CASE WHEN v_owner THEN public.pos_clamp_business_tim
     END IF;
 $new$);
 END $do$;
+DO $do$ BEGIN
+  -- 7b: subtract UNDO_PICKUP from sale_pickups sums
+  PERFORM public.pos_patch_function('public.pos_list_waiting_pickups(uuid,text,text)',
+    $old$           COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0) AS collected,$old$,
+    $new$           COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
+         - COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'UNDO_PICKUP'), 0) AS collected,$new$);
+  PERFORM public.pos_patch_function('public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)',
+    $old$    SELECT COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
+         + COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'CANCEL'), 0)
+      INTO v_used
+    FROM public.sale_pickups pk
+    WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id;$old$,
+    $new$    v_used := public.pos_pickup_used(p_customer, v_item_id);$new$);
+  PERFORM public.pos_patch_function('public.pos_record_pickup(uuid,text,text,jsonb)',
+    $old$    SELECT COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
+         + COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'CANCEL'), 0)
+      INTO v_used
+    FROM public.sale_pickups pk
+    WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id;$old$,
+    $new$    v_used := public.pos_pickup_used(p_customer, v_item_id);$new$);
+  PERFORM public.pos_patch_function('public.pos_pickup_sync_check(uuid,text,jsonb)',
+    $old$    IF (v_line->>'quantity_milliunits')::bigint > COALESCE((
+      SELECT public.pos_billed_to_smallest(si.billing_quantity_milliunits, si.unit_factor_milliunits)
+        - COALESCE((SELECT SUM(k.quantity_milliunits) FROM public.sale_pickups k
+            WHERE k.customer_id = p_customer AND k.sale_item_id = si.id), 0)
+      FROM public.sale_items si
+      WHERE si.customer_id = p_customer AND si.id = v_line->>'sale_item_id'), 0) THEN
+      RAISE EXCEPTION 'These goods are not waiting any more.';
+    END IF;$old$,
+    $new$    IF v_line->>'kind' = 'UNDO_PICKUP' THEN
+      IF NOT EXISTS (SELECT 1 FROM public.pos_users WHERE customer_id = p_customer AND id = p_actor AND role = 'OWNER' AND is_active = 1) THEN
+        RAISE EXCEPTION 'Owner access required.';
+      END IF;
+      IF (v_line->>'quantity_milliunits')::bigint > COALESCE((
+        SELECT COALESCE(SUM(CASE k.kind WHEN 'PICKUP' THEN k.quantity_milliunits WHEN 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE 0 END), 0)
+        FROM public.sale_pickups k
+        WHERE k.customer_id = p_customer AND k.sale_item_id = v_line->>'sale_item_id'), 0) THEN
+        RAISE EXCEPTION 'Undo exceeds the picked up quantity.';
+      END IF;
+    ELSIF (v_line->>'quantity_milliunits')::bigint > COALESCE((
+      SELECT public.pos_billed_to_smallest(si.billing_quantity_milliunits, si.unit_factor_milliunits)
+        - public.pos_pickup_used(p_customer, si.id)
+      FROM public.sale_items si
+      WHERE si.customer_id = p_customer AND si.id = v_line->>'sale_item_id'), 0) THEN
+      RAISE EXCEPTION 'These goods are not waiting any more.';
+    END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_base(uuid,text,jsonb)',
+    $old$    SELECT COALESCE(SUM(pk.quantity_milliunits), 0) INTO v_used
+      FROM public.sale_pickups pk
+     WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_old_id;$old$,
+    $new$    v_used := public.pos_pickup_used(p_customer, v_old_id);$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$            CEIL((GREATEST(0, (SELECT COALESCE(SUM(k.quantity_milliunits), 0)
+                FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = pi->>'sale_item_id'
+                  AND k.kind = 'PICKUP')$old$,
+    $new$            CEIL((GREATEST(0, (SELECT COALESCE(SUM(CASE k.kind WHEN 'PICKUP' THEN k.quantity_milliunits WHEN 'UNDO_PICKUP' THEN -k.quantity_milliunits ELSE 0 END), 0)
+                FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = pi->>'sale_item_id')$new$);
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)',
+    $old$            - (SELECT COALESCE(SUM(k.quantity_milliunits), 0) FROM public.sale_pickups k
+                WHERE k.customer_id = p_customer AND k.sale_item_id = si.id)) AS too_much$old$,
+    $new$            - public.pos_pickup_used(p_customer, si.id)) AS too_much$new$);
+  PERFORM public.pos_patch_function('public.pos_give_picklist_items(uuid,text,text,jsonb)',
+    $old$      SELECT v_line.ordered - COALESCE(SUM(pk.quantity_milliunits), 0)
+        INTO v_waiting
+      FROM public.sale_pickups pk
+      WHERE pk.customer_id = p_customer
+        AND pk.sale_item_id = v_item.sale_item_id;$old$,
+    $new$      v_waiting := v_line.ordered - public.pos_pickup_used(p_customer, v_item.sale_item_id);$new$);
+END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 CREATE OR REPLACE FUNCTION public.pos_undo_give_picklist_item(
@@ -1178,3 +1264,70 @@ REVOKE ALL ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) FR
 GRANT EXECUTE ON FUNCTION public.pos_stock_qty_now(uuid,text,text,bigint,bigint) TO service_role;
 REVOKE ALL ON FUNCTION public.pos_undo_give_picklist_item(uuid,text,text,text,integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_undo_give_picklist_item(uuid,text,text,text,integer) TO service_role;
+REVOKE ALL ON FUNCTION public.pos_pickup_used(uuid,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_pickup_used(uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.pos_undo_pickup(
+  p_customer uuid,
+  p_actor text,
+  p_sale_id text,
+  p_sale_item_id text,
+  p_qty bigint
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_sale public.sales%ROWTYPE;
+  v_item public.sale_items%ROWTYPE;
+  v_picked bigint;
+  v_wh_given bigint;
+  v_hand bigint;
+  v_id text := gen_random_uuid()::text;
+BEGIN
+  IF COALESCE(p_qty, 0) <= 0 THEN
+    RAISE EXCEPTION 'Enter a quantity above zero.' USING ERRCODE = 'P0001';
+  END IF;
+  SELECT * INTO v_sale FROM public.sales
+  WHERE customer_id = p_customer AND id = p_sale_id FOR UPDATE;
+  IF v_sale.id IS NULL THEN
+    RAISE EXCEPTION 'Sale not found.' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_sale.status = 'VOIDED' THEN
+    RAISE EXCEPTION 'This sale is voided.' USING ERRCODE = 'P0001';
+  END IF;
+  SELECT * INTO v_item FROM public.sale_items
+  WHERE customer_id = p_customer AND id = p_sale_item_id AND sale_id = p_sale_id;
+  IF v_item.id IS NULL THEN
+    RAISE EXCEPTION 'Sale line not found.' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT COALESCE(SUM(CASE kind WHEN 'PICKUP' THEN quantity_milliunits WHEN 'UNDO_PICKUP' THEN -quantity_milliunits ELSE 0 END), 0)
+    INTO v_picked
+  FROM public.sale_pickups
+  WHERE customer_id = p_customer AND sale_item_id = p_sale_item_id;
+  SELECT COALESCE(SUM(pickup_milliunits * taken_qty / requested_qty), 0)
+    INTO v_wh_given
+  FROM public.picklist_items
+  WHERE customer_id = p_customer AND sale_item_id = p_sale_item_id
+    AND deleted_at IS NULL AND pickup_milliunits > 0 AND requested_qty > 0;
+  v_hand := GREATEST(v_picked - v_wh_given, 0);
+  IF p_qty > v_hand THEN
+    IF v_wh_given > 0 THEN
+      RAISE EXCEPTION '% were given from the Warehouse list. Undo them there.',
+        trim_scale(v_wh_given::numeric / 1000) USING ERRCODE = 'P0001';
+    END IF;
+    RAISE EXCEPTION 'Only % can be undone.', trim_scale(v_hand::numeric / 1000) USING ERRCODE = 'P0001';
+  END IF;
+  INSERT INTO public.sale_pickups (
+    customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits, created_by, created_at, received_at
+  ) VALUES (
+    p_customer, v_id, p_sale_id, p_sale_item_id, 'UNDO_PICKUP', p_qty, p_actor, now(), now()
+  );
+  INSERT INTO public.audit_logs (customer_id, id, actor_user_id, action, entity_type, entity_id, details, created_at)
+  VALUES (
+    p_customer, gen_random_uuid()::text, p_actor, 'PICKUP_UNDONE', 'sale_pickup', v_id,
+    format('Undid pickup of %s for %s.', trim_scale(p_qty::numeric / 1000), v_item.product_name_snapshot), now()
+  );
+  RETURN jsonb_build_object('id', v_id, 'quantity_milliunits', p_qty);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_undo_pickup(uuid,text,text,text,bigint) TO service_role;

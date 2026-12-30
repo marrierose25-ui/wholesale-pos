@@ -127,6 +127,7 @@ export const ACTIONS: Record<string, Handler> = {
   list_waiting_pickups: pickups.listWaitingPickups,
   list_done_pickups: pickups.listDonePickups,
   record_pickup: pickups.recordPickup,
+  undo_pickup: pickups.undoPickup,
   list_warehouse_stores: pickups.listWarehouseStores,
   send_pickup_to_warehouse: pickups.sendPickupToWarehouse,
   cancel_pickup_remainder: pickups.cancelPickupRemainder,

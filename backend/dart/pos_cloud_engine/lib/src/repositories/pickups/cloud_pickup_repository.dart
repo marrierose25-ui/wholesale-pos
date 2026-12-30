@@ -329,4 +329,18 @@ class CloudPickupRepository implements PickupRepository {
         ),
     ];
   }
+
+  @override
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  }) async {
+    await _api.call('undo_pickup', {
+      'sale_id': saleId,
+      'sale_item_id': saleItemId,
+      'quantity_milliunits': quantityMilliunits,
+    });
+  }
 }

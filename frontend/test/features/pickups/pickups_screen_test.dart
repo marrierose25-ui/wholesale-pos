@@ -12,6 +12,13 @@ import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 // "Hand over now" steppers, the Hand over button, and the owner-only
 // Send / Cancel / Swap entries behind the ⋮ menu.
 class _FakePickups implements PickupRepository {
+  @override
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  }) async {}
   List<WaitingPickupOrder> orders = [];
   List<WaitingPickupOrder> doneOrders = [];
   List<PickupHistoryRow> history = [];

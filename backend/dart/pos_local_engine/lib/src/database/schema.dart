@@ -411,7 +411,7 @@ CREATE TABLE sale_pickups (
   id TEXT PRIMARY KEY,
   sale_id TEXT NOT NULL,
   sale_item_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'CANCEL')),
+  kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL')),
   quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits >= 0),
   refund_minor_units INTEGER NOT NULL DEFAULT 0
     CHECK (refund_minor_units >= 0),

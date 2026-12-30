@@ -248,6 +248,14 @@ abstract class PickupRepository {
     required String userId,
   });
 
+  /// Undoes a hand pickup (OWNER_ONLY). No stock movement — stock left at sale time.
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  });
+
   /// Records CANCEL rows, returns stock at the line's sale cost and refunds
   /// the customer. Quantities are in each line's SMALLEST unit (milliunits).
   /// [refundMethod] is CASH, BANK, BOTH or LOAN; [refundCashMinor] is the cash

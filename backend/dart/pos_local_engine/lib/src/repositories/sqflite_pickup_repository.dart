@@ -73,8 +73,11 @@ class SqflitePickupRepository implements PickupRepository {
   ) async {
     final rows = await txn.rawQuery(
       '''
-      SELECT sale_item_id, kind, SUM(quantity_milliunits) AS qty
-      FROM sale_pickups WHERE sale_id = ? GROUP BY sale_item_id, kind
+      SELECT sale_item_id,
+        CASE WHEN kind = 'UNDO_PICKUP' THEN 'PICKUP' ELSE kind END AS kind,
+        SUM(CASE WHEN kind = 'UNDO_PICKUP' THEN -quantity_milliunits ELSE quantity_milliunits END) AS qty
+      FROM sale_pickups WHERE sale_id = ? GROUP BY sale_item_id,
+        CASE WHEN kind = 'UNDO_PICKUP' THEN 'PICKUP' ELSE kind END
       ''',
       [saleId],
     );
@@ -310,7 +313,7 @@ class SqflitePickupRepository implements PickupRepository {
             SELECT 1 FROM sale_items i WHERE i.sale_id = sales.id
                AND (i.billing_quantity_milliunits
                     * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
-                   > (SELECT COALESCE(SUM(p.quantity_milliunits), 0)
+                   > (SELECT COALESCE(SUM(CASE WHEN p.kind = 'UNDO_PICKUP' THEN -p.quantity_milliunits ELSE p.quantity_milliunits END), 0)
                         FROM sale_pickups p WHERE p.sale_item_id = i.id))"""}",
       whereArgs: [if (done) cutoff.toIso8601String()],
       orderBy: 'created_at DESC',
@@ -1350,6 +1353,90 @@ class SqflitePickupRepository implements PickupRepository {
           )).single,
         );
       }
+    });
+  }
+
+  @override
+  Future<void> undoPickup({
+    required String saleId,
+    required String saleItemId,
+    required int quantityMilliunits,
+    required String userId,
+  }) async {
+    if (quantityMilliunits <= 0) {
+      throw Exception('Enter a quantity above zero.');
+    }
+    await _db.transaction((txn) async {
+      await requireFeature(txn, userId, feature: 'owner');
+      final saleRows = await txn.query(
+        'sales',
+        columns: ['status'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (saleRows.isEmpty) {
+        throw Exception('Sale not found.');
+      }
+      if (saleRows.first['status'] == 'VOIDED') {
+        throw Exception('This sale is voided.');
+      }
+      final pickedRows = await txn.rawQuery(
+        "SELECT COALESCE(SUM(CASE kind WHEN 'PICKUP' THEN quantity_milliunits WHEN 'UNDO_PICKUP' THEN -quantity_milliunits ELSE 0 END), 0) AS qty "
+        'FROM sale_pickups WHERE sale_item_id = ?',
+        [saleItemId],
+      );
+      final picked = _int(pickedRows.first['qty']);
+      final whRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(pickup_milliunits * taken_qty / requested_qty), 0) AS qty '
+        'FROM picklist_items WHERE sale_item_id = ? AND deleted_at IS NULL AND pickup_milliunits > 0 AND requested_qty > 0',
+        [saleItemId],
+      );
+      final whGiven = _int(whRows.first['qty']);
+      final hand = picked > whGiven ? picked - whGiven : 0;
+      if (quantityMilliunits > hand) {
+        if (whGiven > 0) {
+          throw Exception(
+            '${MoneyUtils.milliunitsToString(whGiven)} were given from the Warehouse list. Undo them there.',
+          );
+        }
+        throw Exception(
+          'Only ${MoneyUtils.milliunitsToString(hand)} can be undone.',
+        );
+      }
+      final id = const Uuid().v4();
+      final nowText = DateTime.now().toIso8601String();
+      final row = <String, Object?>{
+        'id': id,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'kind': 'UNDO_PICKUP',
+        'quantity_milliunits': quantityMilliunits,
+        'refund_minor_units': 0,
+        'refund_method': null,
+        'bank_name': null,
+        'shift_id': null,
+        'created_by': userId,
+        'created_at': nowText,
+        'note': null,
+      };
+      await txn.insert('sale_pickups', row);
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.salePickup,
+        entityId: id,
+        row: row,
+      );
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'actor_user_id': userId,
+        'action': 'PICKUP_UNDONE',
+        'entity_type': 'sale_pickup',
+        'entity_id': id,
+        'details':
+            'Undid pickup of ${MoneyUtils.milliunitsToString(quantityMilliunits)} for sale $saleId.',
+        'created_at': nowText,
+      });
     });
   }
 }

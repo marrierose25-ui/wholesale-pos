@@ -50,6 +50,7 @@ const OWNER_ONLY = new Set([
   // Voids: a cashier may request_void, only an owner may void/approve/reject.
   "void_sale",
   "undo_give_picklist_item",
+  "undo_pickup",
   "void_refund_amount",
   "approve_void",
   "reject_void",

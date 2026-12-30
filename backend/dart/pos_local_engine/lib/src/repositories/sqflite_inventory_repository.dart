@@ -348,7 +348,7 @@ class SqfliteInventoryRepository
         FROM sales s JOIN sale_items i ON i.sale_id = s.id
         WHERE s.status = 'COMPLETED' AND s.collect_later = 1 AND i.stock_store_id = ?
           AND (COALESCE(i.billing_quantity_milliunits, 0) * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
-            > (SELECT COALESCE(SUM(p.quantity_milliunits), 0) FROM sale_pickups p WHERE p.sale_item_id = i.id)
+            > (SELECT COALESCE(SUM(CASE WHEN p.kind = 'UNDO_PICKUP' THEN -p.quantity_milliunits ELSE p.quantity_milliunits END), 0) FROM sale_pickups p WHERE p.sale_item_id = i.id)
         UNION
         SELECT o.customer_id FROM bulk_orders o JOIN bulk_order_lines l ON l.order_id = o.id
         WHERE o.archived_at IS NOT NULL AND o.store_id = ? AND l.deleted_at IS NULL

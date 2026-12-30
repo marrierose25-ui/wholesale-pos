@@ -410,9 +410,42 @@ class LocalDatabase {
       // qty_scale and the server keeps its own scale for it.
       await db.delete(
         'settings',
-        where: 'key = ?',
-        whereArgs: [CloudSyncPuller.cursorKeyFor('picklist_items')],
+        where: 'key IN (?, ?)',
+        whereArgs: [
+          CloudSyncPuller.cursorKeyFor('picklist_items'),
+          CloudSyncPuller.cursorKeyFor('sale_pickups'),
+        ],
       );
+      await db.execute('''
+        CREATE TABLE sale_pickups_new (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL,
+          sale_item_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'UNDO_PICKUP', 'CANCEL')),
+          quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits >= 0),
+          refund_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (refund_minor_units >= 0),
+          refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
+          bank_name TEXT,
+          shift_id TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          note TEXT,
+          FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+          FOREIGN KEY(sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
+          FOREIGN KEY(shift_id) REFERENCES shifts(id),
+          CHECK (quantity_milliunits > 0
+            OR (kind = 'CANCEL' AND refund_minor_units > 0))
+        )
+      ''');
+      await db.execute('PRAGMA legacy_alter_table = ON');
+      await db.execute('INSERT INTO sale_pickups_new SELECT * FROM sale_pickups');
+      await db.execute('DROP TABLE sale_pickups');
+      await db.execute('ALTER TABLE sale_pickups_new RENAME TO sale_pickups');
+      await db.execute('PRAGMA legacy_alter_table = OFF');
+      await db.execute(
+          'CREATE INDEX sale_pickups_sale_id ON sale_pickups(sale_id, created_at)');
+      await db.execute(
+          'CREATE INDEX sale_pickups_sale_item_id ON sale_pickups(sale_item_id, kind)');
       await db.execute('''
         UPDATE picklist_items SET qty_scale = 1000
         WHERE requested_qty = COALESCE(
