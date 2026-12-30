@@ -82,6 +82,9 @@ const OWNER_ONLY = new Set([
   // Device / license administration: an owner session is required — a bare
   // activation code or device fingerprint is NOT proof of ownership.
   "list_devices",
+  "backup_pull",
+  "backup_audit_logs",
+  "backup_done",
   "deactivate_device",
   "reactivate_device",
   "swap_collect_later",
