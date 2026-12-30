@@ -322,6 +322,18 @@ class SqflitePicklistRepository implements PicklistRepository {
         throw Exception('Only ${item.formatQty(item.takenQty)} can be undone.');
       }
       final newTaken = item.takenQty - quantity;
+      // A swap or return can take the line off its sale after it was given:
+      // there is nothing left to give again.
+      final gone = await txn.rawQuery(
+        'SELECT 1 FROM picklist_items p JOIN picklists l ON l.id = p.picklist_id '
+        'WHERE p.id = ? AND l.sale_id IS NOT NULL AND NOT EXISTS ('
+        'SELECT 1 FROM sale_items i WHERE i.sale_id = l.sale_id '
+        "AND i.id IN (p.sale_item_id, REPLACE(p.id, 'auto:', '')))",
+        [itemId],
+      );
+      if (gone.isNotEmpty && newTaken < item.requestedQty) {
+        throw Exception('This item is no longer on the sale.');
+      }
       await _recordTakeDelta(
         txn,
         picklistId: picklistId,

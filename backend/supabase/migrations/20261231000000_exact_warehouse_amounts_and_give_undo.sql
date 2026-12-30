@@ -1423,6 +1423,15 @@ BEGIN
   END IF;
   v_taken := v_item.taken_qty - p_qty;
 
+  -- A swap or return can take the line off its sale after it was given:
+  -- there is nothing left to give again.
+  IF v_header.sale_id IS NOT NULL AND v_taken < v_item.requested_qty
+     AND NOT EXISTS (SELECT 1 FROM public.sale_items si
+       WHERE si.customer_id = p_customer AND si.sale_id = v_header.sale_id
+         AND si.id IN (v_item.sale_item_id, replace(v_item.id, 'auto:', ''))) THEN
+    RAISE EXCEPTION 'This item is no longer on the sale.';
+  END IF;
+
   -- ቀሪ እቃ: the hand-over and the move between the stores go back too, with
   -- the same parts that pos_give_picklist_items wrote.
   SELECT si.* INTO v_line FROM public.sale_items si

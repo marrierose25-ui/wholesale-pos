@@ -330,6 +330,21 @@ CREATE FUNCTION pg_temp.undo_hand(p_user text, p_qty bigint) RETURNS jsonb LANGU
   SELECT public.pos_undo_pickup(
     'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', p_user, 'rf-sale', 'rf-line', p_qty)
 $$;
+
+-- A line that a swap or return took off its sale cannot be given back to the list.
+DO $$
+DECLARE r text := 'not refused';
+BEGIN
+  BEGIN
+    UPDATE public.picklists SET sale_id = 'gone'
+    WHERE customer_id = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1' AND sale_id = 'rf-sale';
+    PERFORM pg_temp.undo_give('rf-owner', 1);
+    RAISE EXCEPTION 'allowed';
+  EXCEPTION WHEN OTHERS THEN r := SQLERRM;
+  END;
+  PERFORM pg_temp.expect_true('a line off its sale stays given',
+    r = 'This item is no longer on the sale.', r);
+END $$;
 CREATE FUNCTION pg_temp.used() RETURNS bigint LANGUAGE plpgsql AS $$
 BEGIN
   RETURN public.pos_pickup_used('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'rf-line');

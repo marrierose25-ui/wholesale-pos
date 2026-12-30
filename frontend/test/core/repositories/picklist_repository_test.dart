@@ -363,4 +363,32 @@ void main() {
     expect((await b.getItems('p1')).single.takenQty, 3);
     expect((await repository.getItems('p1')).single.takenQty, 3);
   });
+
+  test('a line that left its sale cannot be given back to the list', () async {
+    await seedOwner(db);
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.insert('sales', {
+      'id': 's1',
+      'receipt_number': 'R-1',
+      'cashier_id': 'u1',
+      'device_id': 'd',
+      'shift_id': 'sh',
+      'subtotal_minor_units': 0,
+      'discount_minor_units': 0,
+      'total_minor_units': 0,
+      'amount_paid_minor_units': 0,
+      'change_minor_units': 0,
+      'status': 'COMPLETED',
+      'created_at': now.toIso8601String(),
+    });
+    await repository.createPicklist(header(), [item()]);
+    await repository.updateItemQuantities('p1', [item(taken: 5)], userId: 'u1');
+    // Its sale has no such line any more, as after a swap.
+    await db.update('picklists', {'sale_id': 's1'});
+    await expectLater(
+      repository.undoGive('p1', 'i1', 2, userId: 'u1'),
+      throwsA(predicate((e) => '$e'.contains('no longer on the sale'))),
+    );
+    expect((await repository.getItems('p1')).single.takenQty, 5);
+  });
 }

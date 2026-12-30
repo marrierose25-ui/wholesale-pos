@@ -122,7 +122,8 @@ amounts can be given in parts until the list is complete.
   again; money does not change. It is on warehouse lists and their history
   (**Undo all gives** takes back the whole list), on faktur lines, and as
   **Undo hand-over** on ቀሪ እቃ. A Salesman sale has it too, until something of
-  it was returned.
+  it was returned. An item that a swap or return took off its sale can't be
+  undone.
 
 ## Inventory
 
