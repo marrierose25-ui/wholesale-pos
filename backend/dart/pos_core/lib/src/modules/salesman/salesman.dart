@@ -243,6 +243,23 @@ class SalesmanSale {
   /// What a new payment may still bring.
   int get payable => remaining - waiting;
   int get returnedMilliunits => returns.fold(0, (sum, r) => sum + r.quantityMilliunits);
+  int get returnableMilliunits => givenAt == null || isCancelled
+      ? 0
+      : quantityMilliunits - returnedMilliunits;
+
+  /// Validate a return before calculating its refund.
+  void checkReturn(int quantity, String reason) {
+    if (givenAt == null || isCancelled) {
+      throw Exception('The goods are not given yet.');
+    }
+    if (quantity <= 0) throw Exception('Write the quantity.');
+    if (reason.trim().isEmpty) throw Exception('Write the reason.');
+    if (quantity > returnableMilliunits) {
+      final amount = (returnableMilliunits / 1000).toStringAsFixed(3)
+          .replaceFirst(RegExp(r'\.?0+$'), '');
+      throw Exception('The customer has only $amount $unit.');
+    }
+  }
   int get moneyBack => refundCashMinorUnits + refundBankMinorUnits +
       returns.fold(0, (sum, r) => sum + r.cashMinorUnits + r.bankMinorUnits);
   int get remaining => isCancelled ? 0 : SalesmanMath.amount(

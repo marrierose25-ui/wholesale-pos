@@ -2,6 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/salesman.dart';
 
 void main() {
+  test('returns require given goods, a reason and remaining quantity', () {
+    final now = DateTime(2026, 12, 30);
+    SalesmanSale sale({bool given = true}) => SalesmanSale(
+      id: 's', saleNo: 1, itemId: 'i', itemName: 'Sugar', unit: 'Piece',
+      customerId: 'c', customerName: 'Customer', quantityMilliunits: 10000,
+      unitPriceMinorUnits: 10000, createdAt: now, givenAt: given ? now : null,
+      returns: [SalesmanReturn(id: 'r', saleId: 's', quantityMilliunits: 5000,
+        cashMinorUnits: 0, bankMinorUnits: 0, reason: 'Return', createdBy: 'u', createdAt: now)],
+    );
+    expect(() => sale(given: false).checkReturn(1000, 'Reason'), throwsException);
+    expect(() => sale().checkReturn(0, 'Reason'), throwsException);
+    expect(() => sale().checkReturn(1000, ' '), throwsException);
+    expect(() => sale().checkReturn(6000, 'Reason'), throwsA(
+      predicate((e) => e.toString().contains('5 Piece'))));
+    sale().checkReturn(5000, 'Reason');
+  });
+
   test('book rows attach returns to their own sales', () {
     final now = DateTime(2026, 12, 30).toIso8601String();
     final book = SalesmanBook.fromRows({
