@@ -454,6 +454,41 @@ SELECT pg_temp.expect_true('take replay is a no-op',
       AND id = 'bo-tk-1') = 1
   AND pg_temp.stock() = 83000, pg_temp.stock()::text);
 
+-- Removing a release must preserve goods already given, including an older
+-- release change arriving from another device.
+SAVEPOINT release_checks;
+SELECT pg_temp.expect_error('release: given goods prevent removal',
+  $q$SELECT public.pos_bulk_order_unrelease(
+    '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1')$q$,
+  '1 item was already given. Undo the Give first.');
+SELECT public.pos_bulk_order_save_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_set(jsonb_set(public.pos_bulk_order_payload(
+    '99999999-9999-9999-9999-999999999999', 'bo-1'),
+    '{bulk_order,released_at}', 'null'), '{bulk_order,released_by}', 'null'), true);
+SELECT pg_temp.expect_true('release: late removal keeps release',
+  (SELECT released_at IS NOT NULL FROM public.bulk_orders
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-1'));
+SELECT public.pos_bulk_order_take_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-release-return', 'order_id', 'bo-1', 'line_id', 'bo-l1',
+    'kind', 'RETURN', 'quantity_milliunits', 4000, 'created_at', now())));
+SELECT public.pos_bulk_order_unrelease(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
+SELECT public.pos_bulk_order_take_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-release-late-take', 'order_id', 'bo-1', 'line_id', 'bo-l1',
+    'kind', 'TAKE', 'quantity_milliunits', 1000, 'created_at', now())), true);
+SELECT pg_temp.expect_true('release: offline give releases again once',
+  (SELECT released_at IS NOT NULL AND released_by = 'bo-owner' FROM public.bulk_orders
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'bo-1')
+  AND (SELECT count(*) = 1 FROM public.pos_audit_logs
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND action = 'BULK_ORDER_RELEASED' AND details LIKE '%given without a connection%'));
+ROLLBACK TO SAVEPOINT release_checks;
+
 SELECT pg_temp.expect_error('take over untaken refused',
   $q$SELECT public.pos_bulk_order_take_core(
        '99999999-9999-9999-9999-999999999999', 'bo-take',
