@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
@@ -200,6 +201,80 @@ void main() {
     expect(await db.query('sync_outbox'), isEmpty);
   });
 
+  test('onProgress ends at the last item and the last customer', () async {
+    final calls = <(int, int)>[];
+    await addFromBackup(
+      backend,
+      gzip.encode(utf8.encode(jsonEncode(file))),
+      schemaVersion: LocalDatabase.schemaVersion,
+      userId: 'u-owner',
+      onProgress: (done, all) => calls.add((done, all)),
+    );
+    final items = [for (final c in calls) if (c.$2 == 4) c];
+    final customers = [for (final c in calls) if (c.$2 != 4) c];
+    expect(items.last, (4, 4));
+    expect(customers.last, (customers.first.$2, customers.first.$2));
+    expect(calls.indexOf(items.last), lessThan(calls.indexOf(customers.first)));
+  });
+
+  test('a store that fails half way says how far it got and can be resumed', () async {
+    final failBackend = NativeBackend(
+      db: db,
+      deviceId: 'test-device',
+      users: SqfliteUserRepository(db),
+      inventory: _FailAt121(db),
+    );
+    final big = <String, Object?>{
+      'version': LocalDatabase.schemaVersion,
+      'stores': (file['stores'] as List),
+      'products': [
+        for (var i = 0; i < 165; i++)
+          item('bp-$i', 'Bulk $i', 'BSKU-$i'),
+      ],
+      'store_inventory': const <Object?>[],
+      'pos_customers': [
+        for (var i = 0; i < 40; i++)
+          {'id': 'bc-$i', 'name': 'Buyer $i', 'phone': '0911$i'},
+      ],
+      'faktur_cities': const <Object?>[],
+      'bulk_customers': const <Object?>[],
+    };
+    final bytes = gzip.encode(utf8.encode(jsonEncode(big)));
+    final seen = <(int, int)>[];
+    Object? error;
+    try {
+      await addFromBackup(
+        failBackend,
+        bytes,
+        schemaVersion: LocalDatabase.schemaVersion,
+        userId: 'u-owner',
+        onProgress: (done, all) => seen.add((done, all)),
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error, isNotNull);
+    final itemsSeen = [for (final c in seen) if (c.$2 == 165) c];
+    expect(itemsSeen.last, (120, 165));
+
+    final again = await addFromBackup(
+      failBackend,
+      bytes,
+      schemaVersion: LocalDatabase.schemaVersion,
+      userId: 'u-owner',
+    );
+    expect(again, (items: 45, customers: 40));
+    final active = await failBackend.products.getAllActive();
+    expect(active.length, 1 + 165);
+    expect({for (final p in active) p.id}.length, active.length);
+    final people = [
+      for (final c in await failBackend.credit.listCustomers())
+        if (c.id != 'walk-in' && c.id != 'giveaway') c.id,
+    ];
+    expect(people.length, 1 + 40);
+    expect(people.toSet().length, people.length);
+  });
+
   testWidgets('the owner presses it in Settings and is asked first', (
     tester,
   ) async {
@@ -257,4 +332,23 @@ void main() {
     });
     expect(tester.takeException(), isNull);
   });
+}
+
+class _FailAt121 extends SqfliteInventoryRepository {
+  _FailAt121(super.db);
+
+  int calls = 0;
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    calls++;
+    if (calls == 121) throw Exception('The store is full.');
+    return super.createProductWithStockMulti(
+      product: product,
+      storeStocks: storeStocks,
+    );
+  }
 }

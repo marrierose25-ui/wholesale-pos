@@ -47,6 +47,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isExporting = false;
   int _rowsRead = 0;
   bool _isAdding = false;
+  String? _addProgress;
+  int? _addDone;
+  int? _addAll;
   bool _rememberLogin = true;
   SettingsExtras? _extras;
 
@@ -156,13 +159,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
       confirmLabel: 'Add',
     );
     if (!go || !mounted) return;
-    setState(() => _isAdding = true);
+    setState(() {
+      _isAdding = true;
+      _addProgress = null;
+      _addDone = null;
+      _addAll = null;
+    });
+    var onCustomers = false;
     try {
       final added = await addFromBackup(
         widget.backend,
         await file.readAsBytes(),
         schemaVersion: kLocalSchemaVersion,
         userId: widget.currentUser.id,
+        onProgress: _supportsLocalDataOps
+            ? null
+            : (done, all) {
+                if (!mounted) return;
+                setState(() {
+                  if (!onCustomers) {
+                    _addProgress = 'Items $done of $all';
+                    if (done == all) onCustomers = true;
+                  } else {
+                    _addProgress = 'Customers $done of $all';
+                  }
+                  _addDone = done;
+                  _addAll = all;
+                });
+              },
       );
       if (!mounted) return;
       await showResult(
@@ -173,16 +197,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      final stopped = !_supportsLocalDataOps && _addDone != null
+          ? 'Stopped after $_addDone of $_addAll. Choose the same file again to go on.'
+          : '${friendlyError(e)} You can use the same file again: nothing is '
+                'added twice.';
       await showResult(
         context,
         ok: false,
         title: 'Not everything was added',
-        detail:
-            '${friendlyError(e)} You can use the same file again: nothing is '
-            'added twice.',
+        detail: stopped,
       );
     } finally {
-      if (mounted) setState(() => _isAdding = false);
+      if (mounted) {
+        setState(() {
+          _isAdding = false;
+          _addProgress = null;
+        });
+      }
     }
   }
 
@@ -242,8 +273,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         color: AppDesign.accent,
       ),
       title: const Text('Add items and customers'),
-      subtitle: const Text(
-        'From a backup file, for all devices. Nothing is replaced.',
+      subtitle: Text(
+        _isAdding && _addProgress != null
+            ? _addProgress!
+            : 'From a backup file, for all devices. Nothing is replaced.',
       ),
       trailing: _isAdding
           ? const SizedBox(

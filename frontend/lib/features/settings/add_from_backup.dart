@@ -19,12 +19,14 @@ Future<({int items, int customers})> addFromBackup(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
+  void Function(int done, int all)? onProgress,
 }) {
   Future<({int items, int customers})> add() => _add(
     backend,
     bytes,
     schemaVersion: schemaVersion,
     userId: userId,
+    onProgress: onProgress,
   );
   // A till writes one audit row for the whole file.
   return backend is LocalDataOpsProvider
@@ -40,6 +42,7 @@ Future<({int items, int customers})> _add(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
+  void Function(int done, int all)? onProgress,
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
   var isCloud = false;
@@ -119,29 +122,32 @@ Future<({int items, int customers})> _add(
   final productNames = {for (final p in products) key(p.name)};
   final codes = {for (final p in products) key(p.code)};
   var items = 0;
-  for (final row in table('products')) {
+  final productRows = table('products');
+  var doneItems = 0;
+  for (final row in productRows) {
     final product = Product.fromMap({...row, 'image_id': null});
-    if (!product.isActive ||
-        productIds.contains(product.id) ||
-        !productNames.add(key(product.name))) {
-      continue;
+    if (product.isActive &&
+        !productIds.contains(product.id) &&
+        productNames.add(key(product.name))) {
+      var code = product.code;
+      for (var n = 1; !codes.add(key(code)); n++) {
+        code = 'SKU-${'$n'.padLeft(5, '0')}';
+      }
+      await inventory.createProductWithStockMulti(
+        product: Product.fromMap({...row, 'image_id': null, 'code': code}),
+        storeStocks: [
+          for (final s in stocks[product.id] ?? const <Map<String, dynamic>>[])
+            MultiStoreStock(
+              storeId: await storeFor(s['store_id'] as String),
+              onHandMilliunits: s['on_hand_milliunits'] as int,
+              reorderMilliunits: s['reorder_milliunits'] as int,
+            ),
+        ],
+      );
+      items++;
     }
-    var code = product.code;
-    for (var n = 1; !codes.add(key(code)); n++) {
-      code = 'SKU-${'$n'.padLeft(5, '0')}';
-    }
-    await inventory.createProductWithStockMulti(
-      product: Product.fromMap({...row, 'image_id': null, 'code': code}),
-      storeStocks: [
-        for (final s in stocks[product.id] ?? const <Map<String, dynamic>>[])
-          MultiStoreStock(
-            storeId: await storeFor(s['store_id'] as String),
-            onHandMilliunits: s['on_hand_milliunits'] as int,
-            reorderMilliunits: s['reorder_milliunits'] as int,
-          ),
-      ],
-    );
-    items++;
+    doneItems++;
+    onProgress?.call(doneItems, productRows.length);
   }
 
   // Two people can have one name, so the phone counts too.
@@ -151,24 +157,29 @@ Future<({int items, int customers})> _add(
   };
   final customers = <String, String>{};
   var added = 0;
-  for (final row in table('pos_customers')) {
+  final customerRows = table('pos_customers');
+  var doneCustomers = 0;
+  for (final row in customerRows) {
     final id = row['id'] as String;
-    if (id == 'walk-in' || id == 'giveaway') continue;
-    final who = person(row['name'], row['phone']);
-    if (people[who] == null) {
-      await credit.saveCustomer(
-        PosCustomer(
-          id: id,
-          name: row['name'] as String,
-          phone: row['phone'] as String?,
-          notes: row['notes'] as String?,
-          createdAt: DateTime.now(),
-        ),
-      );
-      people[who] = id;
-      added++;
+    if (id != 'walk-in' && id != 'giveaway') {
+      final who = person(row['name'], row['phone']);
+      if (people[who] == null) {
+        await credit.saveCustomer(
+          PosCustomer(
+            id: id,
+            name: row['name'] as String,
+            phone: row['phone'] as String?,
+            notes: row['notes'] as String?,
+            createdAt: DateTime.now(),
+          ),
+        );
+        people[who] = id;
+        added++;
+      }
+      customers[id] = people[who]!;
     }
-    customers[id] = people[who]!;
+    doneCustomers++;
+    onProgress?.call(doneCustomers, customerRows.length);
   }
 
   final cities = {for (final c in await bulk.listCities()) key(c.name): c.id};
