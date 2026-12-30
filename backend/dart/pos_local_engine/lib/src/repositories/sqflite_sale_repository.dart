@@ -509,7 +509,7 @@ class SqfliteSaleRepository implements SaleRepository {
           bank: refundBank,
           note: 'Refund for returned items',
           shiftId: refundShiftId,
-          actorId: userId!,
+          actorId: userId,
           now: iso,
         );
         await txn.update(

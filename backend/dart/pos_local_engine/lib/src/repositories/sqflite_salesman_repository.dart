@@ -4,16 +4,13 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
-import 'sqflite_shift_repository.dart';
 
 /// SQLite [SalesmanRepository]. Every write checks the user's
 /// rights and the rules inside its transaction and queues its outbox rows and
 /// audit line there too. The bought price never enters an audit text.
 class SqfliteSalesmanRepository implements SalesmanRepository {
   final Database _db;
-  final SqfliteShiftRepository _shifts;
-
-  SqfliteSalesmanRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
+  SqfliteSalesmanRepository(this._db);
 
   static const _giveRights = {
     'warehouse',
