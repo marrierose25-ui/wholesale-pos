@@ -670,6 +670,144 @@ DO $do$ BEGIN
     GROUP BY x.cashier_id
   ) t;$new$);
 END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)', $old$  v_state_change :=$old$, $new$  -- A release stays in place while any goods have been given.
+  IF v_existing.released_at IS NOT NULL AND v_released_at IS NULL THEN
+    SELECT COUNT(*) INTO v_taken FROM public.bulk_order_lines l
+    WHERE l.customer_id = p_customer AND l.order_id = v_id AND l.deleted_at IS NULL
+      AND public.pos_bulk_order_line_taken(p_customer, l.id) - CASE WHEN p_from_sync THEN COALESCE((
+        SELECT SUM((m.payload->'bulk_order_take'->>'quantity_milliunits')::bigint)
+        FROM public.sync_mirror m WHERE m.customer_id = p_customer
+          AND m.entity_type = 'bulk_order_take' AND m.apply_status = 'PENDING'
+          AND m.payload->'bulk_order_take'->>'kind' = 'RETURN'
+          AND m.payload->'bulk_order_take'->>'line_id' = l.id
+      ), 0) ELSE 0 END > 0;
+    IF v_taken > 0 THEN
+      IF p_from_sync THEN
+        v_released_at := v_existing.released_at;
+        v_released_by := v_existing.released_by;
+      ELSE
+        RAISE EXCEPTION '%', CASE WHEN v_taken = 1 THEN '1 item was' ELSE v_taken || ' items were' END
+          || ' already given. Undo the Give first.';
+      END IF;
+    END IF;
+  END IF;
+  v_state_change :=$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_take_core(uuid,text,jsonb,boolean)', $old$  -- One BULK_LOAD / BULK_RETURN entry per TAKE/RETURN, deterministic$old$, $new$  -- An offline Give can arrive after a release was removed.
+  IF p_from_sync AND v_kind = 'TAKE' AND v_order.released_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM public.bulk_order_takes t
+      WHERE t.customer_id = p_customer AND t.line_id = v_line_id AND t.kind = 'LATER')
+    AND v_taken + v_qty - COALESCE((
+      SELECT SUM((m.payload->'bulk_order_take'->>'quantity_milliunits')::bigint)
+      FROM public.sync_mirror m WHERE m.customer_id = p_customer
+        AND m.entity_type = 'bulk_order_take' AND m.apply_status = 'PENDING'
+        AND m.payload->'bulk_order_take'->>'kind' = 'RETURN'
+        AND m.payload->'bulk_order_take'->>'line_id' = v_line_id
+    ), 0) > 0 THEN
+    UPDATE public.bulk_orders SET released_at = v_created_at, released_by = p_actor, updated_at = now()
+      WHERE customer_id = p_customer AND id = v_order_id;
+    INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details, created_at)
+    VALUES (gen_random_uuid()::text, p_customer, p_actor, 'BULK_ORDER_RELEASED',
+      'Goods of faktur ' || public.pos_faktur_sentence(p_customer, v_order_id)
+        || ' were given without a connection, so it is released again.', now());
+  END IF;
+  -- One BULK_LOAD / BULK_RETURN entry per TAKE/RETURN, deterministic$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_reopen_used_stores(uuid,jsonb)', $old$    UPDATE public.store_inventory$old$, $new$    INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details, created_at)
+    SELECT gen_random_uuid()::text, p_customer, p_payload->>'actor', 'STORE_REOPENED',
+      'Store "' || s.name || '" is back, because goods of an old sale came back to it.', now()
+    FROM public.stores s WHERE s.customer_id = p_customer AND s.id = st.id;
+    UPDATE public.store_inventory$new$);
+  PERFORM public.pos_patch_function('public.pos_void_sale_inventory_base(uuid,text,text,text)', $old$  UPDATE public.sales
+  SET status = 'VOIDED'$old$, $new$  PERFORM 1 FROM public.sales WHERE customer_id = p_customer AND id = p_sale_id FOR UPDATE;
+  PERFORM public.pos_reopen_used_stores(p_customer, jsonb_build_object('actor', p_user, 'stores', (
+    SELECT jsonb_agg(id) FROM (
+      SELECT stock_store_id AS id FROM public.sale_items WHERE customer_id = p_customer AND sale_id = p_sale_id
+      UNION SELECT store_id FROM public.stock_movements WHERE customer_id = p_customer AND sale_id = p_sale_id
+    ) used
+  )));
+  UPDATE public.sales
+  SET status = 'VOIDED'$new$);
+  PERFORM public.pos_patch_function('public.pos_sale_edit_apply_core(uuid,text,jsonb)', $old$  v_out := public.pos_sale_edit_apply_base(p_customer, p_user, p_payload);$old$, $new$  PERFORM public.pos_reopen_used_stores(p_customer, jsonb_build_object('actor', p_user, 'stores', (
+    SELECT jsonb_agg(id) FROM (
+      SELECT stock_store_id AS id FROM public.sale_items WHERE customer_id = p_customer AND sale_id = p_payload->>'sale_id'
+      UNION SELECT store_id FROM public.stock_movements WHERE customer_id = p_customer AND sale_id = p_payload->>'sale_id'
+    ) used
+  )));
+  v_out := public.pos_sale_edit_apply_base(p_customer, p_user, p_payload);$new$);
+  PERFORM public.pos_patch_function('public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)', $old$  -- Header-discount shares across ALL of the sale's lines, in sale_item_id$old$, $new$  PERFORM public.pos_reopen_used_stores(p_customer, jsonb_build_object('actor', p_user, 'stores', (
+    SELECT jsonb_agg(id) FROM (
+      SELECT stock_store_id AS id FROM public.sale_items WHERE customer_id = p_customer AND sale_id = p_sale_id
+      UNION SELECT store_id FROM public.stock_movements WHERE customer_id = p_customer AND sale_id = p_sale_id
+    ) used
+  )));
+  -- Header-discount shares across ALL of the sale's lines, in sale_item_id$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_delete_store(uuid,text)', $old$  UPDATE public.store_inventory SET deleted_at = now(), updated_at = now()$old$, $new$  DECLARE v_wait bigint;
+  BEGIN
+    SELECT COUNT(DISTINCT customer_id) INTO v_wait FROM (
+      SELECT COALESCE(s.credit_customer_id, s.id) AS customer_id
+      FROM public.sales s JOIN public.sale_items i ON i.customer_id = s.customer_id AND i.sale_id = s.id
+      WHERE s.customer_id = p_customer AND s.status = 'COMPLETED' AND s.collect_later
+        AND i.stock_store_id = p_store_id
+        AND (COALESCE(i.billing_quantity_milliunits, 0) * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+          > (SELECT COALESCE(SUM(p.quantity_milliunits), 0) FROM public.sale_pickups p
+             WHERE p.customer_id = p_customer AND p.sale_item_id = i.id)
+      UNION
+      SELECT o.pos_customer_id FROM public.bulk_orders o JOIN public.bulk_order_lines l
+        ON l.customer_id = o.customer_id AND l.order_id = o.id
+      WHERE o.customer_id = p_customer AND o.archived_at IS NOT NULL AND o.store_id = p_store_id
+        AND l.deleted_at IS NULL AND EXISTS (SELECT 1 FROM public.bulk_order_takes t
+          WHERE t.customer_id = p_customer AND t.line_id = l.id AND t.kind = 'LATER')
+        AND l.quantity_milliunits - l.cancelled_milliunits > (
+          SELECT COALESCE(SUM(CASE t.kind WHEN 'TAKE' THEN t.quantity_milliunits
+            WHEN 'RETURN' THEN -t.quantity_milliunits ELSE 0 END), 0)
+          FROM public.bulk_order_takes t WHERE t.customer_id = p_customer AND t.line_id = l.id)
+    ) waiting;
+    IF v_wait > 0 THEN
+      RAISE EXCEPTION '%', CASE WHEN v_wait = 1 THEN '1 customer still has ቀሪ እቃ from this store.'
+        ELSE v_wait || ' customers still have ቀሪ እቃ from this store.' END;
+    END IF;
+    SELECT COUNT(DISTINCT o.id) INTO v_wait FROM public.bulk_orders o JOIN public.bulk_order_lines l
+      ON l.customer_id = o.customer_id AND l.order_id = o.id
+    WHERE o.customer_id = p_customer AND o.status = 'OPEN' AND o.archived_at IS NULL
+      AND o.store_id = p_store_id AND l.deleted_at IS NULL;
+    IF v_wait > 0 THEN
+      RAISE EXCEPTION '%', CASE WHEN v_wait = 1 THEN '1 faktur that is not finished uses this store.'
+        ELSE v_wait || ' fakturs that are not finished use this store.' END;
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.picklist_items i JOIN public.picklists l
+        ON l.customer_id = i.customer_id AND l.id = i.picklist_id
+      LEFT JOIN public.sale_items s ON s.customer_id = i.customer_id AND s.id = i.sale_item_id
+      WHERE i.customer_id = p_customer AND i.deleted_at IS NULL AND l.deleted_at IS NULL
+        AND i.requested_qty > i.taken_qty AND (i.pickup_store_id = p_store_id OR s.stock_store_id = p_store_id)
+    ) THEN
+      RAISE EXCEPTION 'A Warehouse list still has goods to give from this store.';
+    END IF;
+  END;
+  UPDATE public.store_inventory SET deleted_at = now(), updated_at = now()$new$);
+END $do$;
+DO $do$ BEGIN
+  PERFORM public.pos_patch_function('public.pos_sync_apply_inventory_base(uuid,integer,text)', $old$          UPDATE public.store_inventory
+          SET deleted_at = now(), updated_at = now()
+          WHERE customer_id = p_customer AND store_id = rec.entity_id AND deleted_at IS NULL;$old$, $new$          BEGIN
+            PERFORM public.pos_delete_store(p_customer, rec.entity_id);
+          EXCEPTION WHEN raise_exception THEN
+            IF NOT EXISTS (SELECT 1 FROM public.sync_mirror o
+              WHERE o.customer_id = p_customer AND o.device_id = rec.device_id
+                AND o.apply_status = 'PENDING' AND o.entity_type <> 'store') THEN
+              RAISE;
+            END IF;
+            UPDATE public.sync_mirror
+            SET apply_error = 'DEFERRED: the store is still in use.', received_at = now()
+            WHERE customer_id = p_customer AND entity_type = rec.entity_type AND entity_id = rec.entity_id;
+            deferred := deferred + 1;
+            CONTINUE;
+          END;$new$);
+END $do$;
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_warehouse_ask(uuid,text,bigint) FROM PUBLIC, anon, authenticated;

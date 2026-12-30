@@ -100,6 +100,10 @@ abstract final class CostMath {
     );
   }
 
+  /// Convert a line's original smallest-unit quantity to today's unit size.
+  static int stockQty(int base, int storedFactor, int currentFactor) =>
+      scaleByRatio(base, currentFactor, storedFactor);
+
   static void _requirePositiveFactor(int factorMilli) {
     if (factorMilli <= 0) {
       throw ArgumentError.value(

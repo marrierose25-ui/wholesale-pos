@@ -73,6 +73,8 @@ class SalesmanPayment {
   /// PENDING while a cashier's payment waits for the owner, then APPROVED or
   /// REJECTED. Null for a payment the owner entered.
   final String? status;
+  final DateTime? undoneAt;
+  final String? undoneBy;
 
   const SalesmanPayment({
     this.id = '',
@@ -83,6 +85,8 @@ class SalesmanPayment {
     required this.createdAt,
     this.createdByName,
     this.status,
+    this.undoneAt,
+    this.undoneBy,
   });
 
   /// Only these are money received.
@@ -98,6 +102,33 @@ class SalesmanPayment {
     createdAt: _day(m['created_at']),
     createdByName: m['created_by_name'] as String?,
     status: m['status'] as String?,
+    undoneAt: _date(m['undone_at']),
+    undoneBy: m['undone_by'] as String?,
+  );
+}
+
+class SalesmanReturn {
+  final String id;
+  final String saleId;
+  final int quantityMilliunits;
+  final int cashMinorUnits;
+  final int bankMinorUnits;
+  final String? bankName;
+  final String reason;
+  final String createdBy;
+  final DateTime createdAt;
+
+  const SalesmanReturn({required this.id, required this.saleId,
+    required this.quantityMilliunits, required this.cashMinorUnits,
+    required this.bankMinorUnits, this.bankName, required this.reason,
+    required this.createdBy, required this.createdAt});
+
+  factory SalesmanReturn.fromMap(Map<String, Object?> m) => SalesmanReturn(
+    id: m['id'] as String, saleId: m['sale_id'] as String,
+    quantityMilliunits: _int(m['quantity_milliunits']),
+    cashMinorUnits: _int(m['cash_minor_units']), bankMinorUnits: _int(m['bank_minor_units']),
+    bankName: m['bank_name'] as String?, reason: m['reason'] as String,
+    createdBy: m['created_by'] as String, createdAt: _day(m['created_at']),
   );
 }
 
@@ -139,6 +170,10 @@ class SalesmanSale {
   final DateTime? givenAt;
   final DateTime? cancelledAt;
   final List<SalesmanPayment> payments;
+  final List<SalesmanReturn> returns;
+  final int refundCashMinorUnits;
+  final int refundBankMinorUnits;
+  final String? refundBankName;
 
   const SalesmanSale({
     required this.id,
@@ -156,6 +191,10 @@ class SalesmanSale {
     this.givenAt,
     this.cancelledAt,
     this.payments = const [],
+    this.returns = const [],
+    this.refundCashMinorUnits = 0,
+    this.refundBankMinorUnits = 0,
+    this.refundBankName,
   });
 
   /// A row of `salesman_sales` joined with `item_name`, `unit` and
@@ -163,6 +202,7 @@ class SalesmanSale {
   factory SalesmanSale.fromMap(
     Map<String, Object?> m, {
     List<SalesmanPayment> payments = const [],
+    List<SalesmanReturn> returns = const [],
   }) => SalesmanSale(
     id: m['id'] as String,
     saleNo: _int(m['sale_no']),
@@ -179,6 +219,10 @@ class SalesmanSale {
     givenAt: _date(m['given_at']),
     cancelledAt: _date(m['cancelled_at']),
     payments: payments,
+    returns: returns,
+    refundCashMinorUnits: _int(m['refund_cash_minor_units']),
+    refundBankMinorUnits: _int(m['refund_bank_minor_units']),
+    refundBankName: m['refund_bank_name'] as String?,
   );
 
   String get numberLabel => 'S-${saleNo.toString().padLeft(5, '0')}';
@@ -198,7 +242,18 @@ class SalesmanSale {
 
   /// What a new payment may still bring.
   int get payable => remaining - waiting;
-  int get remaining => total - paid;
+  int get returnedMilliunits => returns.fold(0, (sum, r) => sum + r.quantityMilliunits);
+  int get moneyBack => refundCashMinorUnits + refundBankMinorUnits +
+      returns.fold(0, (sum, r) => sum + r.cashMinorUnits + r.bankMinorUnits);
+  int get remaining => isCancelled ? 0 : SalesmanMath.amount(
+      quantityMilliunits - returnedMilliunits, unitPriceMinorUnits) + moneyBack - paid;
+
+  int refundForReturn(int quantity) {
+    final kept = quantityMilliunits - returnedMilliunits;
+    final difference = SalesmanMath.amount(kept, unitPriceMinorUnits) -
+        SalesmanMath.amount(kept - quantity, unitPriceMinorUnits) - remaining;
+    return difference > 0 ? difference : 0;
+  }
   int get stillOwed => remaining > 0 ? remaining : 0;
   bool get isPaid => remaining <= 0;
 

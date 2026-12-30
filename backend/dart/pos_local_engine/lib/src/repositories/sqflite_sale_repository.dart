@@ -14,6 +14,8 @@ import 'package:pos_core/pos_core.dart';
 
 import 'sqflite_reporting_repository.dart';
 import 'stock_posting.dart';
+import 'reopen_stores.dart';
+import 'sale_stock_quantity.dart';
 
 class SqfliteSaleRepository implements SaleRepository {
   final Database _db;
@@ -81,6 +83,7 @@ class SqfliteSaleRepository implements SaleRepository {
           whereArgs: [edit.saleId],
           orderBy: 'rowid ASC',
         );
+        await reopenStoresOfSale(txn, edit.saleId, userId!);
         final oldPayments = await txn.query(
           'sale_payments',
           where: 'sale_id = ?',
@@ -105,10 +108,11 @@ class SqfliteSaleRepository implements SaleRepository {
         final snapshotCostByProduct = <String, int?>{};
         for (final item in oldItems) {
           final productId = item['product_id'] as String;
-          final qty = oldQty(
+          final stored = (item['unit_factor_milliunits'] as num?)?.toInt() ?? 1000;
+          final qty = CostMath.stockQty(oldQty(
             item['billing_quantity_milliunits'],
             item['unit_factor_milliunits'],
-          );
+          ), stored, await currentSaleUnitFactor(txn, item));
           oldBaseByProduct[productId] = (oldBaseByProduct[productId] ?? 0) + qty;
           final storeId = item['stock_store_id'] as String?;
           if (storeId != null) storeByProduct.putIfAbsent(productId, () => storeId);
@@ -154,11 +158,20 @@ class SqfliteSaleRepository implements SaleRepository {
           );
           if (productRows.isEmpty) throw Exception('A line item is not valid.');
           final productRow = productRows.first;
-          final factor = Product.unitFactorMilliunitsForChain(
+          final packs = Product.packUnitsFromJson(productRow['pack_units_json']);
+          final currentFactor = Product.unitFactorMilliunitsForChain(
             line.unitIndex,
-            Product.packUnitsFromJson(productRow['pack_units_json']),
+            packs,
           );
-          final baseQty = roundRatio(line.quantityMilliunits, factor, 1000);
+          final unitLabel = line.unitIndex <= 0
+              ? ((productRow['unit'] as String?) ?? '').trim()
+              : (line.unitIndex - 1 < packs.length ? packs[line.unitIndex - 1].unit.trim() : '');
+          final oldUnit = oldItems.where((i) => i['product_id'] == line.productId &&
+              (i['quantity_text'] as String? ?? '').trim().replaceFirst(RegExp(r'^\s*[\d.,]+\s*'), '').toLowerCase()
+                  == unitLabel.toLowerCase()).firstOrNull;
+          final factor = (oldUnit?['unit_factor_milliunits'] as num?)?.toInt() ?? currentFactor;
+          final baseQty = CostMath.stockQty(roundRatio(line.quantityMilliunits, factor, 1000),
+              factor, currentFactor);
           final lineTotal = roundRatio(
             line.quantityMilliunits,
             line.unitPriceMinorUnits,
@@ -197,14 +210,6 @@ class SqfliteSaleRepository implements SaleRepository {
           if (oldId != null) consumedOldIds.add(oldId);
           // Quantity_text carries the billed unit, the same
           // "12 kuntal" text a normal sale stores.
-          final packUnits = Product.packUnitsFromJson(
-            productRow['pack_units_json'],
-          );
-          final unitLabel = line.unitIndex <= 0
-              ? ((productRow['unit'] as String?) ?? '').trim()
-              : (line.unitIndex - 1 < packUnits.length
-                    ? packUnits[line.unitIndex - 1].unit.trim()
-                    : '');
           final qtyText = MoneyUtils.milliunitsToString(line.quantityMilliunits);
           newItemMaps.add({
             'id': oldId ?? const Uuid().v4(),
@@ -1792,12 +1797,45 @@ class SqfliteSaleRepository implements SaleRepository {
     required String actorId,
     required String now,
   }) async {
+    await reopenStoresOfSale(txn, saleId, actorId);
     final deductions = await txn.query(
       'stock_movements',
       where: "sale_id = ? AND kind = 'SALE_DEDUCTION'",
       whereArgs: [saleId],
       orderBy: 'rowid ASC',
     );
+    final sizeTargets = <(String, String), int>{};
+    final sizeCosts = <String, int>{};
+    final sizeCostQty = <String, int>{};
+    final changedProducts = <String>{};
+    for (final item in await txn.query('sale_items', where: 'sale_id = ?', whereArgs: [saleId])) {
+      final store = item['stock_store_id'] as String?;
+      if (store == null) continue;
+      final product = item['product_id'] as String;
+      final stored = (item['unit_factor_milliunits'] as num?)?.toInt() ?? 1000;
+      final current = await currentSaleUnitFactor(txn, item);
+      if (stored != current) changedProducts.add(product);
+      final sold = CostMath.smallestQtyMilli(
+          billingQtyMilli: (item['billing_quantity_milliunits'] as num?)?.toInt(),
+          unitFactorMilli: stored);
+      final cancelled = (await txn.rawQuery(
+          "SELECT COALESCE(SUM(quantity_milliunits), 0) AS n FROM sale_pickups WHERE sale_item_id = ? AND kind = 'CANCEL'",
+          [item['id']])).single['n'] as int;
+      final original = max(0, sold - cancelled);
+      final target = CostMath.stockQty(original, stored, current);
+      final key = (store, product);
+      sizeTargets[key] = (sizeTargets[key] ?? 0) + target;
+      final cost = (item['unit_cost_mm'] as num?)?.toInt();
+      if (cost != null) {
+        sizeCosts[product] = (sizeCosts[product] ?? 0) + original * cost;
+        sizeCostQty[product] = (sizeCostQty[product] ?? 0) + target;
+      }
+    }
+    final beforeSize = <String, (int, int?)>{};
+    for (final product in changedProducts) {
+      beforeSize[product] = (await _totalOnHandMilliunits(txn, product),
+          await _productAvgCostMm(txn, product));
+    }
     // Edits moved stock after the original deductions. Their net per store and
     // product is what the void still owes (+) or already got back (-).
     final editNet = <(String, String), int>{};
@@ -1994,6 +2032,36 @@ class SqfliteSaleRepository implements SaleRepository {
         );
       }
       await postEditReversal(entry.key, entry.value, snapshotCost ?? avgBefore);
+    }
+    for (final entry in sizeTargets.entries.where((e) => changedProducts.contains(e.key.$2))) {
+      final (store, product) = entry.key;
+      final gave = (await txn.rawQuery('''
+        SELECT COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT_OUT' THEN -quantity_milliunits
+          ELSE quantity_milliunits END), 0) AS n FROM stock_movements
+        WHERE sale_id = ? AND store_id = ? AND product_id = ?
+          AND (kind = 'VOID_RESTORATION' OR id LIKE ?)
+      ''', [saleId, store, product, 'void-edit:$saleId:%'])).single['n'] as int;
+      final extra = entry.value - gave;
+      if (extra == 0) continue;
+      await txn.rawUpdate('UPDATE store_inventory SET on_hand_milliunits = on_hand_milliunits + ?, '
+          'updated_at = ? WHERE store_id = ? AND product_id = ? AND deleted_at IS NULL',
+          [extra, now, store, product]);
+      await txn.insert('stock_movements', {
+        'id': 'void-size:$saleId:$store:$product', 'sale_id': saleId,
+        'kind': extra > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+        'store_id': store, 'product_id': product, 'quantity_milliunits': extra.abs(),
+        'unit_cost_mm': sizeCostQty[product] == null || sizeCostQty[product] == 0 ? null
+            : CostMath.scaleByRatio(sizeCosts[product]!, 1, sizeCostQty[product]!),
+        'occurred_at': now, 'created_at': now, 'created_by': actorId,
+      });
+    }
+    for (final product in changedProducts) {
+      final qty = sizeCostQty[product] ?? 0;
+      if (qty == 0) continue;
+      final (onHand, avg) = beforeSize[product]!;
+      final cost = CostMath.scaleByRatio(sizeCosts[product]!, 1, qty);
+      await txn.update('products', {'avg_cost_mm': CostMath.newAverage(onHand, avg, qty, cost)},
+          where: 'id = ?', whereArgs: [product]);
     }
   }
 

@@ -80,7 +80,8 @@ For big orders that are paid over time.
    customer's **⋮** (Faktur > city): new fakturs of that customer then have it,
    until it is turned off there.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
-   not taken can be sent to **ቀሪ እቃ**.
+   not taken can be sent to **ቀሪ እቃ**. Undo any goods already given before
+   removing the release.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
@@ -125,6 +126,8 @@ amounts can be given in parts until the list is complete.
 - Open an item to see its stock, its prices and everything that happened to it.
 - **⋮ > Stock operations:** Adjust, Transfer between stores, Stocktake (count).
 - **⋮ > Stores:** add, rename, and choose which stores can be sold from.
+  A store with goods still waiting cannot be deleted. Returning goods from an
+  old sale can bring its deleted store back.
 - **Inventory conflicts** (owner): two devices sold the same goods without
   internet. Count the item and type the number.
 

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/register.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -8,6 +9,21 @@ import 'package:sqflite/sqflite.dart';
 /// pays from the drawer (and shows in the register day, excluded from the
 /// debits) and voiding the payout gives the money back.
 void main() {
+  test('detects duplicate payouts only while both count', () {
+    final start = DateTime(2026, 12, 30);
+    WorkersPayEntry entry(String id, String kind, int amount, int minute, [String? source]) =>
+        WorkersPayEntry(id: id, kind: kind, amountMinorUnits: amount, sourceId: source,
+            createdBy: 'owner', createdAt: start.add(Duration(minutes: minute)));
+    final earned = entry('earn', 'PURCHASE', 10000, 0);
+    final first = entry('pay-a', 'PAYOUT', -10000, 1, 'a');
+    final second = entry('pay-b', 'PAYOUT', -10000, 2, 'b');
+    final pair = possibleWorkersDoublePayment([second, earned, first]);
+    expect((pair?.first.id, pair?.second.id), ('pay-a', 'pay-b'));
+    expect(possibleWorkersDoublePayment([earned, first, second,
+      entry('void', 'PAYOUT_VOID', 10000, 3, 'a')]), isNull);
+    expect(possibleWorkersDoublePayment([earned, first,
+      entry('edit', 'PURCHASE_EDIT', -10000, 2)]), isNull);
+  });
   late Database db;
   late SqfliteDirectPurchaseRepository purchases;
   late SqfliteBulkOrderRepository bulkOrders;

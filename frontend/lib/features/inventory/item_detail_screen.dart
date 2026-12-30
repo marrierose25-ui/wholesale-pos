@@ -445,14 +445,31 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       return;
     }
     final wasActive = _product.isActive;
+    var stockWarning = '';
+    if (wasActive) {
+      try {
+        final inventory = await widget.repository.getInventory();
+        final stocks = inventory.where((i) => i.product.id == _product.id)
+            .firstOrNull?.stocks ?? const <StoreStock>[];
+        stockWarning = stocks.where((s) => s.onHandMilliunits != 0)
+            .map((s) => '${s.storeName} ${_product.formatStockBreakdown(s.onHandMilliunits)}')
+            .join(', ');
+      } catch (e) {
+        if (mounted) await showResult(context, ok: false, title: 'Could not read stock', detail: friendlyError(e));
+        return;
+      }
+      if (!mounted) return;
+    }
     final ok = await confirmAction(
       context,
       title: wasActive ? 'Delete this item?' : 'Restore this item?',
-      message: wasActive
+      message: wasActive && stockWarning.isNotEmpty
+          ? '$stockWarning. Delete anyway?'
+          : wasActive
           ? '"${_product.name}" is hidden from inventory and sales. Sales '
                 'and stock history stay.'
           : '"${_product.name}" comes back to inventory and sales.',
-      confirmLabel: wasActive ? 'Delete item' : 'Restore item',
+      confirmLabel: wasActive ? (stockWarning.isEmpty ? 'Delete item' : 'Delete anyway') : 'Restore item',
       danger: wasActive,
     );
     if (!ok || !mounted) return;

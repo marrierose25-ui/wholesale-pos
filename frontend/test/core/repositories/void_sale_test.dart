@@ -109,6 +109,24 @@ void main() {
     },
   );
 
+  test('Voiding a sale reopens its deleted store', () async {
+    await seedSale('old-sale');
+    await db.update('store_inventory', {'on_hand_milliunits': 0},
+        where: 'store_id = ?', whereArgs: ['store-1']);
+    final inventory = SqfliteInventoryRepository(db);
+    final store = (await db.query('stores', where: 'id = ?', whereArgs: ['store-1'])).single;
+    await inventory.deleteStore('store-1');
+    await inventory.createStore(store['name'] as String);
+    await repository.voidSale('old-sale', 'owner-1', 'mistake');
+    final restored = (await db.query('stores', where: 'id = ?', whereArgs: ['store-1'])).single;
+    expect(restored['deleted_at'], isNull);
+    expect(restored['name'], '${store['name']} stor');
+    final stock = (await db.query('store_inventory', where: 'store_id = ? AND deleted_at IS NULL',
+        whereArgs: ['store-1'])).single;
+    expect(stock['on_hand_milliunits'], 1000);
+    expect(await db.query('audit_logs', where: "action = 'STORE_REOPENED'"), hasLength(1));
+  });
+
   test('Voiding the same sale twice is rejected', () async {
     await seedSale('sale-twice');
     await repository.voidSale('sale-twice', 'owner-1', 'mistake');

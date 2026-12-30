@@ -356,6 +356,18 @@ void main() {
     },
   );
 
+  test('release cannot be removed until all given goods are undone', () async {
+    await bulk.save(order: order(), userId: 'worker-1');
+    await bulk.release('bo-1', userId: 'owner-1');
+    await bulk.take(lineId: 'line-1', quantityMilliunits: 800, userId: 'taker-1');
+    await expectLater(bulk.unrelease('bo-1', userId: 'owner-1'),
+        throwsA(predicate((e) => '$e'.contains('1 item was already given'))));
+    expect((await fresh('bo-1')).isReleased, isTrue);
+    await bulk.untake(lineId: 'line-1', quantityMilliunits: 800, userId: 'owner-1');
+    await bulk.unrelease('bo-1', userId: 'owner-1');
+    expect((await fresh('bo-1')).isReleased, isFalse);
+  });
+
   test('untake moves no stock; cancel returns it at line cost', () async {
     await bulk.save(order: order(), userId: 'worker-1');
     await bulk.release('bo-1', userId: 'owner-1');

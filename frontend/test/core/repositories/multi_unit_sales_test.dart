@@ -88,6 +88,7 @@ void main() {
     required int billed,
     required int? factor,
     int price = 1200,
+    String? label,
   }) {
     final total = MoneyUtils.tryLineTotalMinorUnits(price, billed)!;
     return SaleItem(
@@ -97,7 +98,7 @@ void main() {
       stockStoreId: 'store-1',
       productNameSnapshot: productId,
       unitPriceSnapshotMinorUnits: price,
-      quantityText: '${billed / 1000}',
+      quantityText: '${billed / 1000}${label == null ? '' : ' $label'}',
       billingQuantityMilliunits: billed,
       unitFactorMilliunits: factor,
       lineDiscountMinorUnits: 0,
@@ -105,7 +106,7 @@ void main() {
     );
   }
 
-  Future<void> save(SaleItem item) async {
+  Future<void> save(SaleItem item, {bool collectLater = false}) async {
     await repository.saveSale(
       Sale(
         id: 'sale-1',
@@ -113,6 +114,8 @@ void main() {
         cashierId: 'user-1',
         deviceId: 'device-1',
         shiftId: 'shift-1',
+        collectLater: collectLater,
+        customerId: collectLater ? 'customer' : null,
         subtotalMinorUnits: item.lineTotalMinorUnits,
         discountMinorUnits: 0,
         totalMinorUnits: item.lineTotalMinorUnits,
@@ -491,6 +494,56 @@ void main() {
       where: 'product_id = ?',
       whereArgs: ['carton-prod'],
     )).single['on_hand_milliunits'] as int;
+
+    test('void uses the current carton size while preserving sale value', () async {
+      await db.update('store_inventory', {'on_hand_milliunits': 120000},
+          where: 'product_id = ?', whereArgs: ['carton-prod']);
+      await db.update('products', {'avg_cost_mm': 1000000},
+          where: 'id = ?', whereArgs: ['carton-prod']);
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+      final movements = await db.query('stock_movements', where: 'id LIKE ?', whereArgs: ['void-size:%']);
+      expect(movements.single['quantity_milliunits'], 20000);
+      expect(movements.single['kind'], 'ADJUSTMENT_OUT');
+      final product = (await db.query('products', where: 'id = ?', whereArgs: ['carton-prod'])).single;
+      expect(product['avg_cost_mm'], 1200000);
+    });
+
+    test('edit then void uses the current carton size once', () async {
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'));
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      await repository.editSale(const SaleEdit(saleId: 'sale-1', expectedRevision: 0, kind: 'ITEMS',
+        newLines: [SaleEditLine(productId: 'carton-prod', unitIndex: 0, quantityMilliunits: 7000,
+            unitPriceMinorUnits: 1200)], newPayments: SalePaymentSplit(cash: 8400, bank: 0, loan: 0)),
+        userId: 'user-1');
+      expect(await onHand(), before + 30000);
+      final item = (await db.query('sale_items')).single;
+      expect(item['unit_factor_milliunits'], 12000);
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+    });
+
+    test('cancel then void returns the current size without doubling stock', () async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('pos_customers', {'id': 'customer', 'name': 'Customer', 'created_at': now});
+      await save(line(id: 'i1', productId: 'carton-prod', billed: 10000,
+          factor: 12000, label: 'Carton'), collectLater: true);
+      await SqfliteProductRepository(db).update(await withPack('Piece', 10000), actorUserId: 'user-1');
+      final before = await onHand();
+      final pickups = SqflitePickupRepository(db);
+      await pickups.cancelRemainder(saleId: 'sale-1', cancelMilliunits: {'i1': 24000},
+          refundMethod: 'CASH', userId: 'user-1');
+      expect(await onHand(), before + 20000);
+      expect((await db.query('sale_pickups')).single['quantity_milliunits'], 24000);
+      await repository.voidSale('sale-1', 'user-1', 'mistake');
+      expect(await onHand(), before + 100000);
+    });
 
     test('12 to 24 Piece per Carton keeps 100 Carton and doubles pieces',
         () async {

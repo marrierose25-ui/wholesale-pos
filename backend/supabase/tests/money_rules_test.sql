@@ -376,7 +376,8 @@ BEGIN
   v_cashiers := public.pos_cashier_performance(tenant, NULL, NULL);
   IF NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(v_cashiers) c
-     WHERE (c->>'total_revenue')::bigint = 16000)
+     WHERE c->>'cashier_id' = 'd6-owner'
+       AND (c->>'total_revenue')::bigint = 32000)
   THEN RAISE EXCEPTION 'D6 cashier performance wrong: %', v_cashiers; END IF;
 
   -- Loan sale waiting row carries loan 20,000, 16,000 left after 4,000 off.

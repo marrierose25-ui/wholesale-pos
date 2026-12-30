@@ -324,3 +324,89 @@ Deno.test("list_faktur_refunds groups a faktur refund by group_id", async () => 
     "faktur-old:bp3",
   ]);
 });
+
+Deno.test("faktur refund history pages and combines cash and bank parts", async () => {
+  const at = "2026-12-30T10:00:00Z";
+  const cancels = Array.from({ length: 1001 }, (_, i) => ({
+    id: `c${i}`,
+    customer_id: CID,
+    order_id: "o",
+    line_id: "l1",
+    group_id: `g${i}`,
+    quantity_milliunits: 1000,
+    was_pickup: 1,
+    refund_method: "CASH",
+    created_by: "u",
+    created_at: at,
+  }));
+  cancels.push({ ...cancels[0], id: "extra", line_id: "l2" });
+  const payments = [
+    {
+      customer_id: CID,
+      order_id: "o",
+      kind: "REFUND",
+      group_id: "g0",
+      method: "CASH",
+      amount_minor_units: 200,
+    },
+    {
+      customer_id: CID,
+      order_id: "o",
+      kind: "REFUND",
+      group_id: "g0",
+      method: "CASH",
+      amount_minor_units: 300,
+    },
+    {
+      customer_id: CID,
+      order_id: "o",
+      kind: "REFUND",
+      group_id: "g1",
+      method: "BANK",
+      bank_name: "A",
+      amount_minor_units: 200,
+    },
+    {
+      customer_id: CID,
+      order_id: "o",
+      kind: "REFUND",
+      group_id: "g1",
+      method: "BANK",
+      bank_name: "B",
+      amount_minor_units: 300,
+    },
+  ];
+  const db = dbWith({
+    bulk_order_cancels: cancels,
+    bulk_order_payments: payments,
+    bulk_orders: [{
+      id: "o",
+      customer_id: CID,
+      pos_customer_id: "c",
+      order_no: 1,
+    }],
+    bulk_order_lines: ["l1", "l2"].map((id) => ({
+      id,
+      customer_id: CID,
+      product_name_snapshot: id,
+    })),
+    pos_customers: [{ id: "c", customer_id: CID, name: "Customer" }],
+    pos_users: [{ id: "u", customer_id: CID, username: "User" }],
+  });
+  db.projectColumns = true;
+  const response = await listFakturRefunds(
+    db,
+    { customerId: CID, userId: "u" } as any,
+    { from: "2026-12-29T00:00:00Z", to: "2026-12-31T00:00:00Z" },
+  );
+  const rows = (await response.json()).refunds;
+  assertEquals(rows.length, 1001);
+  const cash = rows.find((r: any) => r.id === "faktur:g0");
+  assertEquals(cash.lines.length, 2);
+  assertEquals(cash.parts, [{
+    method: "CASH",
+    bank_name: null,
+    amount_minor_units: 500,
+  }]);
+  assertEquals(rows.find((r: any) => r.id === "faktur:g1").parts.length, 2);
+});

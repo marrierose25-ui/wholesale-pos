@@ -10,6 +10,8 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'sqflite_sale_repository.dart';
 import 'stock_posting.dart';
+import 'reopen_stores.dart';
+import 'sale_stock_quantity.dart';
 import 'sqflite_shift_repository.dart';
 
 /// SQLite implementation of the collect-later ledger.
@@ -884,6 +886,7 @@ class SqflitePickupRepository implements PickupRepository {
     );
     if (saleRows.isEmpty) throw Exception('Waiting sale not found.');
     final sale = saleRows.first;
+    await reopenStoresOfSale(txn, saleId, userId);
     final items = await txn.query(
       'sale_items',
       where: 'sale_id = ?',
@@ -1098,18 +1101,23 @@ class SqflitePickupRepository implements PickupRepository {
       final storeId = storeByItem[itemId];
       if (storeId == null) continue;
       final productId = item['product_id'] as String;
+      final storedFactor = (item['unit_factor_milliunits'] as num?)?.toInt() ?? 1000;
+      final currentFactor = await currentSaleUnitFactor(txn, item);
+      final stockQty = CostMath.stockQty(qty, storedFactor, currentFactor);
+      if (stockQty <= 0) continue;
+      final cost = (item['unit_cost_mm'] as num?)?.toInt();
       final stock = await _posting.stockRow(txn, storeId, productId);
       await _posting.applyBalanceDelta(
         txn,
         stock: stock,
-        deltaMilliunits: qty,
+        deltaMilliunits: stockQty,
         kind: 'ADJUSTMENT_IN',
-        quantityMilliunits: qty,
+        quantityMilliunits: stockQty,
         operationId: operationId,
         seq: ++seq,
         userId: userId,
         occurredAt: now,
-        inboundUnitCostMm: (item['unit_cost_mm'] as num?)?.toInt(),
+        inboundUnitCostMm: cost == null ? null : CostMath.scaleByRatio(cost, storedFactor, currentFactor),
       );
     }
 

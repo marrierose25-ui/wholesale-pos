@@ -283,4 +283,35 @@ void main() {
     expect(performance.single['total_sales'], 2);
     expect(performance.single['total_revenue'], 80000);
   });
+
+  test('Cashier totals include checked fakturs and subtract refunds', () async {
+    final now = DateTime.now();
+    final stamp = now.toIso8601String();
+    await seedSale(id: 'loan', totalMinorUnits: 50000, createdAt: now,
+        paymentMethod: 'LOAN', customerId: 'cust-1');
+    await seedSale(id: 'cash', totalMinorUnits: 30000, createdAt: now);
+    await seedSale(id: 'mixed', totalMinorUnits: 40000, createdAt: now);
+    await db.insert('sale_pickups', {
+      'id': 'refund', 'sale_id': 'mixed', 'sale_item_id': 'item-mixed',
+      'kind': 'CANCEL', 'quantity_milliunits': 250,
+      'refund_minor_units': 10000, 'created_by': 'cashier-1', 'created_at': stamp,
+    });
+    await seedSale(id: 'void', totalMinorUnits: 20000, createdAt: now);
+    await db.update('sales', {'status': 'VOIDED'}, where: 'id = ?', whereArgs: ['void']);
+    await db.insert('bulk_orders', {
+      'id': 'faktur', 'customer_id': 'cust-1', 'store_id': 'store-1',
+      'created_by': 'cashier-1', 'created_at': stamp, 'updated_at': stamp,
+      'checked_at': stamp,
+    });
+    await db.insert('bulk_order_lines', {
+      'id': 'faktur-line', 'order_id': 'faktur', 'line_no': 1,
+      'product_id': 'prod-1', 'product_name_snapshot': 'Sugar',
+      'unit_factor_milliunits': 1000, 'quantity_milliunits': 1000,
+      'list_price_minor_units': 100000, 'unit_price_minor_units': 100000,
+      'created_at': stamp, 'updated_at': stamp,
+    });
+    final rows = await repository.getCashierPerformance();
+    expect(rows.single['total_sales'], 4);
+    expect(rows.single['total_revenue'], 210000);
+  });
 }
