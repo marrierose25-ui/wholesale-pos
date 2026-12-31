@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
@@ -361,6 +363,302 @@ void main() {
   },
       skip: info == null ? 'needs two_devices/run.sh' : false,
       timeout: const Timeout(Duration(minutes: 2)));
+
+  test('asking: every answer to each of the five, against the server', () async {
+    final shop = jsonDecode(File(info!).readAsStringSync()) as Map;
+    final url = shop['url'] as String;
+    expect(Uri.parse(url).host, '127.0.0.1', reason: 'local server only');
+    final a = await LocalDevice.open(url, shop['devices'][0] as Map);
+    final b = await LocalDevice.open(url, shop['devices'][1] as Map);
+    await a.sync();
+    await b.sync();
+    b.grants.currentUserId = 'seller-1';
+    SyncOutbox.signedInUserId = 'owner-1';
+
+    final api = CloudApiClient(
+      url: '$url/pos-api',
+      activationCode: shop['code'] as String,
+      deviceId: 'Browser',
+    );
+    api.token = (await api.call('login', {
+      'activation_code': shop['code'],
+      'username': 'owner',
+      'password': shop['password'],
+    }))['token'] as String;
+
+    final main =
+        (await a.db.query('stores', where: "name = 'Main'")).single['id']
+            as String;
+    final at = DateTime.now();
+    await SqfliteInventoryRepository(a.db).createProductWithStock(
+      product: Product(
+        id: 'asked-item',
+        name: 'asked-item',
+        code: 'ASKED',
+        unit: 'kuntal',
+        category: 'Food',
+        sellingPriceMinorUnits: 120000,
+        boughtPriceMinorUnits: 60000,
+        createdAt: at,
+        updatedAt: at,
+      ),
+      storeId: main,
+      onHandMilliunits: 100000,
+      reorderMilliunits: 0,
+    );
+    await SqfliteCreditRepository(a.db).saveCustomer(
+      PosCustomer(id: 'asked', name: 'Asked', createdAt: at, updatedAt: at),
+    );
+    final bought = await SqfliteDirectPurchaseRepository(a.db).createPurchase(
+      storeId: main,
+      paymentMethod: 'CASH',
+      userId: 'owner-1',
+      lines: const [
+        DirectPurchaseLineInput(
+          productId: 'asked-item',
+          quantityMilliunits: 10000,
+          unitCostMinorUnits: 60000,
+        ),
+      ],
+    );
+    final users = SqfliteUserRepository(a.db);
+    final start = (await users.getById('seller-1'))!.permissions;
+    await users.setUserPermissions('seller-1', {
+      ...start,
+      'history',
+      'pickups',
+      'inventory',
+      'purchased',
+      'sale_lower:ask',
+      'sale_return:ask',
+      'pickup_refund:ask',
+      'stock_lower:ask',
+      'purchase_lower:ask',
+      'rights:2',
+    }.toList());
+    await a.sync();
+    await b.sync();
+    SyncOutbox.signedInUserId = 'seller-1';
+    await _askedSale(b.db, 'asked-sale', main);
+    await _askedSale(b.db, 'asked-pickup', main, takeNow: 0);
+    await b.sync();
+    await a.sync();
+
+    Future<(int, int)> counted() async {
+      SyncOutbox.signedInUserId = 'owner-1';
+      final stock = await a.db.rawQuery(
+        'SELECT on_hand_milliunits AS n FROM store_inventory '
+        "WHERE product_id = 'asked-item' AND store_id = ?",
+        [main],
+      );
+      return (stock.single['n'] as int, (await _numbers(a.db))['drawer'] as int);
+    }
+
+    final asker = SqfliteActionRequestRepository(b.db);
+    Future<String> ask(
+      String action,
+      String target,
+      Map<String, Object?> wanted,
+    ) async {
+      SyncOutbox.signedInUserId = 'seller-1';
+      final before = await counted();
+      SyncOutbox.signedInUserId = 'seller-1';
+      final known = {for (final r in await asker.list('seller-1')) r.id};
+      await asker.ask(
+        action: action,
+        targetId: target,
+        wanted: wanted,
+        line: action,
+        userId: 'seller-1',
+      );
+      final id = (await asker.list('seller-1'))
+          .singleWhere((r) => !known.contains(r.id))
+          .id;
+      // Asked offline, sent twice: one request, and nothing has changed.
+      await b.sync();
+      await _sendAgain(b, SyncEntities.actionRequest, id);
+      await a.sync();
+      expect(await counted(), before, reason: 'asking $action');
+      expect(
+        await a.db.query(
+          'action_requests',
+          where: "target_id = ? AND action = ? AND status = 'PENDING'",
+          whereArgs: [target, action],
+        ),
+        hasLength(1),
+        reason: action,
+      );
+      return id;
+    }
+
+    Future<void> status(String id, String expected, String? by) async {
+      await a.sync();
+      await b.sync();
+      for (final db in [a.db, b.db]) {
+        final r = (await db.query(
+          'action_requests',
+          where: 'id = ?',
+          whereArgs: [id],
+        )).single;
+        expect((r['status'], r['decided_by']), (expected, by));
+      }
+    }
+
+    /// Refused, taken back and asked again; then two yeses change it once.
+    Future<void> everyAnswer(
+      String action,
+      String target,
+      Map<String, Object?> wanted, {
+      required int stock,
+      required int drawer,
+    }) async {
+      final before = await counted();
+      var id = await ask(action, target, wanted);
+      await api.call('decide_request', {'id': id, 'yes': false, 'note': 'no'});
+      await status(id, 'REJECTED', 'owner-1');
+      expect(await counted(), before, reason: '$action refused');
+
+      id = await ask(action, target, wanted);
+      SyncOutbox.signedInUserId = 'seller-1';
+      await asker.takeBack(id, 'seller-1');
+      await b.sync();
+      await status(id, 'TAKEN_BACK', null);
+      expect(await counted(), before, reason: '$action taken back');
+
+      id = await ask(action, target, wanted);
+      await api.call('decide_request', {'id': id, 'yes': true});
+      await api.call('decide_request', {'id': id, 'yes': true});
+      await status(id, 'APPROVED', 'owner-1');
+      expect(
+        await counted(),
+        (before.$1 + stock, before.$2 + drawer),
+        reason: action,
+      );
+    }
+
+    Map<String, Object?> lower(String sale, String kind, int rev, int qty) =>
+        SaleEdit(
+          saleId: sale,
+          expectedRevision: rev,
+          kind: kind,
+          newLines: [
+            SaleEditLine(
+              productId: 'asked-item',
+              unitIndex: 0,
+              quantityMilliunits: qty * 1000,
+              unitPriceMinorUnits: 120000,
+            ),
+          ],
+          newPayments: SalePaymentSplit(cash: qty * 120000, bank: 0, loan: 0),
+        ).toApiBody();
+
+    await everyAnswer(
+      'sale_lower',
+      'asked-sale',
+      lower('asked-sale', 'ITEMS', 0, 8),
+      stock: 2000,
+      drawer: -240000,
+    );
+    await everyAnswer(
+      'sale_return',
+      'asked-sale',
+      lower('asked-sale', 'RETURN', 1, 5),
+      stock: 3000,
+      drawer: -360000,
+    );
+    await everyAnswer(
+      'pickup_refund',
+      'asked-pickup',
+      cancelRemainderBody(
+        saleId: 'asked-pickup',
+        cancelMilliunits: {'item-asked-pickup': 5000},
+        refundMethod: 'CASH',
+      ),
+      stock: 5000,
+      drawer: -600000,
+    );
+    await everyAnswer(
+      'stock_lower',
+      'asked-item',
+      stockAdjustBody(
+        storeId: main,
+        productId: 'asked-item',
+        deltaMilliunits: -4000,
+        reason: 'counted',
+      ),
+      stock: -4000,
+      drawer: 0,
+    );
+    await everyAnswer(
+      'purchase_lower',
+      bought.id,
+      purchaseEditBody(
+        purchaseId: bought.id,
+        storeId: main,
+        expectedEditCount: 0,
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'asked-item',
+            quantityMilliunits: 8000,
+            unitCostMinorUnits: 60000,
+          ),
+        ],
+      ),
+      stock: -2000,
+      drawer: 0,
+    );
+
+    // The Register holds only 1,000: the yes is refused, the request stays.
+    SyncOutbox.signedInUserId = 'seller-1';
+    await _askedSale(b.db, 'asked-low', main);
+    await b.sync();
+    await a.sync();
+    final id = await ask('sale_lower', 'asked-low', lower('asked-low', 'ITEMS', 0, 8));
+    SyncOutbox.signedInUserId = 'owner-1';
+    final shifts = SqfliteShiftRepository(a.db);
+    await shifts.addCashMovement(
+      (await shifts.ensureActiveShift('owner-1')).id,
+      'WITHDRAWAL',
+      (await counted()).$2 - 100000,
+      'to the safe',
+      userId: 'owner-1',
+    );
+    await a.sync();
+    final before = await counted();
+    expect(before.$2, 100000);
+    await expectLater(
+      api.call('decide_request', {'id': id, 'yes': true}),
+      throwsA(predicate((e) => '$e'.contains('Not enough cash'))),
+    );
+    await status(id, 'PENDING', null);
+    expect(await counted(), before);
+
+    // As it was, for whatever runs after.
+    SyncOutbox.signedInUserId = 'owner-1';
+    await shifts.addCashMovement(
+      (await shifts.ensureActiveShift('owner-1')).id,
+      'DEPOSIT',
+      1000000,
+      'back from the safe',
+      userId: 'owner-1',
+    );
+    await users.setUserPermissions('seller-1', [
+      ...start,
+      for (final k in const [
+        'history',
+        'sale_lower',
+        'sale_return',
+        'pickup_refund',
+        'stock_lower',
+        'purchase_lower',
+      ])
+        if (!start.any((p) => p.startsWith('$k:'))) '$k:no',
+    ]);
+    await a.sync();
+    SyncOutbox.signedInUserId = null;
+  },
+      skip: info == null ? 'needs two_devices/run.sh' : false,
+      timeout: const Timeout(Duration(minutes: 3)));
 }
 
 /// The device sends what it already sent once more.
@@ -481,6 +779,56 @@ Future<void> _sell(
           saleId: id,
           method: 'CASH',
           amountMinorUnits: money,
+          createdAt: DateTime.now(),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Ten of the asked item at 1,200, paid in cash by the seller.
+Future<void> _askedSale(
+  Database db,
+  String id,
+  String store, {
+  int takeNow = 10000,
+}) async {
+  await SqfliteSaleRepository(db).saveSale(
+    Sale(
+      id: id,
+      receiptNumber: 'REC-$id',
+      cashierId: 'seller-1',
+      deviceId: 'device-1',
+      shiftId: (await SqfliteShiftRepository(db).ensureActiveShift('seller-1'))
+          .id,
+      customerId: 'asked',
+      collectLater: takeNow == 0,
+      subtotalMinorUnits: 1200000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 1200000,
+      amountPaidMinorUnits: 1200000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.now(),
+      items: [
+        SaleItem(
+          id: 'item-$id',
+          saleId: id,
+          productId: 'asked-item',
+          stockStoreId: store,
+          productNameSnapshot: 'asked-item',
+          unitPriceSnapshotMinorUnits: 120000,
+          quantityText: '10',
+          billingQuantityMilliunits: 10000,
+          lineTotalMinorUnits: 1200000,
+          takeNowBillingMilliunits: takeNow,
+        ),
+      ],
+      payments: [
+        SalePayment(
+          id: 'pay-$id',
+          saleId: id,
+          method: 'CASH',
+          amountMinorUnits: 1200000,
           createdAt: DateTime.now(),
         ),
       ],
