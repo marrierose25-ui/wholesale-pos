@@ -30,6 +30,9 @@ class PicklistDetailScreen extends StatefulWidget {
   /// Delete entries and the list itself (warehouse tick or owner).
   final bool canEdit;
 
+  /// Null: the same as [canEdit].
+  final bool? canDeleteList;
+
   /// Give quantities (fill tick, warehouse tick or owner).
   final bool canTake;
 
@@ -52,6 +55,7 @@ class PicklistDetailScreen extends StatefulWidget {
     required this.picklist,
     this.userId,
     this.canEdit = true,
+    this.canDeleteList,
     this.canTake = true,
     this.canUndoGive = false,
     this.onTakeOffSale,
@@ -303,7 +307,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
 
   /// Soft-deletes the whole list (owner / warehouse tick, as today).
   Future<void> _deleteList() async {
-    if (_readOnly || !widget.canEdit) return;
+    if (_readOnly || !(widget.canDeleteList ?? widget.canEdit)) return;
     if (await _tookOffSale(wholeList: true)) return;
     if (!mounted) return;
     final ok = await confirmAction(
@@ -393,7 +397,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                   ),
                 ),
               ),
-              if (!_readOnly && widget.canEdit)
+              if (!_readOnly && (widget.canDeleteList ?? widget.canEdit))
                 MoreMenuItem(
                   label: 'Delete list',
                   danger: true,

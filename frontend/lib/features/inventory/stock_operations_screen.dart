@@ -40,10 +40,24 @@ class StockOperationsScreen extends StatefulWidget {
 
 enum _Tab { adjust, transfer, stocktake, history }
 
-const _kTabOrder = [_Tab.transfer, _Tab.adjust, _Tab.stocktake, _Tab.history];
+const _tabNames = {
+  _Tab.transfer: 'Transfer',
+  _Tab.adjust: 'Adjust',
+  _Tab.stocktake: 'Stocktake',
+  _Tab.history: 'History',
+};
 
 class _StockOperationsScreenState extends State<StockOperationsScreen> {
-  _Tab _tab = _Tab.transfer;
+  bool _may(String action) =>
+      widget.currentUser.mayDo(action) || widget.currentUser.mayAsk(action);
+
+  late final List<_Tab> _tabs = [
+    if (_may('stock_move')) _Tab.transfer,
+    if (_may('stock_raise') || _may('stock_lower')) _Tab.adjust,
+    if (_may('stocktake')) _Tab.stocktake,
+    _Tab.history,
+  ];
+  late _Tab _tab = _tabs.first;
   final _historyKey = GlobalKey<_HistoryTabState>();
   late Future<_OpsData> _future;
   bool _busy = false;
@@ -147,14 +161,9 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
             AppPillBar(
               key: const ValueKey('stock_ops_tabs'),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              items: const [
-                AppPillItem('Transfer'),
-                AppPillItem('Adjust'),
-                AppPillItem('Stocktake'),
-                AppPillItem('History'),
-              ],
-              selectedIndex: _kTabOrder.indexOf(_tab),
-              onSelect: (i) => setState(() => _tab = _kTabOrder[i]),
+              items: [for (final t in _tabs) AppPillItem(_tabNames[t]!)],
+              selectedIndex: _tabs.indexOf(_tab),
+              onSelect: (i) => setState(() => _tab = _tabs[i]),
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -180,6 +189,9 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                   return switch (_tab) {
                     _Tab.adjust => _AdjustTab(
                       data: data,
+                      canRaise: _may('stock_raise'),
+                      canLower: _may('stock_lower'),
+                      asksToLower: widget.currentUser.mayAsk('stock_lower'),
                       busy: _busy,
                       storeName: (id) => _storeName(data, id),
                       productName: (id) => _productName(data, id),
@@ -396,7 +408,14 @@ class _AdjustTab extends StatefulWidget {
   )
   onSubmit;
 
+  final bool canRaise;
+  final bool canLower;
+  final bool asksToLower;
+
   const _AdjustTab({
+    required this.canRaise,
+    required this.canLower,
+    required this.asksToLower,
     required this.data,
     required this.busy,
     required this.storeName,
@@ -412,7 +431,7 @@ class _AdjustTab extends StatefulWidget {
 class _AdjustTabState extends State<_AdjustTab> {
   String? _storeId;
   String? _productId;
-  bool _increase = true;
+  late bool _increase = widget.canRaise;
   int? _unitIndex;
   final _qty = TextEditingController();
   final _reason = TextEditingController();
@@ -569,17 +588,24 @@ class _AdjustTabState extends State<_AdjustTab> {
               const KitLabel('Direction'),
               Row(
                 children: [
-                  Expanded(
-                    child: _directionChip(true, 'Increase', CupertinoIcons.add),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _directionChip(
-                      false,
-                      'Decrease',
-                      CupertinoIcons.minus,
+                  if (widget.canRaise)
+                    Expanded(
+                      child: _directionChip(
+                        true,
+                        'Increase',
+                        CupertinoIcons.add,
+                      ),
                     ),
-                  ),
+                  if (widget.canRaise && widget.canLower)
+                    const SizedBox(width: 10),
+                  if (widget.canLower)
+                    Expanded(
+                      child: _directionChip(
+                        false,
+                        widget.asksToLower ? 'Ask to decrease' : 'Decrease',
+                        CupertinoIcons.minus,
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 14),

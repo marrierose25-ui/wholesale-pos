@@ -393,7 +393,7 @@ Future<bool> showVoidMovementDialog(
   required User currentUser,
 }) async {
   final reason = TextEditingController();
-  final owner = currentUser.role == 'OWNER';
+  final owner = currentUser.mayDo('cash_void');
   final kind = movementKind(movement).toLowerCase();
   final saved = await showDialog<bool>(
     context: context,
@@ -584,7 +584,10 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
       title: movementKind(m),
       chips: [status],
       moreItems: [
-        if (!m.isVoidApproved && !m.isVoidPending)
+        if (!m.isVoidApproved &&
+            !m.isVoidPending &&
+            (widget.currentUser.mayDo('cash_void') ||
+                widget.currentUser.mayAsk('cash_void')))
           MoreMenuItem(
             label: 'Void ${movementKind(m).toLowerCase()}',
             danger: true,
@@ -1076,7 +1079,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
         if (!widget.isOwner) ...[
           const SizedBox(height: 12),
           Text(
-            'Only the owner can pay workers.',
+            'You may not pay workers.',
             key: const Key('workers_pay_owner_only'),
             style: TextStyle(
               color: AppDesign.textMuted,

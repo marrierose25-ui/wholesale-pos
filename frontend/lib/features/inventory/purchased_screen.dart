@@ -77,7 +77,7 @@ class PurchasedScreenState extends State<PurchasedScreen>
 
   /// The tick opens the list; buying needs Inventory on every device.
   bool get _canPurchase =>
-      widget.currentUser.can('inventory') &&
+      widget.currentUser.mayDo('purchase_add') &&
       widget.directPurchaseRepository != null &&
       widget.inventoryRepository != null &&
       widget.productRepository != null;
@@ -409,10 +409,10 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
       below: open &&
               widget.repository != null &&
               user != null &&
-              (user.role == 'OWNER' || user.can('inventory'))
+              (user.mayDo('purchase_void') || user.mayAsk('purchase_void'))
           ? BusyButton(
               key: const Key('purchase_void'),
-              label: user.role == 'OWNER' ? 'Void purchase' : 'Ask to void',
+              label: user.mayDo('purchase_void') ? 'Void purchase' : 'Ask to void',
               style: BusyButtonStyle.outline,
               onPressed: _void,
             )
@@ -426,7 +426,11 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
       moreItems: [
         if (open &&
             widget.repository != null &&
-            widget.onEditPurchase != null)
+            widget.onEditPurchase != null &&
+            (user == null ||
+                user.mayDo('purchase_edit') ||
+                user.mayDo('purchase_lower') ||
+                user.mayAsk('purchase_lower')))
           MoreMenuItem(
             label: 'Edit purchase',
             onTap: () => _openEditor(context),

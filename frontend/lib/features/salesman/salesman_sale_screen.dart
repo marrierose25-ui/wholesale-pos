@@ -39,7 +39,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
   late SalesmanBook _book = widget.book;
 
   String get _user => widget.currentUser.id;
-  bool get _owner => widget.currentUser.role == 'OWNER';
+  bool _may(String action) => widget.currentUser.mayDo(action);
   SalesmanSale get _sale => _book.sale(widget.saleId);
 
   Future<void> _reload() async {
@@ -192,7 +192,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
   Future<void> _pay() => _after(
     showSalesmanPayDialog(
       context,
-      owner: _owner,
+      owner: _may('salesman_paid'),
       repository: widget.repository,
       sale: _sale,
       userId: _user,
@@ -226,8 +226,9 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
     final phone = MediaQuery.sizeOf(context).width < 600;
     final sale = _sale;
     final chips = salesmanSaleChips(sale);
-    final edit = _owner && sale.canEdit;
-    final ret = _owner && sale.returnableMilliunits > 0;
+    final edit = _may('salesman_edit') && sale.canEdit;
+    final cancel = _may('salesman_cancel') && sale.canEdit;
+    final ret = _may('salesman_undo') && sale.returnableMilliunits > 0;
     final next = [
       if (sale.canRelease)
         BusyButton(
@@ -235,7 +236,9 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
           style: BusyButtonStyle.blue,
           onPressed: _release,
         ),
-      if (sale.canPay)
+      if (sale.canPay &&
+          (_may('salesman_paid') ||
+              widget.currentUser.mayAsk('salesman_paid')))
         BusyButton(
           label: 'Mark as paid',
           style: BusyButtonStyle.outline,
@@ -255,9 +258,11 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
               if (phone && edit) MoreMenuItem(label: 'Edit', onTap: _edit),
               if (ret)
                 MoreMenuItem(label: 'Return', onTap: _return),
-              if (ret && sale.returns.isEmpty)
+              if (_may('give_undo') &&
+                  sale.returnableMilliunits > 0 &&
+                  sale.returns.isEmpty)
                 MoreMenuItem(label: 'Undo give', onTap: _undoGive),
-              if (phone && edit)
+              if (phone && cancel)
                 MoreMenuItem(
                   label: 'Cancel sale',
                   danger: true,
@@ -315,7 +320,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                 style: BusyButtonStyle.outline,
                 onPressed: _edit,
               ),
-            if (edit)
+            if (cancel)
               BusyButton(
                 label: 'Cancel sale',
                 style: BusyButtonStyle.outline,
@@ -349,7 +354,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
           ' · ${formatAddisDateTime(p.createdAt)}',
           style: AppDesign.body(color: AppDesign.textMuted, fontSize: 12.5),
         ),
-        if (_owner) ...[
+        if (_may('approve_requests')) ...[
           const SizedBox(height: 10),
           Row(
             children: [
@@ -402,7 +407,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
                     const StatusChip('Undone', tone: StatusTone.red)
                   else if (p.isWaiting)
                     const StatusChip('Waiting', tone: StatusTone.amber)
-                  else if (_owner && p.counts && !sale.isCancelled)
+                  else if (_may('salesman_undo') && p.counts && !sale.isCancelled)
                     BusyButton(
                       label: 'Undo',
                       style: BusyButtonStyle.outline,

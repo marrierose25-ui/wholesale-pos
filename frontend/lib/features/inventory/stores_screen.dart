@@ -15,6 +15,7 @@ import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 class StoresScreen extends StatefulWidget {
   final InventoryRepository repository;
   final bool canManagePosDeduction;
+  final bool canEditStores;
   final String currentUserId;
 
   /// Fired after a local write so the shell can nudge the sync engine.
@@ -24,6 +25,7 @@ class StoresScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.canManagePosDeduction = false,
+    this.canEditStores = true,
     this.currentUserId = '',
     this.onDataChanged,
   });
@@ -240,11 +242,13 @@ class StoresScreenState extends State<StoresScreen> {
         title: 'Stores',
         backTooltip: 'Back to Inventory',
         actions: [
-          if (!isPhone(context)) mainButton,
+          if (!isPhone(context) && widget.canEditStores) mainButton,
           RefreshButton(onRefresh: refresh),
         ],
       ),
-      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
+      bottomNavigationBar: widget.canEditStores
+          ? PhoneActionBar.of(context, [mainButton])
+          : null,
       body: SafeArea(
         child: FutureBuilder<_StoresData>(
           future: _future,
@@ -290,7 +294,8 @@ class StoresScreenState extends State<StoresScreen> {
                           child: _storeCard(data, store),
                         ),
                       if (width >= 600)
-                        SizedBox(width: cardWidth, child: _newStoreCard()),
+                        if (widget.canEditStores)
+                          SizedBox(width: cardWidth, child: _newStoreCard()),
                     ],
                   ),
                 );
@@ -392,10 +397,11 @@ class StoresScreenState extends State<StoresScreen> {
           ),
           MoreMenu(
             items: [
-              MoreMenuItem(
-                label: 'Rename',
-                onTap: () => _renameStore(store),
-              ),
+              if (widget.canEditStores)
+                MoreMenuItem(
+                  label: 'Rename',
+                  onTap: () => _renameStore(store),
+                ),
               if (widget.canManagePosDeduction) ...[
                 MoreMenuItem(
                   label: store.posDirectDeduction
@@ -412,14 +418,15 @@ class StoresScreenState extends State<StoresScreen> {
                     onTap: () => _setAutoPicklist(store, !store.autoPicklist),
                   ),
               ],
-              MoreMenuItem(
-                label: deletable
-                    ? 'Delete store'
-                    : 'Delete store (remove stock first)',
-                danger: true,
-                enabled: deletable,
-                onTap: () => _deleteStore(store),
-              ),
+              if (widget.canEditStores)
+                MoreMenuItem(
+                  label: deletable
+                      ? 'Delete store'
+                      : 'Delete store (remove stock first)',
+                  danger: true,
+                  enabled: deletable,
+                  onTap: () => _deleteStore(store),
+                ),
             ],
           ),
         ],

@@ -133,6 +133,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   String? _loadError;
 
   bool get _isOwner => widget.currentUser.role == 'OWNER';
+  bool _may(String action) => widget.currentUser.mayDo(action);
   bool get _canEnter => _isOwner || widget.currentUser.can('bulk_orders');
 
   bool get _anythingTaken {
@@ -149,7 +150,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final o = _order;
     if (o == null) return _canEnter;
     if (!o.isOpen || o.archivedAt != null) return false;
-    if (o.isReleased) return _isOwner;
+    if (o.isReleased) return _may('faktur_edit_released');
     return _canEnter;
   }
 
@@ -486,7 +487,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final isNew = _order == null;
     // Prices are fixed on create; the below-cost confirm only applies
     // when the owner changes a price on an existing faktur.
-    if (!isNew && _isOwner && refund == null) {
+    if (!isNew && _may('faktur_price') && refund == null) {
       final belowCost = <String>[];
       for (final e in _lines) {
         final product = e.product;
@@ -1032,7 +1033,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             label: 'Save as PDF',
             onTap: () => savePdfDocument(context, build, fileName),
           ),
-          if (_isOwner && order.archivedAt == null && order.isOpen)
+          if (_may('faktur_rest_moved') &&
+              order.archivedAt == null &&
+              order.isOpen)
             MoreMenuItem(label: order.restMovedAt == null ? 'Rest moved to a new faktur' : 'Undo rest moved', onTap: () async {
               final moved = order.restMovedAt == null;
               final ok = await confirmAction(context, title: 'Rest moved', message: moved
@@ -1040,14 +1043,14 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 : 'Undo rest moved?', confirmLabel: 'Confirm');
               if (ok && mounted) await _step(() => widget.repository.setRestMoved(order.id, moved, userId: widget.currentUser.id), success: 'Updated', fail: 'Not updated');
             }),
-          if (_isOwner &&
+          if (_may('faktur_unrelease') &&
               order.isOpen &&
               order.isReleased &&
               order.lines.every(
                 (l) => l.isDeleted || BulkOrderMath.taken(l, order.takes) == 0,
               ))
             MoreMenuItem(label: 'Remove release', onTap: _unrelease),
-          if (_isOwner && order.isOpen && !_anythingTaken)
+          if (_may('faktur_cancel') && order.isOpen && !_anythingTaken)
             MoreMenuItem(
               label: 'Cancel faktur',
               danger: true,
@@ -1588,20 +1591,26 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (order != null && original != null) {
       final untaken = BulkOrderMath.untaken(original, order.takes);
       final items = <MoreMenuItem>[
-        if (_isOwner && order.isOpen && order.archivedAt == null)
+        if (_may('faktur_price') && order.isOpen && order.archivedAt == null)
           MoreMenuItem(
             label: 'Change price',
             onTap: () => _changePrice(original),
           ),
-        if (_isOwner &&
+        if (_may('give_undo') &&
             order.isOpen &&
             order.archivedAt == null &&
             BulkOrderMath.taken(original, order.takes) > 0)
           MoreMenuItem(label: 'Undo give', onTap: () => _undoGive(original)),
         if (order.isOpen && untaken > 0 &&
-            ((_isOwner && order.archivedAt == null) ||
+            ((_may('faktur_cancel') && order.archivedAt == null) ||
              (BulkOrderMath.isLeftForPickup(original, order.takes) &&
-              (_isOwner || widget.currentUser.can('bulk_orders') || widget.currentUser.can('pickups')))))
+              (_may('pickup_refund') ||
+                  widget.currentUser.mayAsk('pickup_refund') ||
+                  // as the server: a Faktur page without its own entry
+                  (widget.currentUser.can('bulk_orders') &&
+                      !widget.currentUser.permissions.any(
+                        (p) => p.startsWith('pickup_refund:'),
+                      ))))))
           MoreMenuItem(
             label: 'Cancel untaken…',
             danger: true,
@@ -1829,7 +1838,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                         formatMoney(p.amountMinorUnits),
                       ),
                     ),
-                    if (_isOwner &&
+                    if (_may('faktur_undo_paid') &&
                         order.restMovedAt == null &&
                         p.amountMinorUnits <= totals.paid)
                       IconButton(
@@ -1863,7 +1872,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   /// bottom of the page on a phone. A faktur in history can still be paid.
   List<Widget> _payAndRelease(BulkOrder order) => [
     if (order.isOpen) ...[
-      if (order.balance > 0 && _isOwner)
+      if (order.balance > 0 && _may('faktur_paid'))
         BusyButton(
           key: const Key('bulk_step_paid'),
           label: 'Mark paid',
@@ -1871,7 +1880,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           // In history nothing is edited; its store or customer may be gone.
           onPressed: _dirty && order.archivedAt == null ? null : _markPaid,
         ),
-      if (!order.isReleased && order.archivedAt == null)
+      if (!order.isReleased &&
+          order.archivedAt == null &&
+          _may('faktur_release'))
         BusyButton(
           key: const Key('bulk_step_release'),
           label: 'Release',
@@ -1979,7 +1990,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           if (order.isOpen) ...[
             const SizedBox(height: 10),
             if (order.archivedAt == null &&
-                (_isOwner || widget.currentUser.can('bulk_orders'))) ...[
+                _may('faktur_archive')) ...[
               BusyButton(
                 label: 'Save to history',
                 style: BusyButtonStyle.outline,

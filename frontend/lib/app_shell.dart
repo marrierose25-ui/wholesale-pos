@@ -770,7 +770,7 @@ class MainScaffoldState extends State<MainScaffold> {
     // Credit / receivables rides the same till permission as the loan sales
     // that create the debt (pos-api gates the credit actions on 'pos' too).
     final credit = backend.credit;
-    if (credit != null && user.can('pos')) {
+    if (credit != null && user.mayDo('customers')) {
       // The customer directory feeds the checkout picker and the Credit
       // desk — same till permission, same repository.
       entries.add(

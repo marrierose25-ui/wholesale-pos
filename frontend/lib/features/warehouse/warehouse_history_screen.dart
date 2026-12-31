@@ -191,7 +191,7 @@ class WarehouseHistorySource implements HistorySource {
           canEdit: false,
           canTake: false,
           userId: currentUser?.id,
-          canUndoGive: currentUser?.role == 'OWNER',
+          canUndoGive: currentUser?.mayDo('give_undo') ?? false,
         ),
       ),
     );

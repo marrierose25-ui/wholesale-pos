@@ -328,7 +328,12 @@ class SalesScreenState extends State<SalesScreen> {
           int rank(String id) => id == 'walk-in' ? 0 : id == 'giveaway' ? 1 : 2;
           return rank(a.id).compareTo(rank(b.id));
         });
-        _creditCustomers = customers;
+        _creditCustomers = widget.currentUser.mayDo('giveaway')
+            ? customers
+            : [
+                for (final c in customers)
+                  if (c.id != 'giveaway') c,
+              ];
         final swap = widget.swap;
         if (swap != null) {
           // A swap keeps the original sale's customer — locked, not picked.
@@ -672,8 +677,15 @@ class SalesScreenState extends State<SalesScreen> {
   }
 
   /// The note is optional (round-3 rule): it never blocks the sale.
+  bool get _mayNotLend =>
+      widget.swap == null &&
+      (_loanRemainder ?? 0) > 0 &&
+      !_isGiveaway &&
+      !widget.currentUser.mayDo('sell_loan');
+
   bool get _canPost {
     return _canNext &&
+        !_mayNotLend &&
         (!_isGiveaway || _reasonController.text.trim().isNotEmpty) &&
         _loanRemainder != null &&
         !_loanNeedsCustomer &&
@@ -1467,6 +1479,7 @@ class SalesScreenState extends State<SalesScreen> {
     controller: row.price,
     hint: '–',
     enabled: row.billedUnitIndex != null,
+    readOnly: !widget.currentUser.mayDo('price_change'),
     numeric: true,
     alignRight: true,
     onChanged: (_) => setState(() {
@@ -1821,6 +1834,8 @@ class SalesScreenState extends State<SalesScreen> {
         return 'Berari pays in full. Cash + bank must cover '
             '${formatMoney(_grandTotal)}.';
       }
+    } else if (_mayNotLend) {
+      return 'You may not sell on loan.';
     } else if (_loanNeedsCustomer) {
       return 'Pick a saved customer to leave money on loan.';
     }

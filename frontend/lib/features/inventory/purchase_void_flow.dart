@@ -45,7 +45,7 @@ Future<bool> showVoidPurchaseDialog(
   if (!await _allowed(context, repository, purchase.id) || !context.mounted) {
     return false;
   }
-  final owner = user.role == 'OWNER';
+  final owner = user.mayDo('purchase_void');
   final reason = TextEditingController();
   final saved = await showDialog<bool>(
     context: context,

@@ -611,7 +611,7 @@ Future<bool> showVoidSaleDialog(
   required Sale sale,
 }) async {
   final reason = TextEditingController();
-  final owner = deps.isOwner;
+  final owner = deps.canVoid;
   var refund = 0;
   if (owner) {
     try {

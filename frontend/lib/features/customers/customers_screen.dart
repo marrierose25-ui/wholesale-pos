@@ -115,11 +115,13 @@ class _CustomersScreenState extends State<CustomersScreen>
     }
   }
 
+  bool get _canSave => widget.currentUser.mayDo('customer_save');
+
   Future<void> _open(PosCustomer c) async {
     if (c.id == 'walk-in' || c.id == 'giveaway') return;
     final saved = await showCustomerEditor(context, credit: widget.creditRepository,
       existing: c, others: _customers,
-      ownerId: widget.currentUser.role == 'OWNER' ? widget.currentUser.id : null);
+      ownerId: widget.currentUser.mayDo('customer_delete') ? widget.currentUser.id : null);
     if (saved) {
       widget.onDataChanged?.call();
       await _load();
@@ -148,7 +150,7 @@ class _CustomersScreenState extends State<CustomersScreen>
         title: 'Customers',
         showBack: false,
         actions: [
-          if (!isPhone(context)) mainButton,
+          if (!isPhone(context) && _canSave) mainButton,
           RefreshButton(onRefresh: _load),
           MoreMenu(
             items: [
@@ -164,7 +166,7 @@ class _CustomersScreenState extends State<CustomersScreen>
           ),
         ],
       ),
-      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
+      bottomNavigationBar: _canSave ? PhoneActionBar.of(context, [mainButton]) : null,
       body: RefreshIndicator(
         onRefresh: () => refreshNow(context, _load),
         child: ListView(
@@ -231,7 +233,9 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   Widget _customerRow(PosCustomer c) => InkWell(
     key: ValueKey('customer_row_${c.id}'),
-    onTap: c.id == 'walk-in' || c.id == 'giveaway' ? null : () => _open(c),
+    onTap: c.id == 'walk-in' || c.id == 'giveaway' || !_canSave
+        ? null
+        : () => _open(c),
     child: Container(padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
       child: Row(children: [_avatar(c), const SizedBox(width: 10),

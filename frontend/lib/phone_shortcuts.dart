@@ -49,7 +49,8 @@ List<PhoneShortcut> phoneShortcuts(
         open(
           () => StoresScreen(
             repository: inventory,
-            canManagePosDeduction: user.role == 'OWNER',
+            canManagePosDeduction: user.mayDo('store_switches'),
+            canEditStores: user.mayDo('store_edit'),
             currentUserId: user.id,
             onDataChanged: onDataChanged,
           ),

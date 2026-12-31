@@ -40,7 +40,8 @@ class SaleScreensDeps {
     this.onChanged,
   });
 
-  bool get isOwner => currentUser.role == 'OWNER';
+  bool get canVoid => currentUser.mayDo('sale_void');
+  bool get canApprove => currentUser.mayDo('approve_requests');
 
   bool get canSeeCost => currentUser.can('cost_profit');
 }
