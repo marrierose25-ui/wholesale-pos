@@ -45,7 +45,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 3;
+  static const int schemaVersion = kLocalSchemaVersion;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 

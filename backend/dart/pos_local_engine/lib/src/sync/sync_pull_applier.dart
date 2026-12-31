@@ -5130,65 +5130,7 @@ class SyncPullApplier {
 class CloudSyncPuller {
   /// Cloud tables in dependency order: a parent row must exist before anything
   /// that points at it, so users land first and void requests last.
-  static const List<String> tableOrder = [
-    'users',
-    'products',
-    'product_images',
-    'product_categories',
-    'stores',
-    'store_inventory',
-    'stock_operations',
-    'stocktake_lines',
-    'picklists',
-    'picklist_items',
-    'shifts',
-    // The receivables directory lands before sales: a pulled loan sale's
-    // credit_customer_id must resolve to a local pos_customers row.
-    'pos_customers',
-    'sales',
-    'sale_items',
-    // ledger rows point at both sale and sale_item, so they land after
-    // both parents. Payment allocations are sale children too.
-    'sale_pickups',
-    'sale_payments',
-    // sale-edit ledger: revisions and payment deltas come after the
-    // sale and its payments.
-    'sale_revisions',
-    'sale_payment_changes',
-    // bulk orders: parents before children, right after the sale
-    // children they mirror.
-    'bulk_orders',
-    'bulk_order_lines',
-    'bulk_order_takes',
-    'bulk_order_payments',
-    'bulk_order_cancels',
-    'faktur_cities',
-    'bulk_customers',
-    // Posted procurement documents land before stock_movements so their
-    // PURCHASE_RECEIPT movements always find operation headers and stock.
-    'direct_purchases',
-    'direct_purchase_lines',
-    // Edits of a purchase and the workers' pay ledger. Both were
-    // served and applied like the rest.
-    'purchase_revisions',
-    'workers_pay_entries',
-    'stock_movements',
-    'inventory_sync_conflicts',
-    'inventory_stock_adjustments',
-    'cash_movements',
-    // The append-only repayment ledger lands after cash_movements; its
-    // pos_customer_id parent arrived before sales.
-    'credit_repayments',
-    'void_requests',
-    'shop_profile',
-    // The bought prices are not in this list: see [pullNow].
-    'salesman_items',
-    'salesman_customers',
-    'salesman_sales',
-    'salesman_payments',
-    'salesman_returns',
-    'salesman_adjustments',
-  ];
+  static const List<String> tableOrder = kSyncTableOrder;
 
   /// Prefix of the settings key holding one table's last committed cursor.
   static const String cursorSettingKey = 'sync_cursor';
@@ -5354,7 +5296,7 @@ class CloudSyncPuller {
       // re-read and applied then.
       final skipCursor = orphanRow == null
           ? null
-          : _cursorForRow(table, orphanRow);
+          : cursorForRow(table, orphanRow);
       if (skipCursor != null) await _writeCursor(table, skipCursor);
       await _clearOrphanStrikes(table);
       // ignore: avoid_print -- pos_local_engine has no logger; this is the
@@ -5368,7 +5310,7 @@ class CloudSyncPuller {
     // Save the cursor of the last applied row. Index 0 means nothing on the
     // page was applicable — keep the stored cursor so the whole page retries.
     if (stop.index > 0) {
-      final lastCursor = _cursorForRow(table, rows[stop.index - 1]);
+      final lastCursor = cursorForRow(table, rows[stop.index - 1]);
       if (lastCursor != null) await _writeCursor(table, lastCursor);
     }
     return true;
@@ -5383,7 +5325,7 @@ class CloudSyncPuller {
   /// Cloud tables whose pull cursor is not `{received_at, id}`: the two
   /// multi-key tables mirror the server's PULL_TABLES `keys`, and
   /// stock_movements keeps its `{seq}` cloud_seq cursor.
-  static Map<String, dynamic>? _cursorForRow(
+  static Map<String, dynamic>? cursorForRow(
     String table,
     Map<String, dynamic> row,
   ) {

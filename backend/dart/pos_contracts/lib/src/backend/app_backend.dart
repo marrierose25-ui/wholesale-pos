@@ -33,7 +33,7 @@ import '../repositories/workers_pay_repository.dart';
 /// This contract describes application capabilities and backend-facing
 /// services only — it never constructs widgets or screens. Screen selection
 /// is the frontend shell's job; the web shell builds `WebActivationGate` /
-/// `WebSettingsScreen` itself from [isProvisioned] / [provisionShop].
+/// the Settings page itself from [isProvisioned] / [provisionShop].
 abstract class AppBackend {
   ProductRepository get products;
   ProductImageRepository? get productImages => null;

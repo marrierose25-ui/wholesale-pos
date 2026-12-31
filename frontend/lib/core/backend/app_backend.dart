@@ -3,6 +3,9 @@ import 'package:flutter/widgets.dart';
 import 'package:pos_contracts/pos_contracts.dart' as pos_contracts;
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
+
+import 'settings_extras.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
 /// `Database`.
@@ -15,8 +18,8 @@ import 'package:pos_core/inventory.dart';
 ///
 /// The whole point is that the shared shell in `app_shell.dart` depends ONLY on
 /// this abstract type, so the browser compile graph never pulls in the
-/// `dart:io`-coupled pieces (`SettingsScreen`'s backup/restore + device
-/// management) — those live behind [settingsScreen] and [buildActivationGate],
+/// `dart:io`-coupled pieces — those live behind [settingsExtras] and
+/// [buildActivationGate],
 /// supplied per platform.
 abstract class AppBackend extends pos_contracts.AppBackend {
   /// Alias for the contract's settings key so shell call sites can keep using
@@ -27,11 +30,7 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   @override
   pos_contracts.ReportingRepository? get reporting => null;
 
-  /// Warehouse Picklists (Digital Fulfillment). Null by default: the browser
-  /// build reads everything through `pos-api`, which has no picklist endpoints,
-  /// so the web shell simply does not render the Warehouse tab. A native /
-  /// SQLite-backed seam would supply a real repository here. Keeping it null is
-  /// the deliberate isolation that guarantees picklists can never reach Sales.
+  /// Warehouse Picklists (Digital Fulfillment). Supplied by each backend.
   @override
   pos_contracts.PicklistRepository? get picklists => null;
 
@@ -76,12 +75,9 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   Widget buildActivationGate({required VoidCallback onReady}) =>
       throw UnsupportedError('This backend is always provisioned.');
 
-  /// The platform-appropriate Settings screen. Kept behind the seam so the
-  /// shared shell never imports the `dart:io`-coupled `SettingsScreen`.
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  });
+  /// Cloud API client for web (null on native).
+  CloudApiClient? get cloudApi => null;
+
+  /// Settings sections that only a phone or PC has. The web has none.
+  SettingsExtras? settingsExtras(User user, {required VoidCallback onLogout}) => null;
 }

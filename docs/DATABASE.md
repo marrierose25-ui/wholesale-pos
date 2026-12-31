@@ -123,6 +123,12 @@ Left out on purpose: password hashes, the license and activation code, device
 ids, the sign-in, the Drive connection and sync grants. A backup file can
 therefore not be used to copy a license to another machine.
 
+**The web's file** (`"kind": "cloud"`) holds the rows of the server, read with
+`backup_pull` of `pos-api` until a whole round over all tables brings nothing
+new. Restore gives them to the sync code (`CloudSyncPuller`) in an empty
+database, compares the counts, and then goes on with that database's own
+export. `two_devices/run.sh` proves that the result equals a synced device.
+
 Restore replaces everything in one transaction:
 
 - It first writes a recovery copy of what is on the device.

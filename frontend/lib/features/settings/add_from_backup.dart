@@ -1,12 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/backend/app_backend.dart';
-import 'settings_screen.dart' show LocalDataOpsProvider;
+import '../../core/utils/unzip.dart';
+import 'local_data_ops_provider.dart' show LocalDataOpsProvider;
 
 /// Adds the items, their stores and stock, the customers and the faktur cities
 /// of a backup file to this shop. Unlike a restore it replaces nothing, and
@@ -19,12 +19,14 @@ Future<({int items, int customers})> addFromBackup(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
+  void Function(String what, int done, int all)? onProgress,
 }) {
   Future<({int items, int customers})> add() => _add(
     backend,
     bytes,
     schemaVersion: schemaVersion,
     userId: userId,
+    onProgress: onProgress,
   );
   // A till writes one audit row for the whole file.
   return backend is LocalDataOpsProvider
@@ -40,17 +42,27 @@ Future<({int items, int customers})> _add(
   List<int> bytes, {
   required int schemaVersion,
   required String userId,
+  void Function(String what, int done, int all)? onProgress,
 }) async {
   final List<Map<String, dynamic>> Function(String) table;
+  var isCloud = false;
   try {
-    final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-    final data =
-        jsonDecode(utf8.decode(zipped ? gzip.decode(bytes) : bytes)) as Map;
-    // An older file has every table this reads.
-    final version = data['version'] as int;
-    if (version < 1 || version > schemaVersion) throw const FormatException();
+    List<int> raw = bytes;
+    if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+      raw = await gunzip(bytes);
+    }
+    final data = jsonDecode(utf8.decode(raw)) as Map;
+    isCloud = data['kind'] == 'cloud';
+    if (isCloud) {
+      if (data['format'] != 1) throw const FormatException();
+    } else {
+      // An older file has every table this reads.
+      final version = data['version'] as int;
+      if (version < 1 || version > schemaVersion) throw const FormatException();
+    }
+    final tables = isCloud ? data['tables'] as Map : data;
     table = (name) => [
-      for (final row in data[name] as List)
+      for (final row in tables[name] as List)
         if ((row as Map)['deleted_at'] == null) row.cast<String, dynamic>(),
     ];
     for (final name in const [
@@ -91,10 +103,11 @@ Future<({int items, int customers})> _add(
       await inventory.createStore(name);
       id = (await find())!;
       final flags = inventory as StorePosConfigurationRepository;
-      if (row['pos_direct_deduction'] == 1) {
+      final on = isCloud ? true : 1;
+      if (row['pos_direct_deduction'] == on) {
         await flags.setStorePosDirectDeductionAsOwner(id, true, userId: userId);
       }
-      if (row['auto_picklist'] == 1) {
+      if (row['auto_picklist'] == on) {
         await flags.setStoreAutoPicklistAsOwner(id, true, userId: userId);
       }
     }
@@ -109,29 +122,32 @@ Future<({int items, int customers})> _add(
   final productNames = {for (final p in products) key(p.name)};
   final codes = {for (final p in products) key(p.code)};
   var items = 0;
-  for (final row in table('products')) {
+  final productRows = table('products');
+  var doneItems = 0;
+  for (final row in productRows) {
     final product = Product.fromMap({...row, 'image_id': null});
-    if (!product.isActive ||
-        productIds.contains(product.id) ||
-        !productNames.add(key(product.name))) {
-      continue;
+    if (product.isActive &&
+        !productIds.contains(product.id) &&
+        productNames.add(key(product.name))) {
+      var code = product.code;
+      for (var n = 1; !codes.add(key(code)); n++) {
+        code = 'SKU-${'$n'.padLeft(5, '0')}';
+      }
+      await inventory.createProductWithStockMulti(
+        product: Product.fromMap({...row, 'image_id': null, 'code': code}),
+        storeStocks: [
+          for (final s in stocks[product.id] ?? const <Map<String, dynamic>>[])
+            MultiStoreStock(
+              storeId: await storeFor(s['store_id'] as String),
+              onHandMilliunits: s['on_hand_milliunits'] as int,
+              reorderMilliunits: s['reorder_milliunits'] as int,
+            ),
+        ],
+      );
+      items++;
     }
-    var code = product.code;
-    for (var n = 1; !codes.add(key(code)); n++) {
-      code = 'SKU-${'$n'.padLeft(5, '0')}';
-    }
-    await inventory.createProductWithStockMulti(
-      product: Product.fromMap({...row, 'image_id': null, 'code': code}),
-      storeStocks: [
-        for (final s in stocks[product.id] ?? const <Map<String, dynamic>>[])
-          MultiStoreStock(
-            storeId: await storeFor(s['store_id'] as String),
-            onHandMilliunits: s['on_hand_milliunits'] as int,
-            reorderMilliunits: s['reorder_milliunits'] as int,
-          ),
-      ],
-    );
-    items++;
+    doneItems++;
+    onProgress?.call('Items', doneItems, productRows.length);
   }
 
   // Two people can have one name, so the phone counts too.
@@ -141,24 +157,29 @@ Future<({int items, int customers})> _add(
   };
   final customers = <String, String>{};
   var added = 0;
-  for (final row in table('pos_customers')) {
+  final customerRows = table('pos_customers');
+  var doneCustomers = 0;
+  for (final row in customerRows) {
     final id = row['id'] as String;
-    if (id == 'walk-in' || id == 'giveaway') continue;
-    final who = person(row['name'], row['phone']);
-    if (people[who] == null) {
-      await credit.saveCustomer(
-        PosCustomer(
-          id: id,
-          name: row['name'] as String,
-          phone: row['phone'] as String?,
-          notes: row['notes'] as String?,
-          createdAt: DateTime.now(),
-        ),
-      );
-      people[who] = id;
-      added++;
+    if (id != 'walk-in' && id != 'giveaway') {
+      final who = person(row['name'], row['phone']);
+      if (people[who] == null) {
+        await credit.saveCustomer(
+          PosCustomer(
+            id: id,
+            name: row['name'] as String,
+            phone: row['phone'] as String?,
+            notes: row['notes'] as String?,
+            createdAt: DateTime.now(),
+          ),
+        );
+        people[who] = id;
+        added++;
+      }
+      customers[id] = people[who]!;
     }
-    customers[id] = people[who]!;
+    doneCustomers++;
+    onProgress?.call('Customers', doneCustomers, customerRows.length);
   }
 
   final cities = {for (final c in await bulk.listCities()) key(c.name): c.id};
@@ -169,7 +190,8 @@ Future<({int items, int customers})> _add(
     for (final b in await bulk.listBulkCustomers()) b.customer.id,
   };
   for (final row in table('bulk_customers')) {
-    final customer = customers[row['customer_id']];
+    final customerIdKey = isCloud ? 'pos_customer_id' : 'customer_id';
+    final customer = customers[row[customerIdKey]];
     final city = cityNames[row['city_id']];
     if (customer == null || city == null || !onFaktur.add(customer)) continue;
     cities[key(city)] ??= (await bulk.saveCity(name: city, userId: userId)).id;

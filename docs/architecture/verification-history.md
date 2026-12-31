@@ -3,6 +3,15 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
+## Part 2, the rest (Settings on the web, backup progress, missing tests) — 2026-12-31
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --no-pub --fatal-infos` in `frontend/` | no issues |
+| Flutter suite | `flutter test --no-pub` in `frontend/`, commit 7fab8ea | 1,913 passed, 3 skipped, 0 failed |
+| Edge Functions | `deno fmt --check` (72 files), `deno check` pos-api/sync/licensing, `deno test` | clean; 210 passed, 0 failed |
+| Web in Chromium | the release build against `two_devices/server.ts` with the filled test shop | all 11 pages, their menus and Settings with backup and add from a file work; no error |
+
 ## Part 1 (undo give, thrown away records, warnings, audit log) — 2026-12-30
 
 | Check | Command | Result |

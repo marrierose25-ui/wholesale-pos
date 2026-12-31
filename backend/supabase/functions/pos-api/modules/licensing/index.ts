@@ -196,13 +196,12 @@ export async function reactivateDevice(
 }
 
 // deactivate_device — revoke one registration by its database id.
-// Input:  { action, registration_id, license }
-//   `license` is REQUIRED: the signed device license whose embedded
-//   fingerprint decides self-protection. It is a bearer document — whoever
-//   holds a valid license_code asserts that device identity, so the check
-//   below compares the LICENSE's fingerprint, not proven hardware.
-//   body.device_fingerprint is deliberately NOT consulted — it is
-//   client-supplied and forgeable, so it can never stand in for the proof.
+// Input:  { action, registration_id, license? }
+//   `license` is optional: when present it must be a valid signed device
+//   license whose embedded fingerprint decides self-protection. When absent
+//   (e.g. a browser/owner session) the owner session (OWNER_ONLY) authorizes
+//   the action and there is no "self" to protect. body.device_fingerprint is
+//   deliberately NOT consulted.
 // Output: { ok } | 403 no/invalid device proof | 404 unknown/foreign id |
 //         409 already revoked / self
 export async function deactivateDevice(
@@ -215,23 +214,20 @@ export async function deactivateDevice(
     return json({ ok: false, error: "Missing fields" }, 400);
   }
 
-  // Device binding: the caller must present its signed license so the
-  // server knows which device identity is asserted. Sessions that cannot
-  // produce one (e.g. a web/PWA sign-in, which has no per-device license)
-  // fail closed — the endpoint never falls back to trusting a request
-  // field for self-protection. Bearer caveat: a copied license from
-  // another active device verifies too (see shared/license_proof.ts), so
-  // this binds the license STRING to a fingerprint, not the caller to
-  // hardware.
-  const proof = await verifyDeviceLicense(
-    db,
-    str(body.license),
-    ctx.customerId,
-  );
-  if (!proof.ok) {
-    return json({ ok: false, error: proof.error }, proof.status);
+  // Device binding: a signed license proves which device is calling and
+  // prevents self-deactivation. A browser session has no per-device license,
+  // so when body.license is missing/empty we rely on the owner session
+  // (OWNER_ONLY) instead: there is no "self" to protect. An invalid (but
+  // present) license is still refused.
+  const licenseStr = str(body.license);
+  let selfFp: string | null = null;
+  if (licenseStr) {
+    const proof = await verifyDeviceLicense(db, licenseStr, ctx.customerId);
+    if (!proof.ok) {
+      return json({ ok: false, error: proof.error }, proof.status);
+    }
+    selfFp = proof.deviceFingerprint;
   }
-  const selfFp = proof.deviceFingerprint;
 
   const { data: reg, error: regErr } = await db.from("device_registrations")
     .select("id, activation_code, device_fingerprint, device_name")
@@ -255,7 +251,7 @@ export async function deactivateDevice(
   // Bearer semantics apply: presenting another active device's license
   // asserts THAT device, so self-protection follows the license, not the
   // physical hardware (documented limitation).
-  if (reg.device_fingerprint === selfFp) {
+  if (selfFp != null && reg.device_fingerprint === selfFp) {
     return json(
       { ok: false, error: "You cannot deactivate the device you are using." },
       409,

@@ -39,7 +39,7 @@ class DataExporter {
     // From a copy: everything in the file is of the same moment, and people go
     // on selling on the real database while the file is written.
     if (db.path == inMemoryDatabasePath) {
-      await _write(filePath, db);
+      await writeTo(filePath, db);
     } else {
       final copyPath = '$filePath.db';
       try {
@@ -52,7 +52,7 @@ class DataExporter {
         });
         final copy = await openDatabase(copyPath, singleInstance: false);
         try {
-          await _write(filePath, copy);
+          await writeTo(filePath, copy);
         } finally {
           await copy.close();
         }
@@ -78,7 +78,7 @@ class DataExporter {
 
   /// Every table of the backup, a few hundred rows at a time: three years of
   /// sales in memory at once are over a gigabyte, more than a phone gives.
-  static Future<void> _write(String path, Database db) async {
+  static Future<void> writeTo(String path, Database db) async {
     final out = File(path).openWrite();
     try {
       out.write(

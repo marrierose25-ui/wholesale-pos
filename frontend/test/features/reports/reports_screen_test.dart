@@ -359,6 +359,14 @@ void main() {
     });
   }
 
+  test('a sale after midnight is on the shop\'s day, also from the web', () {
+    // The web gives times in UTC: 01:00 in the shop is 22:00 the day before.
+    final at = DateTime(2026, 12, 31, 1);
+    final bars = ReportsScreen.barsByDay([(at, 100), (at.toUtc(), 200)]);
+    expect(bars.single.day, DateTime(2026, 12, 31));
+    expect(bars.single.valueMinor, 300);
+  });
+
   testWidgets('every tab renders its KPIs and lists lazily from the repository', (
     tester,
   ) async {

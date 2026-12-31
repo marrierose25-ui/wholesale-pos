@@ -12,15 +12,14 @@ import '../printing/print_document.dart';
 import 'app_backend.dart';
 import 'web_local_storage.dart';
 import 'web_activation_gate.dart';
-import 'web_settings_screen.dart';
 
 /// The web/PWA [AppBackend]: every read/write goes to the `pos-api` Edge
 /// Function over [CloudApiClient], and the browser's own preferences (theme,
 /// "stay signed in", the shop activation code, this browser's device id) plus
 /// the signed session live in `localStorage`.
 ///
-/// Web-only — it (and the `web_settings_screen` / `web_activation_gate` it
-/// builds) import `package:web`, so they are referenced exclusively by
+/// Web-only — it and the `web_activation_gate` it builds import `package:web`,
+/// so they are referenced exclusively by
 /// `main_web.dart` and never enter the native compile graph. The single
 /// credential held anywhere on the client is the `pos-api` JWT; no Supabase key
 /// is ever present here or in the bundle.
@@ -186,20 +185,7 @@ class CloudBackend extends AppBackend {
   }
 
   @override
-  Widget settingsScreen({
-    required User currentUser,
-    required VoidCallback onLogout,
-    required bool isDarkMode,
-    required VoidCallback onToggleTheme,
-  }) {
-    return WebSettingsScreen(
-      backend: this,
-      currentUser: currentUser,
-      onLogout: onLogout,
-      isDarkMode: isDarkMode,
-      onToggleTheme: onToggleTheme,
-    );
-  }
+  CloudApiClient get cloudApi => _api;
 
   @override
   Widget buildActivationGate({required VoidCallback onReady}) {

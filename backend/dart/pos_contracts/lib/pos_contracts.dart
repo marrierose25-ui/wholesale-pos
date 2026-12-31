@@ -43,6 +43,8 @@ export 'src/utils/sale_tender.dart';
 export 'src/utils/demo_operator.dart';
 export 'src/utils/date_range.dart';
 export 'src/utils/phone_number.dart';
+export 'src/utils/schema_version.dart';
+export 'src/utils/sync_table_order.dart';
 export 'src/utils/app_logger.dart';
 
 // Re-export domain entities needed for the backend interfaces

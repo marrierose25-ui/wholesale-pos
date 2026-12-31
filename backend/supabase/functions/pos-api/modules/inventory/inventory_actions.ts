@@ -1,5 +1,6 @@
 import type { Ctx } from "../../shared/types.ts";
 import { ensureCategory } from "../catalog/product_actions.ts";
+import { logChange, rowOf } from "../../shared/audit_changes.ts";
 import {
   allRows,
   audit,
@@ -833,13 +834,12 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
     }
     throw new Error(msg || "Could not create the product.");
   }
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "PRODUCT_CREATED",
-    `Product "${name}" created with opening stock.`,
-  );
+  const productId = str(data?.product_id);
+  const row = productId
+    ? await rowOf(db, ctx, "pos_products", productId)
+    : null;
+  if (!row) throw new Error("Could not read the new product.");
+  await logChange(db, ctx, "pos_log_product", null, row);
   return json({ ok: true, ...(data ?? {}) });
 }
 
@@ -928,12 +928,11 @@ export async function createInventoryProductMulti(
     }
     throw new Error(msg || "Could not create the product.");
   }
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "PRODUCT_CREATED_MULTI",
-    `Product "${name}" created with opening stock in ${storeStocks.length} stores.`,
-  );
+  const productId = str(data?.product_id);
+  const row = productId
+    ? await rowOf(db, ctx, "pos_products", productId)
+    : null;
+  if (!row) throw new Error("Could not read the new product.");
+  await logChange(db, ctx, "pos_log_product", null, row);
   return json({ ok: true, ...(data ?? {}) });
 }

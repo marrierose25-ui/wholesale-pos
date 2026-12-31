@@ -523,7 +523,7 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
     if (!saved) return;
     widget.onChanged?.call();
     try {
-      final created = _m.createdAt;
+      final created = _m.createdAt.toLocal();
       final day = DateTime(created.year, created.month, created.day);
       final rows = await widget.shifts.getCashMovements(
         userId: widget.currentUser.id,

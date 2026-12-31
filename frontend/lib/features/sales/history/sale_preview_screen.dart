@@ -106,7 +106,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
 
   /// Re-reads this sale after an edit / void.
   Future<void> _reload() async {
-    final created = _sale.createdAt;
+    final created = _sale.createdAt.toLocal();
     final dayStart = DateTime(created.year, created.month, created.day);
     try {
       final sales = await deps.sales.getSales(

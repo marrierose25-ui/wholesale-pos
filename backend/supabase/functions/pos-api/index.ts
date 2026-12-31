@@ -68,6 +68,7 @@ import * as reporting from "./modules/reporting/index.ts";
 import * as sales from "./modules/sales/index.ts";
 import * as pickups from "./modules/pickups/pickup_actions.ts";
 import * as shopProfile from "./modules/settings/shop_profile_actions.ts";
+import * as backup from "./modules/settings/backup.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
 import * as salesman from "./modules/salesman/salesman_actions.ts";
@@ -181,6 +182,9 @@ export const ACTIONS: Record<string, Handler> = {
   // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
   save_shop_profile: shopProfile.saveShopProfile,
+  backup_pull: backup.backupPull,
+  backup_audit_logs: backup.backupAuditLogs,
+  backup_done: backup.backupDone,
 
   // Customer credit / receivables
   list_credit_customers: credit.listCreditCustomers,

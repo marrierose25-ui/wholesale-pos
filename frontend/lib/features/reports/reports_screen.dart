@@ -62,6 +62,21 @@ class ReportsScreen extends StatefulWidget {
     this.pickups,
   });
 
+  /// By-day bars from a list of (day, amount) pairs.
+  @visibleForTesting
+  static List<DataBarPoint> barsByDay(
+    Iterable<(DateTime, int)> entries,
+  ) {
+    final byDay = <DateTime, int>{};
+    for (final (at, amount) in entries) {
+      final day = at.toLocal(); // the web's times are UTC
+      final key = DateTime(day.year, day.month, day.day);
+      byDay[key] = (byDay[key] ?? 0) + amount;
+    }
+    final keys = byDay.keys.toList()..sort();
+    return [for (final k in keys) DataBarPoint(day: k, valueMinor: byDay[k]!)];
+  }
+
   @override
   State<ReportsScreen> createState() => ReportsScreenState();
 }
@@ -401,19 +416,6 @@ class ReportsScreenState extends State<ReportsScreen> {
     return net;
   }
 
-  /// By-day bars from a list of (day, amount) pairs.
-  static List<DataBarPoint> _barsByDay(
-    Iterable<(DateTime, int)> entries,
-  ) {
-    final byDay = <DateTime, int>{};
-    for (final (day, amount) in entries) {
-      final key = DateTime(day.year, day.month, day.day);
-      byDay[key] = (byDay[key] ?? 0) + amount;
-    }
-    final keys = byDay.keys.toList()..sort();
-    return [for (final k in keys) DataBarPoint(day: k, valueMinor: byDay[k]!)];
-  }
-
   /// Sold quantities (smallest-unit milliunits) and line amounts per product.
   Future<Map<String, _ProductAgg>> _soldByProduct(DateRange range) async {
     final sales = await _completedSales(range);
@@ -707,7 +709,7 @@ class ReportsScreenState extends State<ReportsScreen> {
           ),
       ],
       chartTitle: 'Sales by day',
-      bars: _barsByDay(byDay),
+      bars: ReportsScreen.barsByDay(byDay),
       rankedTitle: 'Top items',
       ranked: [
         for (final agg in sortedProducts.take(8))
@@ -798,7 +800,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
       chartTitle: 'Purchases by day',
-      bars: _barsByDay(bought.byDay),
+      bars: ReportsScreen.barsByDay(bought.byDay),
       rankedTitle: 'Top items bought',
       ranked: [
         for (final agg in sorted.take(8))
@@ -923,7 +925,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
       chartTitle: 'Sales by day',
-      bars: _barsByDay([
+      bars: ReportsScreen.barsByDay([
         for (final sale in sales)
           (sale.createdAt, sale.revenueAfterRefundsMinorUnits),
         for (final row in await _fakturs(range))
@@ -1224,7 +1226,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
       chartTitle: 'Expenses by day',
-      bars: _barsByDay(byDay),
+      bars: ReportsScreen.barsByDay(byDay),
       rankedTitle: 'By reason',
       ranked: [
         for (final e in reasonRanked.take(8))
@@ -1291,7 +1293,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
       ],
       chartTitle: 'Checked orders by day',
-      bars: _barsByDay(byDay),
+      bars: ReportsScreen.barsByDay(byDay),
       rankedTitle: 'Top orders',
       ranked: [
         for (final r in sortedRows.take(8))

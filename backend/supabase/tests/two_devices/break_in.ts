@@ -240,12 +240,16 @@ const aimed = (table: string, n: number) => {
     to: "2030-01-01T00:00:00Z",
     day: "2026-12-25",
     limit: 1000,
+    pages: ["users", "products", "pos_customers", "sales"].map((table) => ({
+      table,
+    })),
   };
 };
 
 // Long words of the shop that an answer to somebody else must not hold. An id
 // that was sent along may come back in an error text, so only names count.
-// The username "owner" is part of the id "owner-1", so it does not count either.
+// The username "owner" is part of the id "owner-1", so it does not count either,
+// nor does the sentence every shop's audit log gets for its own backup.
 const everyId = Object.values(ids).flat();
 for (const rows of Object.values(before)) {
   for (const row of rows) {
@@ -253,7 +257,7 @@ for (const rows of Object.values(before)) {
       if (
         typeof v === "string" && v.length >= 5 &&
         /name|phone|notes|reason|details|username|code/.test(k) &&
-        !/^(sale|walk|cash|open)|berari|giveaway/i.test(v) &&
+        !/^(sale|walk|cash|open|backup saved)|berari|giveaway/i.test(v) &&
         v !== "0912345678" && !everyId.some((id) => id.includes(v))
       ) words.add(v);
     }

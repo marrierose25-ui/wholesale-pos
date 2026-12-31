@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:pos_contracts/pos_contracts.dart'
+    show SyncBackend, SyncOutboxEntry, SyncPullResult, SyncPushOutcome;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/local_database.dart';
+import '../sync/sync_pull_applier.dart' show CloudSyncPuller;
 import 'data_exporter.dart';
 
 class DataImporter {
@@ -34,6 +37,11 @@ class DataImporter {
     final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
     final jsonString = utf8.decode(zipped ? gzip.decode(bytes) : bytes);
     final Map<String, dynamic> data = jsonDecode(jsonString);
+
+    if (data['kind'] == 'cloud') {
+      await _importFromCloud(db, data, requestingUserId);
+      return;
+    }
 
     final version = data['version'];
     if (version is! int ||
@@ -227,5 +235,140 @@ class DataImporter {
       List<int>.generate(32, (_) => rnd.nextInt(256)),
     );
     return 'pbkdf2-sha256\$v=1\$i=210000\$$derived';
+  }
+
+  /// A backup saved in a browser holds the rows of the server. The sync code
+  /// reads them into an empty database, and that one is restored as usual.
+  static Future<void> _importFromCloud(
+    Database db,
+    Map<String, dynamic> data,
+    String requestingUserId,
+  ) async {
+    if (data['format'] != 1) {
+      throw Exception(
+        'This backup was made by another version of the app and can not be '
+        'restored here.',
+      );
+    }
+    final tables = data['tables'] as Map<String, dynamic>;
+    // The Salesman bought prices are read for an owner of this file only.
+    String? ownerId;
+    for (final user in tables['users'] as List) {
+      if (user['role'] == 'OWNER' &&
+          user['active'] == true &&
+          user['deleted_at'] == null) {
+        ownerId = user['id'] as String;
+        break;
+      }
+    }
+    if (ownerId == null) {
+      throw Exception(
+        'Backup must retain an active owner account to restore onto.',
+      );
+    }
+
+    final dir = await Directory.systemTemp.createTemp('web_backup');
+    try {
+      final copy = await LocalDatabase.openAt('${dir.path}/copy.db');
+      final jsonPath = '${dir.path}/copy.json';
+      try {
+        final file = _FileSyncBackend(tables);
+        final puller = CloudSyncPuller(
+          backend: file,
+          db: copy,
+          currentUserId: () => ownerId,
+        );
+        // One run stops after some pages, or at a row that waits for another.
+        for (var run = 0; run < 200 && !file.finished; run++) {
+          await puller.pullNow();
+        }
+        var complete = file.finished;
+        for (final table in const [
+          'sales',
+          'sale_items',
+          'sale_payments',
+          'cash_movements',
+          'stock_movements',
+          'salesman_item_costs',
+        ]) {
+          final count = await copy.rawQuery('SELECT COUNT(*) AS n FROM $table');
+          complete &= count.single['n'] == (tables[table] as List).length;
+        }
+        if (!complete) {
+          throw Exception(
+            'This backup can not be read completely. Nothing was changed.',
+          );
+        }
+        final batch = copy.batch();
+        for (final row in data['audit_logs'] as List) {
+          batch.insert('audit_logs', {
+            for (final column in const [
+              'id',
+              'user_id',
+              'action',
+              'details',
+              'created_at',
+            ])
+              column: row[column],
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await batch.commit(noResult: true);
+        await DataExporter.writeTo(jsonPath, copy);
+      } finally {
+        await copy.close();
+      }
+      await importFromJson(db, jsonPath, requestingUserId: requestingUserId);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }
+}
+
+/// The tables of a browser's backup, read like the server's.
+class _FileSyncBackend implements SyncBackend {
+  final Map<String, dynamic> _tables;
+
+  /// Per table: where the row with this cursor is.
+  final _places = <String, Map<String, int>>{};
+  final _unread = <String>{};
+
+  _FileSyncBackend(this._tables) {
+    for (final MapEntry(key: table, value: rows) in _tables.entries) {
+      if ((rows as List).isNotEmpty) _unread.add(table);
+    }
+  }
+
+  /// Every table was read to its last row.
+  bool get finished => _unread.isEmpty;
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<SyncPushOutcome> push(List<SyncOutboxEntry> entries) =>
+      throw UnsupportedError('A backup file takes no changes.');
+
+  @override
+  Future<SyncPullResult> pull({
+    Map<String, dynamic>? cursor,
+    int limit = 1000,
+    List<String>? tables,
+  }) async {
+    final table = tables!.single;
+    final rows = (_tables[table] as List).cast<Map<String, dynamic>>();
+    final places = _places[table] ??= {
+      for (final (i, row) in rows.indexed)
+        jsonEncode(CloudSyncPuller.cursorForRow(table, row)): i,
+    };
+    final start = cursor == null ? 0 : places[jsonEncode(cursor)]! + 1;
+    final page = rows.skip(start).take(limit).toList();
+    if (page.isEmpty) _unread.remove(table);
+    return SyncPullResult(
+      changes: {table: page},
+      nextCursor: page.isEmpty
+          ? null
+          : CloudSyncPuller.cursorForRow(table, page.last),
+      hasMore: start + page.length < rows.length,
+    );
   }
 }

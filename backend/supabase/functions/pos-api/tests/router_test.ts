@@ -1075,6 +1075,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_devices",
   "deactivate_device",
   "reactivate_device",
+  "backup_pull",
+  "backup_audit_logs",
+  "backup_done",
   // Collect later: pickups board, record, owner cancel,
   // swap and per-line history.
   "list_waiting_pickups",

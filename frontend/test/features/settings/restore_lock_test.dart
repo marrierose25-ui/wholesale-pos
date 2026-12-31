@@ -6,7 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/sync/sync_service.dart';
-import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
+import 'package:wholesale_pos_app/features/settings/device_settings.dart';
 
 class _CountingBackend implements SyncBackend {
   int pushes = 0;

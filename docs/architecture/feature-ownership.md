@@ -109,6 +109,7 @@ tick. Writes are not, and costs stay hidden without `cost_profit`.
 | ↻ | `core/shell/refresh.dart`, on every page another device can change. Pages that are typed into have none. |
 | Printing | `core/printing/`: `print_document.dart` has the header, totals and footer, each template only its own sections. Prints show final prices; cost only for people who may see it. |
 | Backup file, Drive | `pos_local_engine` `data_exporter.dart` / `data_importer.dart`, `core/backup/drive_backup.dart` |
+| Settings (one page for app and web) | `features/settings/settings_screen.dart`; device-only cards in `features/settings/device_settings.dart`; backup from the browser in `features/settings/web_backup.dart` |
 
 ## Settings on the device
 

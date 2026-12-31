@@ -84,6 +84,8 @@ shop** on the sign-in page removes it. The code alone signs nobody in.
   and that the device is still registered. The shop comes from the license.
 - Device lists show masked fingerprints only, and a device can not deactivate
   itself.
+- An owner signed in in a browser (no device license) can deactivate any device
+  of the shop; the shop and ownership come from the session.
 - Activation, sign-in and code checks are counted in the database
   (`rate_limit_hit`), by hashes, never by raw codes or names.
 

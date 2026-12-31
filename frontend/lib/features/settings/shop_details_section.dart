@@ -31,22 +31,25 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
   final _footer = TextEditingController();
   String? _logoBase64;
   bool _loading = true;
+  bool _loadError = false;
   bool _saving = false;
   bool _expanded = false;
 
   Future<void> _load() async {
     final repo = widget.backend.shopProfile;
     ShopProfile? profile;
+    var failed = false;
     if (repo != null) {
       try {
         profile = await repo.get();
       } catch (_) {
-        profile = null;
+        failed = true;
       }
     }
     if (!mounted) return;
     setState(() {
-      if (profile != null) {
+      _loadError = failed;
+      if (!failed && profile != null) {
         _name.text = profile.name ?? '';
         _phone.text = profile.phone ?? '';
         _address.text = profile.address ?? '';
@@ -145,6 +148,28 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
       return const Padding(
         padding: EdgeInsets.all(16),
         child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (_loadError) {
+      return GlassCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Could not load the shop details.'),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () {
+                setState(() {
+                  _loading = true;
+                  _loadError = false;
+                });
+                _load();
+              },
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
       );
     }
     return GlassCard(

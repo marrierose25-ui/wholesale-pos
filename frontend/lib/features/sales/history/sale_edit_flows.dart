@@ -544,11 +544,8 @@ Future<bool> _confirmOldDayEdit(
 ) async {
   final now = DateTime.now();
   final nowDay = DateTime(now.year, now.month, now.day);
-  final saleDay = DateTime(
-    sale.createdAt.year,
-    sale.createdAt.month,
-    sale.createdAt.day,
-  );
+  final sold = sale.createdAt.toLocal();
+  final saleDay = DateTime(sold.year, sold.month, sold.day);
   if (!saleDay.isBefore(nowDay)) return true;
   return confirmAction(
     context,

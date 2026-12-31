@@ -166,6 +166,7 @@ jobs:
           test/core/money_edges_test.dart
           test/core/utils/money_utils_test.dart
           test/core/utils/date_range_test.dart
+          test/core/utils/unzip_test.dart
 
   # Android brings its own SQLite, which the tests on a computer do not use.
   android-database:
