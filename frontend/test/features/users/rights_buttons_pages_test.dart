@@ -12,6 +12,7 @@ import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
@@ -267,7 +268,11 @@ void main() {
 
   // --- Faktur -------------------------------------------------------------
 
-  Future<BulkOrder> faktur(String id, {bool release = true}) async {
+  Future<BulkOrder> faktur(
+    String id, {
+    bool release = true,
+    int workers = 0,
+  }) async {
     await bulk.save(
       order: BulkOrder(
         id: id,
@@ -287,6 +292,7 @@ void main() {
             quantityMilliunits: 15000,
             listPriceMinorUnits: 5000,
             unitPriceMinorUnits: 5000,
+            workersPriceMinorUnits: workers,
             createdAt: now,
             updatedAt: now,
           ),
@@ -396,6 +402,241 @@ void main() {
 
       await open(done);
       page.offers('Save to history', may('faktur_archive'));
+    },
+  );
+
+  // --- Register -----------------------------------------------------------
+
+  forEveryone(
+    'Register',
+    () async {
+      await SqfliteShiftRepository(db).addCashMovement(
+        'shift',
+        'DEPOSIT',
+        100000,
+        'Change for the morning',
+        userId: 'owner',
+      );
+      // Fakturs given in full earn the workers their pay.
+      await cityCustomer();
+      await faktur('paid-work', workers: 100);
+      await bulk.take(
+        lineId: 'line-paid-work',
+        quantityMilliunits: 15000,
+        userId: 'owner',
+      );
+      // A payment waiting for a yes.
+      final item = await salesman.saveItem(
+        name: 'Sosi',
+        unit: 'carton',
+        boughtPriceMinorUnits: 90000,
+        sellingPriceMinorUnits: 100000,
+        quantityMilliunits: 400000,
+        userId: 'owner',
+      );
+      final sale = await salesman.saveSale(
+        itemId: item,
+        customerName: 'Biruk',
+        quantityMilliunits: 10000,
+        unitPriceMinorUnits: 100000,
+        userId: 'owner',
+      );
+      await salesman.release(sale, userId: 'owner');
+      await salesman.pay(sale, cashMinor: 50000, bankMinor: 0, userId: 'kim');
+    },
+    (page, user) async {
+      final backend = NativeBackend(
+        db: db,
+        deviceId: 'device',
+        users: SqfliteUserRepository(db),
+      );
+      SyncOutbox.signedInUserId = user.id;
+      await page.show(
+        RegisterScreen(
+          currentUser: user,
+          shiftRepository: backend.shifts,
+          saleRepository: backend.sales,
+          creditRepository: backend.credit,
+          workersPayRepository: backend.workersPay,
+          salesman: salesman,
+          onShiftUpdated: () {},
+        ),
+      );
+      page.offers('+ Cash in', user.mayDo('cash_in'));
+      page.offers('− Cash out', user.mayDo('cash_out'));
+      page.offers('Approve', user.mayDo('approve_requests'));
+      page.offers('Reject', user.mayDo('approve_requests'));
+
+      final workers = page.phone
+          ? find.text("Workers' pay")
+          : find.textContaining("Workers' pay");
+      if (await page.tap(workers)) {
+        page.offers('Pay workers', user.mayDo('pay_workers'));
+        await page.tap(find.text('Close'));
+        await page.tap(find.text('Back'));
+      }
+
+      await page.show(
+        RegisterScreen(
+          currentUser: user,
+          shiftRepository: backend.shifts,
+          saleRepository: backend.sales,
+          onShiftUpdated: () {},
+        ),
+      );
+      final opened = await page.tap(find.text('Change for the morning'));
+      // Someone without the Register page is refused the whole drawer.
+      expect(
+        opened,
+        user.role == 'OWNER' || user.can('register'),
+        reason: user.username,
+      );
+      page.offers(
+        'Void cash in',
+        opened && (user.mayDo('cash_void') || user.mayAsk('cash_void')),
+      );
+      SyncOutbox.signedInUserId = null;
+    },
+  );
+
+  // --- Customers, Settings ------------------------------------------------
+
+  forEveryone('Customer editor', () async {}, (page, user) async {
+    SyncOutbox.signedInUserId = user.id;
+    await page.show(
+      CustomersScreen(
+        creditRepository: SqfliteCreditRepository(db),
+        currentUser: user,
+      ),
+    );
+    await page.tap(find.text('Almaz'));
+    page.offers('Save', user.mayDo('customer_save'));
+    page.offers(
+      'Delete',
+      user.mayDo('customer_save') && user.mayDo('customer_delete'),
+    );
+    SyncOutbox.signedInUserId = null;
+  });
+
+  forEveryone('Settings', () async {}, (page, user) async {
+    await page.show(
+      SettingsScreen(
+        currentUser: user,
+        backend: NativeBackend(
+          db: db,
+          deviceId: 'device',
+          users: SqfliteUserRepository(db),
+        ),
+        isDarkMode: false,
+        onToggleTheme: () {},
+        onLogout: () {},
+      ),
+    );
+    page.offers('Shop details', user.mayDo('shop_details'));
+    page.offers('Banks', user.mayDo('banks'));
+    page.offers('Export Data (Backup)', user.mayDo('backup'));
+  });
+
+  // --- Inventory, Stores, Purchased ---------------------------------------
+
+  forEveryone('Inventory and Stores', () async {
+    // The only store cannot be deleted, so there are two.
+    await db.insert('stores', {
+      'id': 'store-2',
+      'name': 'Second',
+      'pos_direct_deduction': 0,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+  }, (page, user) async {
+    final backend = NativeBackend(
+      db: db,
+      deviceId: 'device',
+      users: SqfliteUserRepository(db),
+    );
+    await page.show(
+      InventoryScreen(
+        repository: backend.inventory!,
+        currentUser: user,
+        conflictRepository: backend.inventoryConflicts,
+        stockOperationsRepository: backend.stockOperations,
+        productRepository: backend.products,
+      ),
+    );
+    page.offers('Inventory conflicts', user.mayDo('conflicts'));
+
+    await page.show(
+      InventoryConflictsScreen(
+        repository: backend.inventoryConflicts!,
+        currentUser: user,
+      ),
+    );
+    page.sees(
+      find.text('Only the owner can review inventory conflicts.'),
+      !user.mayDo('conflicts'),
+      'conflicts refused',
+    );
+
+    await page.show(
+      InventoryScreen(
+        repository: backend.inventory!,
+        currentUser: user,
+        productRepository: backend.products,
+      ),
+    );
+    await page.tap(find.byTooltip('More'));
+    expect(await page.tap(find.text('Stores')), isTrue);
+    page.offers('Rename', user.mayDo('store_edit'));
+    page.offers('Delete store', user.mayDo('store_edit'));
+    // The first store sells in POS, the second does not.
+    page.offers('Turn off POS deduction', user.mayDo('store_switches'));
+    page.offers('Turn on POS deduction', user.mayDo('store_switches'));
+  });
+
+  forEveryone(
+    'Purchase',
+    () async {
+      await SqfliteDirectPurchaseRepository(db).createPurchase(
+        storeId: 'store',
+        paymentMethod: 'BANK',
+        notes: 'Cement lorry',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'product',
+            quantityMilliunits: 5000,
+            unitCostMinorUnits: 1000,
+          ),
+        ],
+        userId: 'owner',
+      );
+    },
+    (page, user) async {
+      await page.show(
+        PurchasedScreen(
+          directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
+          productRepository: SqfliteProductRepository(db),
+          inventoryRepository: SqfliteInventoryRepository(db),
+          currentUser: user,
+        ),
+      );
+      // A phone lists the days first.
+      if (page.phone) await page.tap(find.textContaining('Today'));
+      expect(
+        await page.tap(find.textContaining('Cement')),
+        isTrue,
+        reason: '${user.username}: ${[for (final e in find.byType(Text).evaluate()) (e.widget as Text).data]}',
+      );
+      page.offers('Void purchase', user.mayDo('purchase_void'));
+      page.offers(
+        'Ask to void',
+        !user.mayDo('purchase_void') && user.mayAsk('purchase_void'),
+      );
+      final edits = user.mayDo('purchase_edit') || user.mayDo('purchase_lower');
+      page.offers('Edit purchase', edits);
+      page.offers(
+        'Ask to make it smaller',
+        !edits && user.mayAsk('purchase_lower'),
+      );
     },
   );
 }
