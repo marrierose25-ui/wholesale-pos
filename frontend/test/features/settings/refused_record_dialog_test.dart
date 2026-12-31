@@ -166,7 +166,11 @@ void main() {
     );
   }
 
-  Future<void> pumpSettings(WidgetTester tester, SyncRuntime runtime) async {
+  Future<void> pumpSettings(
+    WidgetTester tester,
+    SyncRuntime runtime, {
+    User? as,
+  }) async {
     tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -174,7 +178,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SettingsScreen(
-          currentUser: owner,
+          currentUser: as ?? owner,
           backend: NativeBackend(
             db: db,
             deviceId: 'test-device',
@@ -235,4 +239,45 @@ void main() {
     expect(find.text('No rejected records are being held.'), findsOneWidget);
     expect(await tester.runAsync(() => db.query('sales')), isEmpty);
   });
+
+  testWidgets('no Discard record button without the right to throw away', (
+    tester,
+  ) async {
+    final outbox = SqfliteSyncOutboxRepository(db);
+    await tester.runAsync(() async {
+      await sell('s1');
+      final entry = (await outbox.pending()).firstWhere(
+        (e) => e.entityType == SyncEntities.sale,
+      );
+      await outbox.markQuarantined({entry.id: 'refused'});
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await pumpSettings(
+      tester,
+      await runtimeFor(tester, _HealthyBackend()),
+      as: User(
+        id: 'till',
+        username: 'till',
+        passwordHash: '',
+        salt: '',
+        role: 'CASHIER',
+        permissions: const ['pos', 'rights:2'],
+      ),
+    );
+    await settle();
+    await tester.ensureVisible(find.text('Rejected sync records'));
+    await tester.tap(find.text('Rejected sync records'));
+    await settle();
+    expect(find.byTooltip('Retry upload'), findsOneWidget);
+    expect(find.byTooltip('Discard record'), findsNothing);
+  });
+
 }
