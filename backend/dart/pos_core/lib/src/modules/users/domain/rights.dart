@@ -112,6 +112,53 @@ const Map<String, List<String>> kRightPages = {
   'users': ['users'],
 };
 
+/// Page names as the Users page and the audit log say them, in the order of
+/// the cards: the left column, then the right one.
+const Map<String, String> kRightPageLabels = {
+  'pos': 'POS',
+  'customers': 'Customers',
+  'history': 'Sales history',
+  'register': 'Register',
+  'bulk_orders': 'Faktur',
+  'salesman': 'Salesman',
+  'cost_profit': 'Cost prices and profit',
+  'reports': 'Reports',
+  'dashboard': 'Dashboard',
+  'register_history': 'Register history',
+  'audit': 'Audit log',
+  'users': 'Users',
+  'warehouse': 'Warehouse',
+  'pickups': 'ቀሪ እቃ',
+  'inventory': 'Inventory',
+  'purchased': 'Purchased',
+  'settings': 'Shop settings',
+};
+
+/// Whether the switch of [page] is on.
+bool rightPageOn(User user, String page) => page == 'customers'
+    ? may(user, 'customers') != Right.no
+    : page == 'settings' || kRightPages[page]!.any(user.permissions.contains);
+
+/// What the audit log says about a save. Empty: nothing changed.
+List<String> rightsChanges(User before, User after) {
+  String word(Right r) => '${r.name[0].toUpperCase()}${r.name.substring(1)}';
+  final switched = {
+    for (final page in kRightPages.keys)
+      if (rightPageOn(before, page) != rightPageOn(after, page)) page,
+  };
+  return [
+    for (final page in switched)
+      '${kRightPageLabels[page]} page '
+          '${rightPageOn(before, page) ? 'on to off' : 'off to on'}',
+    for (final rule in kRightRules)
+      if (rule.key != 'customers' &&
+          !switched.contains(rule.page) &&
+          may(before, rule.key) != may(after, rule.key))
+        '${rule.label} ${word(may(before, rule.key))} to '
+            '${word(may(after, rule.key))}',
+  ];
+}
+
 final Map<String, RightRule> kRightRulesByKey = {
   for (final rule in kRightRules) rule.key: rule,
 };

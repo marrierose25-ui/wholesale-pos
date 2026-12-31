@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:pos_core/users.dart' show kRightsMarker;
+import 'package:pos_core/users.dart' show User, kRightsMarker, rightsChanges;
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as cryptography;
 import 'package:sqflite/sqflite.dart';
@@ -817,7 +817,6 @@ class SqfliteUserRepository implements UserRepository {
     await _requireSignedInOwner();
     final rows = await _db.query(
       'users',
-      columns: ['username', 'role'],
       where: 'id = ? AND deleted_at IS NULL',
       whereArgs: [userId],
       limit: 1,
@@ -836,12 +835,15 @@ class SqfliteUserRepository implements UserRepository {
       );
       await _enqueueUser(txn, userId);
     });
+    final changes = rightsChanges(
+      User.fromMap(rows.first),
+      User.fromMap({...rows.first, 'permissions': jsonEncode(normalized)}),
+    );
+    if (changes.isEmpty) return;
     await _audit(
       userId: userId,
       action: 'USER_PERMISSIONS_SET',
-      details:
-          'Permissions for "${rows.first['username']}": '
-          '${normalized.isEmpty ? '(none)' : normalized.join(', ')}',
+      details: '${rows.first['username']}: ${changes.join(', ')}',
     );
   }
 

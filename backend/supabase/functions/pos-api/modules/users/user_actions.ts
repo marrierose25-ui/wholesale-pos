@@ -9,7 +9,7 @@ import {
   revokeActorGrants,
 } from "../../shared/auth.ts";
 import { FEATURE_KEYS } from "../../shared/authorization.ts";
-import { normalizeRights } from "../../shared/rights.ts";
+import { normalizeRights, rightsChanges } from "../../shared/rights.ts";
 
 // Refuses bad entries, then lets the database decide what an old app may drop.
 async function mergeRights(
@@ -179,13 +179,19 @@ export async function setUserPermissions(db: any, ctx: Ctx, body: any) {
   )
     .eq("customer_id", ctx.customerId).eq("id", target);
   if (up.error) throw new Error(up.error.message);
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "USER_PERMISSIONS_SET",
-    `Permissions for "${t.username}": ${perms.join(", ") || "(none)"}.`,
+  const changes = rightsChanges(
+    { role: t.role, permissions: t.permissions ?? [] },
+    { role: t.role, permissions: perms },
   );
+  if (changes.length) {
+    await audit(
+      db,
+      ctx.customerId,
+      ctx.userId,
+      "USER_PERMISSIONS_SET",
+      `${t.username}: ${changes.join(", ")}`,
+    );
+  }
   return json({ ok: true });
 }
 

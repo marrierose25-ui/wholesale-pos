@@ -69,6 +69,52 @@ export function normalizeRights(
   return [...kept.values()];
 }
 
+const PAGE_LABELS: Record<string, string> = {
+  pos: "POS",
+  customers: "Customers",
+  history: "Sales history",
+  register: "Register",
+  bulk_orders: "Faktur",
+  salesman: "Salesman",
+  cost_profit: "Cost prices and profit",
+  reports: "Reports",
+  dashboard: "Dashboard",
+  register_history: "Register history",
+  audit: "Audit log",
+  users: "Users",
+  warehouse: "Warehouse",
+  pickups: "ቀሪ እቃ",
+  inventory: "Inventory",
+  purchased: "Purchased",
+};
+
+const pageOn = (user: RightsUser, page: string): boolean =>
+  page === "customers"
+    ? may(user, "customers") !== "no"
+    : (page === "warehouse" ? WAREHOUSE_TICKS : [page]).some((t) =>
+      user.permissions.includes(t)
+    );
+
+/** What the audit log says about a save. Empty: nothing changed. */
+export function rightsChanges(before: RightsUser, after: RightsUser): string[] {
+  const word = (r: Right) => r[0].toUpperCase() + r.slice(1);
+  const switched = Object.keys(PAGE_LABELS).filter((page) =>
+    pageOn(before, page) !== pageOn(after, page)
+  );
+  const out = switched.map((page) =>
+    `${PAGE_LABELS[page]} page ${
+      pageOn(before, page) ? "on to off" : "off to on"
+    }`
+  );
+  for (const [key, rule] of RULES) {
+    const was = may(before, key), now = may(after, key);
+    if (key !== "customers" && !switched.includes(rule[1]) && was !== now) {
+      out.push(`${rule[2]} ${word(was)} to ${word(now)}`);
+    }
+  }
+  return out;
+}
+
 export const rightLabel = (key: string): string => RULES.get(key)![2];
 
 // Asking is what these do, so `ask` passes too.
