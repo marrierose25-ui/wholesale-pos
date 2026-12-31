@@ -15,6 +15,7 @@ import '../../../core/utils/date_formatter.dart';
 import 'sale_edit_flows.dart';
 import 'sale_edit_items_screen.dart';
 import 'sale_history_source.dart';
+import '../../../core/requests/requests.dart';
 
 /// Opens the sale preview.
 Future<void> openSalePreview(
@@ -90,7 +91,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         }
       } catch (_) {}
     }
-    if (deps.isOwner && sale.hasPendingVoidRequest) {
+    if (deps.canApprove && sale.hasPendingVoidRequest) {
       try {
         final requests = await deps.sales.getPendingVoidRequests(
           userId: deps.currentUser.id,
@@ -218,9 +219,19 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     final voided = sale.status == 'VOIDED';
     final pending = sale.hasPendingVoidRequest;
     final canEdit = !voided && !pending && sale.customerId != 'giveaway' && deps.inventory != null;
+    bool may(String a) => deps.currentUser.mayDo(a) || deps.currentUser.mayAsk(a);
+    final canReturn = canEdit && may('sale_return');
+    final canRaise = canEdit && may('sale_edit');
     return [
-      if (canEdit) MoreMenuItem(label: 'Edit items', onTap: _editItems),
-      if (canEdit) MoreMenuItem(label: 'Edit payments', onTap: _editPayments),
+      if (canRaise || (canEdit && may('sale_lower')))
+        MoreMenuItem(
+          label: !deps.currentUser.mayDo('sale_edit') &&
+                  deps.currentUser.mayAsk('sale_lower')
+              ? 'Ask to make it smaller'
+              : 'Edit items',
+          onTap: _editItems,
+        ),
+      if (canRaise) MoreMenuItem(label: 'Edit payments', onTap: _editPayments),
       MoreMenuItem(
         label: 'Print',
         onTap: () => printDocument(context, _buildReceipt, _fileName),
@@ -229,10 +240,17 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
         label: 'Save as PDF',
         onTap: () => savePdfDocument(context, _buildReceipt, _fileName),
       ),
-      if (canEdit) MoreMenuItem(label: 'Return items', onTap: _returnItems),
+      if (canReturn)
+        MoreMenuItem(
+          label: deps.currentUser.mayAsk('sale_return')
+              ? 'Ask to return items'
+              : 'Return items',
+          onTap: _returnItems,
+        ),
       if (!voided && !pending)
-        MoreMenuItem(label: 'Void sale', danger: true, onTap: _void),
-      if (!voided && pending && deps.isOwner && _pendingRequest != null) ...[
+        if (may('sale_void'))
+          MoreMenuItem(label: 'Void sale', danger: true, onTap: _void),
+      if (!voided && pending && deps.canApprove && _pendingRequest != null) ...[
         MoreMenuItem(label: 'Approve void', danger: true, onTap: _approveVoid),
         MoreMenuItem(label: 'Reject void', onTap: _rejectVoid),
       ],
@@ -276,6 +294,14 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
       onPrint: () => printDocument(context, _buildReceipt, _fileName),
       moreItems: _menu,
       detailsTitle: 'Sale details',
+      below: RequestsCard(
+        userId: deps.currentUser.id,
+        targetId: sale.id,
+        onAnswered: () {
+          deps.onChanged?.call();
+          _reload();
+        },
+      ),
       details: [
         HistoryDetail('Customer', name),
         HistoryDetail('Phone', _customer?.phone ?? '—'),

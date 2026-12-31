@@ -88,7 +88,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
   }
 
   Future<void> _load() async {
-    if (widget.currentUser.role != 'OWNER') {
+    if (!widget.currentUser.mayDo('conflicts')) {
       setState(() {
         _loading = false;
         _error = 'Only the owner can review inventory conflicts.';

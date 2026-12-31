@@ -199,6 +199,38 @@ class OwnerActionReconciler {
     }
   }
 
+  /// The answer to a request, as the person signed in on this device.
+  Future<void> answerRequest(
+    Map<String, Object?> body, {
+    required String userId,
+    required Future<String?> Function() license,
+    required Future<String?> Function(String userId) grantFor,
+  }) async {
+    final signed = await license();
+    final grant = await grantFor(userId);
+    if (!api.isConfigured || signed == null || grant == null) {
+      throw Exception(
+        'Sign out and sign in again with internet, then try again.',
+      );
+    }
+    try {
+      final json = await api.call('owner_void_session', {
+        'license': signed,
+        'grant': grant,
+      });
+      api.token = json['token'] as String;
+      await api.call('decide_request', body);
+    } on CloudApiException catch (e) {
+      // Without a status the server was never reached.
+      if (e.statusCode == null) {
+        throw Exception(
+          'Answering needs internet. Try again when you are online.',
+        );
+      }
+      rethrow;
+    }
+  }
+
   Future<OwnerActionReconcileResult> _release(
     List<PendingOwnerAction> pending,
   ) async {

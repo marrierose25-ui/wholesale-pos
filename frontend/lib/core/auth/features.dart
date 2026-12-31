@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pos_core/pos_core.dart';
 
+export 'package:pos_contracts/pos_contracts.dart' show normalizeFeatureKeys;
+
 /// A single tickable feature-tab permission. Both application shells build
 /// their navigation from [kFeatures] filtered by `User.can(key)`, so this
 /// registry is the one place a destination becomes grant-able to a staff
@@ -117,16 +119,3 @@ bool isGrantableFeatureKey(String key) =>
 /// this one check so the UI and the server-side stripping agree.
 bool canSeeCosts(User? user) =>
     user != null && user.can(FeatureDef.costProfit);
-
-/// Keeps only grantable keys, drops duplicates, and preserves [kFeatures]
-/// ordering so a stored list reads consistently everywhere.
-List<String> normalizeFeatureKeys(Iterable<String> keys) {
-  final seen = <String>{};
-  for (final key in keys) {
-    if (isGrantableFeatureKey(key)) seen.add(key);
-  }
-  return [
-    for (final f in kFeatures)
-      if (seen.contains(f.key)) f.key,
-  ];
-}

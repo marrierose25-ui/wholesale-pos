@@ -177,7 +177,7 @@ void main() {
     Matcher says(String text) => throwsA(
       predicate((e) => '$e'.contains(text), 'says "$text"'),
     );
-    await expectLater(undo(1, by: 'nobody'), says('Only the owner can do this.'));
+    await expectLater(undo(1, by: 'nobody'), says('User not found.'));
     await expectLater(undo(31), says('Only 30 can be undone.'));
 
     await undo(10);
@@ -239,7 +239,7 @@ void main() {
     Matcher says(String text) => throwsA(
       predicate((e) => '$e'.contains(text), 'says "$text"'),
     );
-    await expectLater(undo(1000, by: ''), says('Only the owner can do this.'));
+    await expectLater(undo(1000, by: ''), says('User not found.'));
     // The 30 of the list are undone on the list.
     await expectLater(undo(12001), says('Undo them there.'));
     await undo(12000);

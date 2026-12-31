@@ -151,7 +151,19 @@ Future<void> _startup() async {
       grantFor: actorGrantStore.grantFor,
     ),
   );
-  final runtime = SyncRuntime(service: syncService, puller: puller);
+  final runtime = SyncRuntime(
+    service: syncService,
+    puller: puller,
+    answer: (body, userId) async {
+      await ownerVoids.answerRequest(
+        body,
+        userId: userId,
+        license: actorGrantService.licenseProvider,
+        grantFor: actorGrantStore.grantFor,
+      );
+      await syncService.syncNow(forcePull: true);
+    },
+  );
   if (syncBackend.isConfigured) {
     _startSyncLoop(syncService, outbox);
   }
@@ -937,6 +949,7 @@ class _MainLayoutState extends State<MainLayout> {
   /// shown. Show them now instead of when the page is next opened.
   void _onSyncStatusChanged() {
     if ((_syncStatus?.value.applied ?? 0) <= 0) return;
+    _shell.currentState?.reloadUser().ignore();
     _shell.currentState?.refreshCurrent();
   }
 

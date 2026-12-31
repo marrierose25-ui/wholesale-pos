@@ -1,4 +1,5 @@
 export 'src/api/cloud_api_client.dart';
+export 'src/repositories/requests/cloud_action_request_repository.dart';
 export 'src/repositories/reporting/cloud_reporting_repository.dart';
 export 'src/sync/supabase_sync_backend.dart';
 export 'src/sync/sync_gateway_backend.dart';

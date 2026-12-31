@@ -46,7 +46,13 @@ import {
   setupOwner,
   verifyJwt,
 } from "./shared/auth.ts";
-import { checkAuthorization } from "./shared/authorization.ts";
+import { checkAuthorization, OWNER } from "./shared/authorization.ts";
+import {
+  ASK_ALLOWED,
+  may,
+  requiredActions,
+  rightLabel,
+} from "./shared/rights.ts";
 import {
   bestEffortSourceAddress,
   CORS_HEADERS,
@@ -71,6 +77,7 @@ import * as shopProfile from "./modules/settings/shop_profile_actions.ts";
 import * as backup from "./modules/settings/backup.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
+import * as requests from "./modules/requests/request_actions.ts";
 import * as salesman from "./modules/salesman/salesman_actions.ts";
 
 type Handler = (db: any, ctx: Ctx, body: any) => Promise<Response>;
@@ -209,6 +216,11 @@ export const ACTIONS: Record<string, Handler> = {
   get_workers_pay: register.getWorkersPay,
   pay_workers: register.payWorkers,
 
+  // Requests that wait for a yes. `decide_request` is in handleRequest.
+  ask_request: requests.askRequest,
+  take_back_request: requests.takeBackRequest,
+  list_requests: requests.listRequests,
+
   // Users
   me: users.me,
   list_users: users.listUsers,
@@ -305,6 +317,71 @@ export const ACTIONS: Record<string, Handler> = {
   list_audit: reporting.listAudit,
 };
 
+async function refusedRight(
+  db: any,
+  ctx: Ctx,
+  action: string,
+  body: any,
+): Promise<Response | null> {
+  const actor = { role: ctx.role, permissions: ctx.permissions ?? [] };
+  if (actor.role === OWNER) return null;
+  for (const key of await requiredActions(db, ctx, actor, action, body)) {
+    const right = may(actor, key);
+    if (right === "no") {
+      return json(
+        { ok: false, error: `You may not do this: ${rightLabel(key)}.` },
+        403,
+      );
+    }
+    if (right === "ask" && !ASK_ALLOWED.has(action)) {
+      return json({
+        ok: false,
+        code: "ASK_FIRST",
+        error: "This needs a yes from someone else.",
+      }, 403);
+    }
+  }
+  const own = OWN_REQUEST[action];
+  if (own) {
+    const [table, idColumn, byColumn, field] = own;
+    const { data, error } = await db.from(table).select(byColumn)
+      .eq("customer_id", ctx.customerId).eq(idColumn, body?.[field] ?? "")
+      .maybeSingle();
+    if (error) throw new Error(`own request: ${error.message}`);
+    if (data?.[byColumn] === ctx.userId) {
+      return json({
+        ok: false,
+        error: "Someone else has to say yes to your own request.",
+      }, 403);
+    }
+  }
+  return null;
+}
+
+// action -> where the request is and who asked for it. The main owner is
+// skipped above, so only others are held back from their own request.
+const OWN_REQUEST: Record<string, [string, string, string, string]> = {
+  approve_void: ["void_requests", "id", "requested_by", "request_id"],
+  approve_cash_void: [
+    "cash_movements",
+    "id",
+    "void_requested_by",
+    "movement_id",
+  ],
+  approve_purchase_void: [
+    "direct_purchases",
+    "void_request_id",
+    "void_requested_by",
+    "request_id",
+  ],
+  approve_salesman_payment: [
+    "salesman_payments",
+    "id",
+    "created_by",
+    "payment_id",
+  ],
+};
+
 export async function handleRequest(
   req: Request,
   db?: any,
@@ -361,10 +438,27 @@ export async function handleRequest(
       deviceId: str(body.device_id) || null,
     };
 
-    const handler = ACTIONS[action];
+    const handler = action === "decide_request"
+      ? (db: any, ctx: Ctx, body: any) =>
+        requests.decideRequest(db, ctx, body, async (name, asCtx, wanted) => {
+          // The same page and right checks as a press of this person.
+          const gate = await checkAuthorization(
+            db,
+            { ...session!, voidsOnly: false },
+            name,
+          );
+          if (gate.error) {
+            return json({ ok: false, error: gate.error }, gate.status ?? 403);
+          }
+          return await refusedRight(db, asCtx, name, wanted) ??
+            await ACTIONS[name](db, asCtx, wanted);
+        })
+      : ACTIONS[action];
     if (!handler) {
       return json({ ok: false, error: `Unknown action: ${action}` }, 400);
     }
+    const refused = await refusedRight(client, ctx, action, body);
+    if (refused) return refused;
     const key = str(body.request_key).slice(0, 64);
     if (!key) return await handler(client, ctx, body);
 

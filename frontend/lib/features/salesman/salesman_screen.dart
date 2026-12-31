@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/auth/features.dart' show canSeeCosts;
 import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
@@ -47,7 +48,10 @@ class SalesmanScreenState extends State<SalesmanScreen>
   bool _finished = false;
   final _period = PeriodController(preset: DataPeriodPreset.thisMonth);
 
-  bool get _owner => widget.currentUser.role == 'OWNER';
+  bool get _newItems => widget.currentUser.mayDo('salesman_items');
+  bool get _seesCost =>
+      widget.currentUser.role == 'OWNER' ||
+      (canSeeCosts(widget.currentUser) && _newItems);
 
   @override
   void initState() {
@@ -135,11 +139,11 @@ class SalesmanScreenState extends State<SalesmanScreen>
         showBack: false,
         actions: [
           if (_tab == 1) PeriodButton(controller: _period),
-          if (_owner && _tab != 1 && !isPhone(context)) newItem,
+          if (_newItems && _tab != 1 && !isPhone(context)) newItem,
           RefreshButton(onRefresh: refresh),
         ],
       ),
-      bottomNavigationBar: _owner && _tab == 0
+      bottomNavigationBar: _newItems && _tab == 0
           ? PhoneActionBar.of(context, [newItem])
           : null,
       body: Column(
@@ -150,7 +154,7 @@ class SalesmanScreenState extends State<SalesmanScreen>
             child: Align(
               alignment: Alignment.centerLeft,
               child: AppSegmented(
-                tabs: ['Items', 'History', if (_owner) 'Dashboard'],
+                tabs: ['Items', 'History', if (_seesCost) 'Dashboard'],
                 selectedIndex: _tab,
                 onSelect: (i) => setState(() => _tab = i),
               ),

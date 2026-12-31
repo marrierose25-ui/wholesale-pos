@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../rights.dart';
+
 class User {
   final String id;
 
@@ -39,6 +41,12 @@ class User {
   /// OWNER returns true for everything; every other account is limited to the
   /// exact set it was ticked at creation / last edit.
   bool can(String feature) => role == 'OWNER' || permissions.contains(feature);
+
+  /// Alone, without asking. See [may].
+  bool mayDo(String action) => may(this, action) == Right.yes;
+
+  /// Only by asking. See [may].
+  bool mayAsk(String action) => may(this, action) == Right.ask;
 
   Map<String, dynamic> toMap() {
     return {

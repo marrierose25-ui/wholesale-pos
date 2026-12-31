@@ -19,6 +19,7 @@ import '../sales/history/sale_history_source.dart';
 import '../salesman/salesman_dialogs.dart';
 import 'register_history_screen.dart';
 import 'register_kit.dart';
+import '../../core/requests/requests.dart';
 
 /// The register. There is no closing: the day
 /// resets at midnight and the drawer cash carries over. KPI row, today's
@@ -97,7 +98,8 @@ class RegisterScreenState extends State<RegisterScreen>
   String? _loadError;
   int _filter = 0;
 
-  bool get _isOwner => widget.currentUser.role == 'OWNER';
+  bool get _approves => widget.currentUser.mayDo('approve_requests');
+  bool get _pays => widget.currentUser.mayDo('pay_workers');
 
   DateTime get _today {
     final now = toAddisAbabaTime(DateTime.now());
@@ -156,7 +158,7 @@ class RegisterScreenState extends State<RegisterScreen>
       var cashVoids = const <CashMovement>[];
       var purchaseVoids = const <DirectPurchase>[];
       var salesmanWaiting = const <(SalesmanSale, SalesmanPayment)>[];
-      if (_isOwner) {
+      if (_approves) {
         try {
           final book = await widget.salesman?.book(userId: userId);
           salesmanWaiting = [
@@ -190,7 +192,7 @@ class RegisterScreenState extends State<RegisterScreen>
         try {
           workersBalance = await workersPay.balance();
           workersEntries = await workersPay.entries(window: true);
-          if (_isOwner) {
+          if (_pays) {
             paidTwice = possibleWorkersDoublePayment(await workersPay.entries());
             if (paidTwice != null &&
                 await widget.getSetting?.call(_putAwayKey(paidTwice)) != null) {
@@ -258,7 +260,7 @@ class RegisterScreenState extends State<RegisterScreen>
     if (balance == null) return;
     final paid = await showWorkersPayDialog(
       context,
-      isOwner: _isOwner,
+      isOwner: _pays,
       balance: balance,
       entries: _workersEntries,
       userId: widget.currentUser.id,
@@ -423,16 +425,18 @@ class RegisterScreenState extends State<RegisterScreen>
     final canHistory = widget.currentUser.can('register_history');
     final phone = isPhone(context);
     final cashButtons = [
-      _ActionPill(
-        label: '+ Cash in',
-        color: AppDesign.amountGreen,
-        onTap: _shift == null ? null : () => _newMovement(true),
-      ),
-      _ActionPill(
-        label: '− Cash out',
-        color: AppDesign.amountRed,
-        onTap: _shift == null ? null : () => _newMovement(false),
-      ),
+      if (widget.currentUser.mayDo('cash_in'))
+        _ActionPill(
+          label: '+ Cash in',
+          color: AppDesign.amountGreen,
+          onTap: _shift == null ? null : () => _newMovement(true),
+        ),
+      if (widget.currentUser.mayDo('cash_out'))
+        _ActionPill(
+          label: '− Cash out',
+          color: AppDesign.amountRed,
+          onTap: _shift == null ? null : () => _newMovement(false),
+        ),
     ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
@@ -509,7 +513,7 @@ class RegisterScreenState extends State<RegisterScreen>
                 const SizedBox(height: 14),
                 _paidTwiceCard(_paidTwice!),
               ],
-              if (_isOwner &&
+              if (_approves &&
                   (_saleVoids.isNotEmpty ||
                       _cashVoids.isNotEmpty ||
                       _purchaseVoids.isNotEmpty ||
@@ -517,6 +521,10 @@ class RegisterScreenState extends State<RegisterScreen>
                 const SizedBox(height: 14),
                 _waitingCard(),
               ],
+              RequestsCard(
+                userId: widget.currentUser.id,
+                onAnswered: () => loadData(silent: true),
+              ),
             ],
           );
           return ListView(

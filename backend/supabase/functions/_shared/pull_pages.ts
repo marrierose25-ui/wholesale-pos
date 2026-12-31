@@ -113,6 +113,12 @@ export const PULL_TABLES: Record<
   },
   cash_movements: { from: "cash_movements", select: "*" },
   void_requests: { from: "void_requests", select: "*" },
+  // Without `wanted` and `base`: a purchase has costs in it.
+  action_requests: {
+    from: "action_requests",
+    select:
+      "id, action, target_type, target_id, line, asked_by, asked_at, status, decided_by, decided_at, note, created_at, updated_at, received_at",
+  },
   // Warehouse Picklists (Digital Fulfillment): independent of the ledger, so
   // their own mirror tables read straight through with no column masking.
   picklists: { from: "picklists", select: "*" },

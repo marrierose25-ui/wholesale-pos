@@ -8,6 +8,10 @@ Warehouse takes and give undos travel in the same groups as before. Items and
 customers that arrive through the sync are written to the audit log by the
 server, with the signed-in user as the actor.
 
+`action_requests` rows are pushed and pulled like other records (entity
+`action_request`); a sale pushed by someone without the right is stored and
+noted, never refused.
+
 Picklist item rows carry `qty_scale` alongside `requested_qty` and
 `taken_qty`. The scale is 1 for whole units and 1000 for thousandths.
 Messages without the scale retain the stored scale when merging an existing row.

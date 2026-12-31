@@ -1,3 +1,4 @@
+import 'feature_gate.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -48,6 +49,10 @@ class SqfliteCreditRepository implements CreditRepository {
       );
     }
     final phone = isBerari ? null : _blankToNull(customer.phone);
+    // Only [deleteCustomer] deletes.
+    if (!isBerari && customer.deletedAt != null) {
+      throw Exception('A customer can not be removed this way.');
+    }
     await _db.transaction((txn) async {
       final existing = await txn.query(
         'pos_customers',
@@ -55,6 +60,7 @@ class SqfliteCreditRepository implements CreditRepository {
         whereArgs: [id],
         limit: 1,
       );
+      await _requireSave(txn, existing.firstOrNull, name, phone, customer);
       var customerNo = customer.customerNo ??
           (existing.isEmpty ? null : existing.first['customer_no'] as int?);
       // A new customer gets the next local number when the
@@ -74,7 +80,6 @@ class SqfliteCreditRepository implements CreditRepository {
         customerNo: customerNo,
         createdAt: customer.createdAt,
         updatedAt: now,
-        deletedAt: isBerari ? null : customer.deletedAt,
       );
       await txn.insert(
         'pos_customers',
@@ -84,6 +89,28 @@ class SqfliteCreditRepository implements CreditRepository {
       await AuditChanges.customer(txn, existing.firstOrNull, row.toMap());
       await _enqueueCustomer(txn, row.id);
     });
+  }
+
+  /// Adding also works from the till; changing a stored one needs its right.
+  Future<void> _requireSave(
+    DatabaseExecutor txn,
+    Map<String, Object?>? stored,
+    String name,
+    String? phone,
+    PosCustomer next,
+  ) async {
+    final actor = await rightsUser(txn, SyncOutbox.signedInUserId);
+    if (actor == null) return;
+    if (stored == null) {
+      if (!mayAddCustomer(actor)) {
+        throw Exception('You may not do this: Add and edit customers.');
+      }
+    } else if (stored['deleted_at'] != null ||
+        stored['name'] != name ||
+        stored['phone'] != phone ||
+        stored['notes'] != _blankToNull(next.notes)) {
+      await requireAction(txn, actor.id, 'customer_save');
+    }
   }
 
   @override
@@ -101,18 +128,7 @@ class SqfliteCreditRepository implements CreditRepository {
     await _db.transaction((txn) async {
       // Removing a customer is an owner action. A cashier who could
       // delete would hide the debtor whose money the owner is chasing.
-      final actors = await txn.query(
-        'users',
-        columns: ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [actorUserId],
-        limit: 1,
-      );
-      if (actors.isEmpty ||
-          actors.first['role'] != 'OWNER' ||
-          actors.first['is_active'] != 1) {
-        throw Exception('Only an active owner can remove a customer.');
-      }
+      await requireAction(txn, actorUserId, 'customer_delete');
       final open = await txn.rawQuery(
         "SELECT 1 FROM bulk_orders WHERE customer_id = ? AND archived_at IS NULL AND cancelled_at IS NULL LIMIT 1",
         [customerId],

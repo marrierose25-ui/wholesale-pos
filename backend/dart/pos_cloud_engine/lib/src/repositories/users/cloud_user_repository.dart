@@ -1,3 +1,4 @@
+import 'package:pos_core/users.dart' show kRightsMarker;
 import 'package:pos_contracts/pos_contracts.dart';
 import '../../api/cloud_api_client.dart';
 
@@ -71,7 +72,7 @@ class CloudUserRepository implements UserRepository {
       'username': phone,
       'password': password,
       'role': role,
-      'permissions': permissions,
+      'permissions': [...permissions, kRightsMarker],
     });
   }
 
@@ -110,7 +111,7 @@ class CloudUserRepository implements UserRepository {
   ) async {
     await _api.call('set_user_permissions', {
       'target_user_id': userId,
-      'permissions': permissions,
+      'permissions': [...permissions, kRightsMarker],
     });
   }
 

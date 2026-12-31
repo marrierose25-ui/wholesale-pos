@@ -1,3 +1,4 @@
+import '../repositories/action_request_repository.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../auth/session_store.dart';
@@ -60,6 +61,9 @@ abstract class AppBackend {
   /// reporting endpoints (stats come from the sales stream).
   ReportingRepository? get reporting => null;
   UserRepository get users;
+
+  /// Requests that wait for a yes. Null: the backend has none.
+  ActionRequestRepository? get actionRequests => null;
   ShiftRepository get shifts;
 
   /// Warehouse Picklists (Digital Fulfillment). Null by default: the browser

@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:pos_core/users.dart' show User, kRightsMarker, rightsChanges;
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as cryptography;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'feature_gate.dart';
 import '../sync/sync_outbox.dart';
 import '../util/isolate_runner.dart'
     if (dart.library.io) '../util/isolate_runner_native.dart';
@@ -565,6 +567,13 @@ class SqfliteUserRepository implements UserRepository {
     return null;
   }
 
+  /// Accounts are the owner's. Nobody signed in: the first owner of a new
+  /// device, and tests that predate the check.
+  Future<void> _requireSignedInOwner() async {
+    final actor = SyncOutbox.signedInUserId;
+    if (actor != null) await requireOwner(_db, actor);
+  }
+
   @override
   Future<void> createUser(
     String username,
@@ -572,6 +581,7 @@ class SqfliteUserRepository implements UserRepository {
     String role, {
     List<String> permissions = const [],
   }) async {
+    await _requireSignedInOwner();
     final name = _requirePhone(username);
     if (!UserRepository.roles.contains(role)) {
       throw Exception('Invalid role.');
@@ -582,7 +592,7 @@ class SqfliteUserRepository implements UserRepository {
     // validated subset it was given (unknown keys dropped, registry order).
     final perms = role == 'OWNER'
         ? kOwnerPermissions
-        : normalizeFeatureKeys(permissions);
+        : normalizeFeatureKeys([...permissions, kRightsMarker]);
 
     final salt = _generateSalt();
     final hash = await _hashPassword(password, salt);
@@ -804,9 +814,9 @@ class SqfliteUserRepository implements UserRepository {
     String userId,
     List<String> permissions,
   ) async {
+    await _requireSignedInOwner();
     final rows = await _db.query(
       'users',
-      columns: ['username', 'role'],
       where: 'id = ? AND deleted_at IS NULL',
       whereArgs: [userId],
       limit: 1,
@@ -815,7 +825,7 @@ class SqfliteUserRepository implements UserRepository {
     if (rows.first['role'] == 'OWNER') {
       throw Exception('Owner accounts bypass feature permissions.');
     }
-    final normalized = normalizeFeatureKeys(permissions);
+    final normalized = normalizeFeatureKeys([...permissions, kRightsMarker]);
     await _db.transaction((txn) async {
       await txn.update(
         'users',
@@ -825,12 +835,15 @@ class SqfliteUserRepository implements UserRepository {
       );
       await _enqueueUser(txn, userId);
     });
+    final changes = rightsChanges(
+      User.fromMap(rows.first),
+      User.fromMap({...rows.first, 'permissions': jsonEncode(normalized)}),
+    );
+    if (changes.isEmpty) return;
     await _audit(
       userId: userId,
       action: 'USER_PERMISSIONS_SET',
-      details:
-          'Permissions for "${rows.first['username']}": '
-          '${normalized.isEmpty ? '(none)' : normalized.join(', ')}',
+      details: '${rows.first['username']}: ${changes.join(', ')}',
     );
   }
 

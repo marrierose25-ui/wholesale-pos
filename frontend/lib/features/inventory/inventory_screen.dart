@@ -302,7 +302,7 @@ class InventoryScreenState extends State<InventoryScreen>
 
   void _openConflicts() async {
     final repository = widget.conflictRepository;
-    if (repository == null || widget.currentUser?.role != 'OWNER') return;
+    if (repository == null || !_may('conflicts')) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => InventoryConflictsScreen(
@@ -338,7 +338,8 @@ class InventoryScreenState extends State<InventoryScreen>
       MaterialPageRoute(
         builder: (_) => StoresScreen(
           repository: widget.repository,
-          canManagePosDeduction: widget.currentUser?.role == 'OWNER',
+          canManagePosDeduction: _may('store_switches'),
+          canEditStores: _may('store_edit'),
           currentUserId: widget.currentUser?.id ?? '',
           onDataChanged: widget.onDataChanged,
         ),
@@ -624,8 +625,10 @@ class InventoryScreenState extends State<InventoryScreen>
     if (mounted) setState(() => _categories = categories);
   }
 
+  /// No signed-in person only in old tests.
+  bool _may(String action) => widget.currentUser?.mayDo(action) ?? false;
+
   List<MoreMenuItem> _menuItems() {
-    final isOwner = widget.currentUser?.role == 'OWNER';
     return [
       if (widget.stockOperationsRepository != null &&
           widget.currentUser != null)
@@ -633,7 +636,7 @@ class InventoryScreenState extends State<InventoryScreen>
       MoreMenuItem(label: 'Stores', onTap: _openStores),
       if (widget.onOpenPurchased != null)
         MoreMenuItem(label: 'Purchased', onTap: widget.onOpenPurchased!),
-      if (isOwner && widget.conflictRepository != null)
+      if (_may('conflicts') && widget.conflictRepository != null)
         MoreMenuItem(label: 'Inventory conflicts', onTap: _openConflicts),
       MoreMenuItem(label: 'Manage categories', onTap: () => once(this, _showCategoriesDialog)),
       MoreMenuItem(
@@ -661,12 +664,14 @@ class InventoryScreenState extends State<InventoryScreen>
             const StatusChip('Inactive items', tone: StatusTone.amber),
         ],
         actions: [
-          if (!isPhone(context)) mainButton,
+          if (!isPhone(context) && _may('item_add')) mainButton,
           RefreshButton(onRefresh: refresh),
           MoreMenu(items: _menuItems()),
         ],
       ),
-      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
+      bottomNavigationBar: _may('item_add')
+          ? PhoneActionBar.of(context, [mainButton])
+          : null,
       body: AppBackground(
         child: LayoutBuilder(
           builder: (context, constraints) {

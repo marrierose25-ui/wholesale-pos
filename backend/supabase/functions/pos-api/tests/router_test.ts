@@ -4,6 +4,7 @@
 // scoping, dispatch, response shapes, pagination, and audit writes — all
 // against the in-memory MockDb (no network, no production credentials).
 
+import { RIGHTS_GATED } from "../shared/rights.ts";
 import "./test_env.ts";
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import {
@@ -757,19 +758,19 @@ function creditDb(
 Deno.test("bulk order money actions are owner-only", async () => {
   const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
   for (
-    const action of [
-      "faktur_pay",
-      "faktur_undo_payment",
-      "set_bulk_order_rest_moved",
-      "unrelease_bulk_order",
-      "untake_bulk_order_line",
-      "save_bulk_customer",
-      "remove_bulk_customer",
+    const [action, label] of [
+      ["faktur_pay", "Mark a faktur paid"],
+      ["faktur_undo_payment", "Undo a faktur payment"],
+      ["set_bulk_order_rest_moved", "Mark the rest moved"],
+      ["unrelease_bulk_order", "Take back a release"],
+      ["untake_bulk_order_line", "Undo a Give"],
+      ["save_bulk_customer", "Cities, customers and discounts"],
+      ["remove_bulk_customer", "Cities, customers and discounts"],
     ]
   ) {
     const r = await cashierCall(db, action, { order_id: "bo-1" });
     assertEquals(r.status, 403, `${action} must refuse a cashier`);
-    assertEquals(r.json.error, "Owner access required.");
+    assertEquals(r.json.error, `You may not do this: ${label}.`);
   }
 });
 
@@ -809,7 +810,7 @@ Deno.test("save_shop_profile is owner-only; get_shop_profile allows any signed-i
     shop_profile: { name: "Nope" },
   });
   assertEquals(saveRes.status, 403);
-  assertEquals(saveRes.json.error, "Owner access required.");
+  assertEquals(saveRes.json.error, "You may not do this: Shop details.");
   const getRes = await cashierCall(db, "get_shop_profile", {});
   assert(
     getRes.status !== 403,
@@ -821,7 +822,7 @@ Deno.test("delete_credit_customer is owner-only", async () => {
   const db = creditDb(0);
   const r = await cashierCall(db, "delete_credit_customer", { id: "c1" });
   assertEquals(r.status, 403);
-  assertEquals(r.json.error, "Owner access required.");
+  assertEquals(r.json.error, "You may not do this: Delete a customer.");
   // The row must survive a rejected delete.
   const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
   assertEquals(live.length, 1);
@@ -1150,6 +1151,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_salesman_sale",
   "undo_salesman_payment",
   "return_salesman_sale",
+  "ask_request",
+  "take_back_request",
+  "list_requests",
 ];
 
 Deno.test(
@@ -1157,11 +1161,18 @@ Deno.test(
   () => {
     // Password change is intentionally the sole self-service exception: any
     // authenticated active user may change their own credentials.
-    const selfService = new Set(["change_password"]);
+    // The requests are gated by their SQL: whose, and which right.
+    const selfService = new Set([
+      "change_password",
+      "ask_request",
+      "take_back_request",
+      "list_requests",
+    ]);
     const unclassified = Object.keys(ACTIONS).filter((action) =>
       !OWNER_ONLY.has(action) &&
       !Object.hasOwn(ACTION_FEATURES, action) &&
       !COST_REPORTS.has(action) &&
+      !RIGHTS_GATED.has(action) &&
       !selfService.has(action)
     );
     assertEquals(unclassified, []);
@@ -1353,6 +1364,14 @@ Deno.test("a page opened by one tick gets every list that page reads", () => {
     warehouse_fill: ["list_bulk_orders", "get_bulk_order", "get_customers"],
     bulk_orders: ["list_credit_customers", "list_sellable_stores"],
     bulk_orders_take: ["list_picklists", "get_picklist_items", "get_customers"],
+    // Editing works from these pages without POS or Inventory.
+    history: [
+      "get_sale",
+      "get_sale_revisions",
+      "search_pos_products",
+      "list_sellable_stores",
+    ],
+    purchased: ["list_products", "list_stores", "list_inventory"],
   };
   for (const [tick, actions] of Object.entries(pages)) {
     for (const action of actions) {
@@ -1430,4 +1449,54 @@ Deno.test("a press sent again after a lost answer runs once", async () => {
   assertEquals(runs, 1);
   answer = { busy: true };
   assertEquals((await press()).status, 425);
+});
+
+// A yes runs the normal action once; the second approver gets the same answer.
+Deno.test("decide_request carries a request out once", async () => {
+  let answer: unknown = null;
+  let claimed = false;
+  const seen: string[] = [];
+  const ok = (data: unknown) => () => data;
+  const db = createMockDb({
+    ...baseSeed(),
+    action_requests: [{ id: "r1", customer_id: CID, asked_by: "d" }],
+  }, {
+    pos_request_claim: () => {
+      const data = claimed ? answer : null;
+      claimed = true;
+      return data;
+    },
+    pos_request_done: (p: Row) => {
+      answer = p.p_answer;
+      return null;
+    },
+    pos_ask_take: ok({
+      action: "pickup_refund",
+      wanted: {
+        sale_id: "s1",
+        refund_method: "CASH",
+        lines: [{ sale_item_id: "i1", quantity_milliunits: 1000 }],
+      },
+    }),
+    pos_ask_finish: (p: Row) => {
+      seen.push(`finish ${p.p_ok}`);
+      return null;
+    },
+    pos_cancel_pickup_remainder: () => {
+      seen.push("refund");
+      return { refund_minor: 500 };
+    },
+  });
+  const token = await tokenFor(OWNER_ID, CID, "OWNER", 0);
+  for (let i = 0; i < 2; i++) {
+    const r = await call(db, "decide_request", { id: "r1", yes: true }, {
+      token,
+    });
+    assertEquals(
+      [r.status, r.json?.refund_minor],
+      [200, 500],
+      JSON.stringify(r.json),
+    );
+  }
+  assertEquals(seen, ["refund", "finish true", "finish true"]);
 });

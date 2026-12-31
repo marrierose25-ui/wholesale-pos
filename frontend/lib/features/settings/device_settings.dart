@@ -111,7 +111,7 @@ class _DeviceSyncSectionState extends State<DeviceSyncSection> {
       builder: (dialogContext) => _QuarantineReviewDialog(
         service: service,
         userId: widget.user.id,
-        isOwner: _isOwner,
+        isOwner: widget.user.mayDo('refused_drop'),
       ),
     );
   }
@@ -546,14 +546,15 @@ class _DeviceDataTilesState extends State<DeviceDataTiles> {
     return Column(
       children: [
         // A build without cloud can never send them: no row there.
-        if (const bool.hasEnvironment('WHOLESALE_POS_API_URL') ||
-            _pendingStoreCorrupt) ...[
+        if (widget.user.role == 'OWNER' &&
+            (const bool.hasEnvironment('WHOLESALE_POS_API_URL') ||
+                _pendingStoreCorrupt)) ...[
           // Persistent owner recovery for voids recorded offline. Owner-gated
           // by the enclosing owner section; the server re-verifies anyway.
           _pendingTile(),
           const Divider(height: 1, indent: 56),
         ],
-        if (widget.driveBackup != null) ...[
+        if (widget.user.role == 'OWNER' && widget.driveBackup != null) ...[
           DriveBackupTile(
             backup: widget.driveBackup!,
             ownerId: widget.user.id,

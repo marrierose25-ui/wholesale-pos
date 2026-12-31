@@ -1,6 +1,6 @@
 # Device database
 
-SQLite, schema version **3**. The version is defined once:
+SQLite, schema version **4** (4 added `action_requests`). The version is defined once:
 `LocalDatabase.schemaVersion` in
 `backend/dart/pos_local_engine/lib/src/database/local_database.dart`. Every
 table, index and trigger is written once in `schema.dart` beside it, which is

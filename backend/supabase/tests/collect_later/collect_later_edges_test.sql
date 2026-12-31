@@ -393,7 +393,7 @@ SELECT pg_temp.expect_true('a hand-over is undone without moving stock',
   pg_temp.undo_hand('rf-owner', 1000) IS NOT NULL AND pg_temp.used() = 4000
   AND pg_temp.stock('rf-wh') = 1000 AND pg_temp.stock('rf-store') = 2000, pg_temp.used()::text);
 SELECT pg_temp.expect_true('a worker cannot send an undo',
-  pg_temp.sync_undo('rf-pick', 'undo-1', 1000) LIKE '%Only the owner can do this.' AND pg_temp.used() = 4000, '');
+  pg_temp.sync_undo('rf-pick', 'undo-1', 1000) LIKE '%You may not do this: Undo a Give.' AND pg_temp.used() = 4000, '');
 SELECT pg_temp.expect_true('an owner''s device can',
   pg_temp.sync_undo('rf-owner', 'undo-2', 1500) = 'APPLIED' AND pg_temp.used() = 2500, pg_temp.used()::text);
 SELECT pg_temp.expect_true('but not more than was handed over',

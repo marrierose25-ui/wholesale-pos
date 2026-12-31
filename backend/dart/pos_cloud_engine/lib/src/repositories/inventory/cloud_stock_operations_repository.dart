@@ -28,12 +28,12 @@ class CloudStockOperationsRepository implements StockOperationsRepository {
     if (deltaMilliunits == 0) {
       throw Exception('Adjustment quantity cannot be zero.');
     }
-    final res = await _api.call('stock_adjust', {
-      'store_id': storeId,
-      'product_id': productId,
-      'delta_milliunits': deltaMilliunits,
-      'reason': ?reason,
-    });
+    final res = await _api.call('stock_adjust', stockAdjustBody(
+      storeId: storeId,
+      productId: productId,
+      deltaMilliunits: deltaMilliunits,
+      reason: reason,
+    ));
     return _operation(res['operation']);
   }
 

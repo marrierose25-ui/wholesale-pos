@@ -461,8 +461,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
           picklist: entry.picklist,
           userId: widget.currentUser.id,
           canEdit: _canCreate || _isOwner,
+          canDeleteList: widget.currentUser.mayDo('list_delete'),
           canTake: _canTake,
-          canUndoGive: _isOwner,
+          canUndoGive: widget.currentUser.mayDo('give_undo'),
           onTakeOffSale: (context, {required wholeList}) =>
               _takeOffSale(context, entry.picklist, wholeList: wholeList),
           onEditSale:
@@ -1166,7 +1167,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
     final items = <MoreMenuItem>[
       if (widget.canTake && _left(l) > 0 && !_later(l))
         MoreMenuItem(label: 'Send this to ቀሪ እቃ', onTap: () => _leave(l)),
-      if (widget.currentUser.role == 'OWNER' &&
+      if (widget.currentUser.mayDo('give_undo') &&
           _given(l) > 0 &&
           _order.archivedAt == null)
         MoreMenuItem(label: 'Undo give', onTap: () => _undoGiveLine(l)),
@@ -1350,7 +1351,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             items: [
               if (widget.canTake && _anyLeft)
                 MoreMenuItem(label: 'Give all', onTap: _giveAll),
-              if (widget.currentUser.role == 'OWNER' &&
+              if (widget.currentUser.mayDo('give_undo') &&
                   _order.archivedAt == null &&
                   _lines.any((l) => _given(l) > 0))
                 MoreMenuItem(label: 'Undo all gives', onTap: _undoAllGives),

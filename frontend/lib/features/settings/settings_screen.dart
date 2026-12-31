@@ -422,7 +422,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       key: const ValueKey('settings_people'),
     );
     final sections = <Widget>[
-      if (_isOwner && widget.backend.shopProfile != null)
+      if (widget.currentUser.mayDo('shop_details') &&
+          widget.backend.shopProfile != null)
         _sectionCard(
           'Shop details',
           Padding(
@@ -434,7 +435,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           key: const ValueKey('settings_shop'),
         ),
-      if (_isOwner && widget.backend.shopProfile != null)
+      if (widget.currentUser.mayDo('banks') &&
+          widget.backend.shopProfile != null)
         _sectionCard(
           'Banks',
           Padding(
@@ -506,6 +508,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ],
           ),
+          key: const ValueKey('settings_data'),
+        ),
+      // Saving a backup alone; restore and the rest stay the owner's.
+      if (!_isOwner && widget.currentUser.mayDo('backup'))
+        _sectionCard(
+          'Data',
+          _extras?.dataTop ??
+              ListTile(
+                leading: const Icon(CupertinoIcons.square_arrow_down),
+                title: const Text('Export Data (Backup)'),
+                onTap: _isExporting ? null : _saveWebBackup,
+              ),
           key: const ValueKey('settings_data'),
         ),
       appearance,

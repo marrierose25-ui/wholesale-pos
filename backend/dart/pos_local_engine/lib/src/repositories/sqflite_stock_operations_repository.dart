@@ -49,7 +49,11 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       throw Exception('Adjustment quantity cannot be zero.');
     }
     return _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(
+        txn,
+        userId,
+        deltaMilliunits > 0 ? 'stock_raise' : 'stock_lower',
+      );
       final stock = await _stockRow(txn, storeId, productId);
       final opId = _uuid.v4();
       final now = DateTime.now();
@@ -100,10 +104,16 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       throw Exception('On-hand quantity cannot be negative.');
     }
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
       final stock = await _stockRow(txn, storeId, productId);
       final current = (stock['on_hand_milliunits'] as num).toInt();
       final delta = newOnHandMilliunits - current;
+      if (delta != 0) {
+        await requireAction(
+          txn,
+          userId,
+          delta > 0 ? 'stock_raise' : 'stock_lower',
+        );
+      }
       if (delta == 0) return;
       final now = DateTime.now();
       final operationId = _uuid.v4();
@@ -151,7 +161,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       throw Exception('Source and destination stores must differ.');
     }
     return _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'stock_move');
       await _requireLiveStore(txn, fromStoreId);
       await _requireLiveStore(txn, toStoreId);
       final source = await _stockRow(txn, fromStoreId, productId);
@@ -225,7 +235,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       }
     }
     return _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'stocktake');
       await _requireLiveStore(txn, storeId);
       final opId = _uuid.v4();
       final now = DateTime.now();
@@ -260,7 +270,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     required String userId,
   }) async {
     return _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'stocktake');
       final op = await _loadOperationOrThrow(txn, operationId);
       if (op.kind != StockOperationKind.stocktake) {
         throw Exception('Only a stocktake can be confirmed this way.');
@@ -324,7 +334,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'stocktake');
       final op = await _loadOperationOrThrow(txn, operationId);
       if (op.kind != StockOperationKind.stocktake) {
         throw Exception('Only a stocktake can be cancelled this way.');

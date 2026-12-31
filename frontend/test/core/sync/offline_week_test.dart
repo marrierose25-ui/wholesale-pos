@@ -605,6 +605,8 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
         SyncEntities.bulkCustomerPrice,
         SyncEntities.salePickup,
         SyncEntities.purchaseReceipt,
+        // In core/repositories/action_request_test.dart.
+        SyncEntities.actionRequest,
         // In integration/busy_shop_local_test.dart.
         SyncEntities.cashVoid,
       }.contains(t))

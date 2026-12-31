@@ -82,6 +82,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     }
 
     await _db.transaction((txn) async {
+      await requireAction(txn, SyncOutbox.signedInUserId, 'warehouse');
       await txn.insert('picklists', picklist.toMap());
       for (final item in items) {
         final takenQty = item.takenQty < 0
@@ -117,6 +118,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     String? userId,
   }) async {
     await _db.transaction((txn) async {
+      await requireAction(txn, userId ?? SyncOutbox.signedInUserId, 'warehouse');
       final headerRows = await txn.query(
         'picklists',
         columns: ['status', 'deleted_at'],
@@ -220,6 +222,7 @@ class SqflitePicklistRepository implements PicklistRepository {
   @override
   Future<void> deletePicklistItem(String picklistId, String itemId) async {
     await _db.transaction((txn) async {
+      await requireAction(txn, SyncOutbox.signedInUserId, 'list_delete');
       await _requireEditable(txn, picklistId);
       await _refuseSaleGoods(txn, picklistId);
 
@@ -254,6 +257,7 @@ class SqflitePicklistRepository implements PicklistRepository {
   @override
   Future<void> deletePicklist(String picklistId) async {
     await _db.transaction((txn) async {
+      await requireAction(txn, SyncOutbox.signedInUserId, 'list_delete');
       final headerRows = await txn.query(
         'picklists',
         columns: ['id', 'status', 'deleted_at'],
@@ -300,7 +304,7 @@ class SqflitePicklistRepository implements PicklistRepository {
       throw Exception('Enter a quantity above zero.');
     }
     await _db.transaction((txn) async {
-      await requireOwner(txn, userId);
+      await requireAction(txn, userId, 'give_undo');
       final lists = await txn.rawQuery(
         'SELECT p.customer_name, s.status AS sale_status FROM picklists p '
         'LEFT JOIN sales s ON s.id = p.sale_id '

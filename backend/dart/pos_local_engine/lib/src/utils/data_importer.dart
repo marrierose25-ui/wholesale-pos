@@ -52,6 +52,8 @@ class DataImporter {
         'restored here.',
       );
     }
+    // Version 3 had no requests table.
+    if (version < 4) data.putIfAbsent('action_requests', () => <dynamic>[]);
     for (final table in DataExporter.tables) {
       if (data[table] is! List) {
         throw Exception('Backup is missing the $table table.');

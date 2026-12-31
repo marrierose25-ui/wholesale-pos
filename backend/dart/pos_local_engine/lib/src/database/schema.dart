@@ -372,6 +372,23 @@ CREATE TABLE void_requests (
   'CREATE INDEX void_requests_sale_id ON void_requests(sale_id)',
   'CREATE INDEX void_requests_status ON void_requests(status)',
   '''
+CREATE TABLE action_requests (
+  id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  wanted TEXT,
+  line TEXT NOT NULL,
+  asked_by TEXT NOT NULL,
+  asked_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  decided_by TEXT,
+  decided_at TEXT,
+  note TEXT
+)
+''',
+  'CREATE INDEX action_requests_target ON action_requests(target_id)',
+  '''
 CREATE TABLE sale_revisions (
   id TEXT PRIMARY KEY,
   sale_id TEXT NOT NULL,

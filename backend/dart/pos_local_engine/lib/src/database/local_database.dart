@@ -549,6 +549,27 @@ class LocalDatabase {
           END
       ''');
     }
+    if (from < 4) {
+      await db.execute('''
+CREATE TABLE action_requests (
+  id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  wanted TEXT,
+  line TEXT NOT NULL,
+  asked_by TEXT NOT NULL,
+  asked_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  decided_by TEXT,
+  decided_at TEXT,
+  note TEXT
+)
+''');
+      await db.execute(
+        'CREATE INDEX action_requests_target ON action_requests(target_id)',
+      );
+    }
   }
 
   static Future<void> _onCreate(Database db, int version) async {

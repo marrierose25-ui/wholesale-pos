@@ -83,7 +83,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
   bool _loading = true;
   String? _error;
 
-  bool get _isOwner => widget.currentUser.role == 'OWNER';
+  bool get _isOwner => widget.currentUser.mayDo('faktur_customers');
 
   @override
   void initState() {
@@ -744,7 +744,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
   bool _loading = true;
   String? _error;
 
-  bool get _isOwner => widget.currentUser.role == 'OWNER';
+  bool get _isOwner => widget.currentUser.mayDo('faktur_customers');
 
   @override
   void initState() {
@@ -860,7 +860,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
             const SizedBox(height: 12),
             const KitLabel('Customer'),
             CustomerTypeAhead(
-              credit: credit,
+              credit: mayAddCustomer(widget.currentUser) ? credit : null,
               customers: customers,
               selected: selected,
               disabledReasons: onList,

@@ -43,6 +43,7 @@ class SyncOutbox {
     SyncEntities.cashMovement: _LedgerOwner('cash_movements', ['user_id']),
     SyncEntities.cashVoid: _LedgerOwner('cash_movements', ['user_id']),
     SyncEntities.voidRequest: _LedgerOwner('void_requests', ['requested_by']),
+    SyncEntities.actionRequest: _LedgerOwner('action_requests', ['asked_by']),
     // A debt collection is money like any other: a training account's
     // repayments stay on its own till.
     SyncEntities.creditRepayment: _LedgerOwner('credit_repayments', [

@@ -306,7 +306,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
     List<String> ids, {
     required String userId,
   }) => _db.transaction((txn) async {
-    await requireOwner(txn, userId);
+    await requireAction(txn, userId, 'refused_drop');
     var thrown = 0;
     for (final id in ids) {
       // Read one at a time: a sale takes its own entries with it.

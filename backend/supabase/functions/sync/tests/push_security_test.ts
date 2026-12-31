@@ -436,6 +436,31 @@ Deno.test("push: a decided entry sent again brings the cloud's rows again", asyn
   if (old.join() !== "other") throw new Error(JSON.stringify(db.mirrorRows));
 });
 
+Deno.test("push: a request taken back after it was sent is applied again", async () => {
+  const db = seededDb();
+  const license = await makeLicense();
+  for (const status of ["PENDING", "TAKEN_BACK"]) {
+    const res = await handleSyncRequest(
+      post({
+        action: "push",
+        license,
+        entries: [{
+          entryId: status,
+          entityType: "action_request",
+          entityId: "ask-1",
+          operation: "upsert",
+          payload: { action_request: { id: "ask-1", status } },
+        }],
+      }),
+      db,
+    );
+    await res.json();
+  }
+  const stored: any = db.mirrorRows[0];
+  assertEquals(stored.payload.action_request.status, "TAKEN_BACK");
+  assertEquals(db.rpcCalls.filter((c) => c.fn === "pos_sync_apply").length, 2);
+});
+
 Deno.test("push: inventory conflict remains deferred, never applied", async () => {
   const db = seededDb();
   db.applyVerdicts.set("sale-conflict", {

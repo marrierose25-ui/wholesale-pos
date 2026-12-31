@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/auth/features.dart' show canSeeCosts;
 import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
@@ -37,7 +38,11 @@ class SalesmanItemScreen extends StatefulWidget {
 class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
   late SalesmanBook _book = widget.book;
 
-  bool get _owner => widget.currentUser.role == 'OWNER';
+  bool get _sells => widget.currentUser.mayDo('salesman_sell');
+  bool get _items => widget.currentUser.mayDo('salesman_items');
+  bool get _seesCost =>
+      widget.currentUser.role == 'OWNER' ||
+      (canSeeCosts(widget.currentUser) && _items);
   SalesmanItem get _item => _book.item(widget.itemId);
 
   Future<void> _reload() async {
@@ -133,19 +138,19 @@ class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
         title: item.name,
         chips: [salesmanItemChip(totals)],
         actions: [
-          if (!phone && _owner) adjust,
-          if (!phone) add,
+          if (!phone && _items) adjust,
+          if (!phone && _sells) add,
           RefreshButton(onRefresh: _reload),
           MoreMenu(
             tooltip: 'Item options',
             items: [
-              if (_owner) MoreMenuItem(label: 'Edit item', onTap: _edit),
+              if (_items) MoreMenuItem(label: 'Edit item', onTap: _edit),
             ],
           ),
         ],
       ),
       bottomNavigationBar: phone
-          ? SalesmanBottomBar([if (_owner) adjust, add])
+          ? SalesmanBottomBar([if (_items) adjust, if (_sells) add])
           : null,
       body: RefreshIndicator(
         onRefresh: () => refreshNow(context, _reload),
@@ -177,7 +182,7 @@ class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
                     '${formatMoney(item.sellingPriceMinorUnits)} '
                     'per ${item.unit}',
               ),
-              if (_owner)
+              if (_seesCost)
                 KpiLetterTile(
                   letter: 'P',
                   label: 'Profit',

@@ -1,12 +1,13 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pos_contracts/pos_contracts.dart' hide AppBackend, kDefaultStaffPermissions;
+import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/shell/refresh.dart';
-import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:pos_core/pos_core.dart' show kRightPages, rightPageOn;
+import 'user_rights_view.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final UserRepository userRepository;
@@ -69,8 +70,12 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       ),
     );
     if (created == true && mounted) {
+      final before = {for (final u in _users) u.id};
       await _loadUsers();
-      _showMessage('User created.');
+      if (!mounted) return;
+      await showResult(context, ok: true, title: 'User created.');
+      final added = _users.where((u) => !before.contains(u.id)).firstOrNull;
+      if (added != null && mounted) _openPage(added.id);
     }
   }
 
@@ -200,46 +205,77 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   String? _selectedId;
-  Set<String>? _draft;
-  String? _draftFor;
 
-  User? get _selected {
+  bool get _isOwner => widget.currentUser.role == 'OWNER';
+
+  User? _userById(String? id) {
     for (final u in _users) {
-      if (u.id == _selectedId) return u;
+      if (u.id == id) return u;
     }
-    return _users.isEmpty ? null : _users.first;
+    return null;
   }
 
-  Set<String> _draftOf(User u) {
-    if (_draftFor != u.id || _draft == null) {
-      _draftFor = u.id;
-      _draft = {...u.permissions};
-    }
-    return _draft!;
-  }
+  User? get _selected => _userById(_selectedId) ?? _users.firstOrNull;
 
-  Future<void> _savePermissions(User user) async {
-    final draft = _draftOf(user);
+  Future<bool> _savePermissions(User user, List<String> permissions) async {
     final ok = await runAction<bool>(
       context,
       action: () async {
-        await widget.userRepository.setUserPermissions(
-          user.id,
-          draft.toList(),
-        );
+        await widget.userRepository.setUserPermissions(user.id, permissions);
         return true;
       },
       successTitle: 'Permissions saved',
       successDetail: (_) => user.username,
       failTitle: 'Permissions not saved',
     );
-    if (ok == true && mounted) {
-      _draft = null;
-      await _loadUsers();
-    }
+    if (ok == true && mounted) await _loadUsers();
+    return ok == true;
   }
 
+  void _openPage(String userId) {
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      setState(() => _selectedId = userId);
+      return;
+    }
+    var user = _userById(userId)!;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StatefulBuilder(
+          builder: (context, setPage) => Scaffold(
+            backgroundColor: AppDesign.screenBg,
+            appBar: AppTopBar(title: user.username),
+            body: _rights(
+              user,
+              onSaved: () => setPage(() => user = _userById(userId) ?? user),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _rights(User user, {Widget? header, VoidCallback? onSaved}) =>
+      user.role == 'OWNER'
+      ? ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            ?header,
+            const Text('The main owner can do everything.'),
+          ],
+        )
+      : UserRightsView(
+          // A save or a pull starts again from what is stored.
+          key: ValueKey('rights_${user.id}_${user.permissions.join(',')}'),
+          user: user,
+          canEdit: _isOwner,
+          header: header,
+          onSave: (permissions) async {
+            if (await _savePermissions(user, permissions)) onSaved?.call();
+          },
+        );
+
   List<MoreMenuItem> _userMenu(User user) {
+    if (!_isOwner) return const [];
     final isSelf = user.id == widget.currentUser.id;
     return [
       MoreMenuItem(label: 'Reset password', onTap: () => _resetPassword(user)),
@@ -278,11 +314,13 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         title: 'Users',
         showBack: openedOverAPage(context),
         actions: [
-          if (!isPhone(context)) mainButton,
+          if (!isPhone(context) && _isOwner) mainButton,
           RefreshButton(onRefresh: _loadUsers),
         ],
       ),
-      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
+      bottomNavigationBar: PhoneActionBar.of(context, [
+        if (_isOwner) mainButton,
+      ]),
       body: _isLoading
           ? const Center(child: CupertinoActivityIndicator())
           : _error != null
@@ -316,7 +354,13 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     Expanded(
                       child: sel == null
                           ? const SizedBox.shrink()
-                          : _userDetail(sel),
+                          : _rights(
+                              sel,
+                              header: Align(
+                                alignment: Alignment.centerRight,
+                                child: MoreMenu(items: _userMenu(sel)),
+                              ),
+                            ),
                     ),
                   ],
                 );
@@ -325,10 +369,18 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     );
   }
 
-  Widget _roleChip(User u) => StatusChip(
-    u.role,
-    tone: u.role == 'OWNER' ? StatusTone.purple : StatusTone.grey,
-  );
+  Widget _roleChip(User u) {
+    if (u.role == 'OWNER') {
+      return const StatusChip('Main owner', tone: StatusTone.purple);
+    }
+    final on = kRightPages.keys
+        .where((page) => page != 'settings' && rightPageOn(u, page))
+        .length;
+    return StatusChip(
+      on == 0 ? 'No pages' : '$on ${on == 1 ? 'page' : 'pages'}',
+      tone: StatusTone.grey,
+    );
+  }
 
   Widget _userCard(User u, {required bool selected}) {
     final isSelf = u.id == widget.currentUser.id;
@@ -339,23 +391,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         child: InkWell(
           key: ValueKey('user_card_${u.id}'),
           borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-          onTap: () {
-            if (MediaQuery.sizeOf(context).width >= 900) {
-              setState(() => _selectedId = u.id);
-            } else {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => Scaffold(
-                    backgroundColor: AppDesign.screenBg,
-                    appBar: AppTopBar(title: u.username),
-                    body: StatefulBuilder(
-                      builder: (context, _) => _userDetail(u, showHeader: false),
-                    ),
-                  ),
-                ),
-              );
-            }
-          },
+          onTap: () => _openPage(u.id),
           child: CardBox(
             padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
             decoration: BoxDecoration(
@@ -429,150 +465,6 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     );
   }
 
-  Widget _userDetail(User user, {bool showHeader = true}) {
-    final owner = user.role == 'OWNER';
-    final draft = owner ? <String>{} : _draftOf(user);
-    final features = kGrantableFeatures;
-    final onCount = owner
-        ? features.length
-        : features.where((f) => draft.contains(f.key)).length;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-      children: [
-        if (showHeader)
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  user.username,
-                  style: TextStyle(
-                    color: AppDesign.textStrong,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              _roleChip(user),
-              const SizedBox(width: 4),
-              MoreMenu(items: _userMenu(user)),
-            ],
-          ),
-        if (showHeader) const SizedBox(height: 14),
-        KitCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              KitCardTitle(
-                'What ${user.username} can see',
-                trailing: Text(
-                  owner
-                      ? 'Owner sees everything'
-                      : '$onCount of ${features.length} on',
-                  key: const ValueKey('users_on_count'),
-                  style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
-                ),
-              ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, c) {
-                  final columns = c.maxWidth >= 640
-                      ? 3
-                      : c.maxWidth >= 400
-                      ? 2
-                      : 1;
-                  const gap = 10.0;
-                  final w = (c.maxWidth - gap * (columns - 1)) / columns;
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: [
-                      for (final f in features)
-                        SizedBox(
-                          width: w,
-                          child: _FeatureToggle(
-                            key: ValueKey('perm_${f.key}'),
-                            feature: f,
-                            value: owner || draft.contains(f.key),
-                            enabled: !owner,
-                            onChanged: (v) => setState(() {
-                              if (v) {
-                                draft.add(f.key);
-                              } else {
-                                draft.remove(f.key);
-                              }
-                            }),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-              if (!owner) ...[
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: BusyButton(
-                    key: const ValueKey('users_save_permissions'),
-                    label: 'Save',
-                    onPressed: () => _savePermissions(user),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// One feature tick in the permissions grid.
-class _FeatureToggle extends StatelessWidget {
-  final FeatureDef feature;
-  final bool value;
-  final bool enabled;
-  final ValueChanged<bool> onChanged;
-
-  const _FeatureToggle({
-    super.key,
-    required this.feature,
-    required this.value,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Opacity(
-      opacity: enabled ? 1 : 0.6,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-        decoration: BoxDecoration(
-          color: value ? AppDesign.accent.withValues(alpha: 0.06) : AppDesign.card,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: value ? AppDesign.accent.withValues(alpha: 0.4) : AppDesign.cardBorder,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(feature.icon, size: 16, color: AppDesign.textMuted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                feature.label,
-                style: TextStyle(color: AppDesign.textStrong, fontSize: 13),
-              ),
-            ),
-            Switch(
-              value: value,
-              onChanged: enabled ? onChanged : null,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _AddUserDialog extends StatefulWidget {
@@ -592,11 +484,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
-  // Owner access is an all-access override; everyone else is defined purely by
-  // the ticked feature set. Default to today's cashier matrix so a new staff
-  // account is immediately usable and the owner can narrow it from there.
   bool _ownerAccess = false;
-  final Set<String> _selected = {...kDefaultStaffPermissions};
   bool _isSaving = false;
   String? _error;
 
@@ -635,7 +523,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         username,
         password,
         role,
-        permissions: _ownerAccess ? const [] : _selected.toList(),
+        permissions: _ownerAccess ? const [] : kDefaultStaffPermissions,
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -653,7 +541,6 @@ class _AddUserDialogState extends State<_AddUserDialog> {
       title: const Text('Add New User'),
       content: SizedBox(
         width: 360,
-        height: 480,
         child: SingleChildScrollView(
           // Room for the first box's floating label.
           padding: const EdgeInsets.only(top: 8),
@@ -707,27 +594,6 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                     ? null
                     : (v) => setState(() => _ownerAccess = v ?? false),
               ),
-              if (!_ownerAccess) ...[
-                const SizedBox(height: 4),
-                _FeaturePicker(
-                  selected: _selected,
-                  enabled: true,
-                  onToggle: (key, value) => setState(() {
-                    if (value) {
-                      _selected.add(key);
-                    } else {
-                      _selected.remove(key);
-                    }
-                  }),
-                ),
-              ] else
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    'Owner accounts see every tab and bypass feature ticks.',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                  ),
-                ),
             ],
           ),
         ),
@@ -748,60 +614,6 @@ class _AddUserDialogState extends State<_AddUserDialog> {
               : const Text('Create User'),
         ),
       ],
-    );
-  }
-}
-
-/// A reusable tick list over [kGrantableFeatures]. When [enabled] is false the
-/// whole grid is greyed and inert (used when "Owner access" overrides the
-/// ticks). Money Tracking is an ordinary tick here — both backends check the
-/// tick (or the OWNER role) themselves, so ticking it is what grants the tab.
-class _FeaturePicker extends StatelessWidget {
-  final Set<String> selected;
-  final bool enabled;
-  final void Function(String key, bool value) onToggle;
-
-  const _FeaturePicker({
-    required this.selected,
-    required this.enabled,
-    required this.onToggle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      ignoring: !enabled,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.4,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Visible features',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: AppDesign.textHi,
-              ),
-            ),
-            const SizedBox(height: 4),
-            for (final f in kGrantableFeatures)
-              CheckboxListTile(
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
-                contentPadding: EdgeInsets.zero,
-                value: selected.contains(f.key),
-                title: Row(
-                  children: [
-                    Icon(f.icon, size: 18, color: AppDesign.textLo),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(f.label)),
-                  ],
-                ),
-                onChanged: enabled ? (v) => onToggle(f.key, v ?? false) : null,
-              ),
-          ],
-        ),
-      ),
     );
   }
 }

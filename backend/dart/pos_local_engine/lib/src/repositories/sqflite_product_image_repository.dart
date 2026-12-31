@@ -1,3 +1,4 @@
+import 'feature_gate.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -24,6 +25,7 @@ class SqfliteProductImageRepository implements ProductImageRepository {
     if (productId.trim().isEmpty || images.length > _maxImages) {
       throw ArgumentError('A product can have no more than five images.');
     }
+    await requireAction(_db, SyncOutbox.signedInUserId, 'item_edit');
     final seen = <String>{};
     final prepared = <({ProductImage image, Uint8List bytes})>[];
     for (var i = 0; i < images.length; i++) {

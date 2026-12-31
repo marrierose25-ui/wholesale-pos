@@ -9,6 +9,7 @@ import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
 import '../../../core/utils/date_formatter.dart';
 import 'sale_history_source.dart';
+import '../../../core/requests/requests.dart';
 
 /// The current tender split of [sale] (cash / bank / credit).
 SalePaymentSplit saleSplit(Sale sale) => SalePaymentSplit(
@@ -93,6 +94,30 @@ String _splitText(SalePaymentSplit s) {
     if (s.loan > 0) 'loan ${formatMoney(s.loan)}',
   ];
   return parts.isEmpty ? 'nothing paid' : parts.join(' · ');
+}
+
+/// Offers to ask when an edit was refused only for want of a yes.
+Future<bool?> askForEdit(
+  BuildContext context,
+  Object error,
+  Sale sale,
+  SaleEdit edit,
+  String userId,
+) async {
+  final returning = edit.kind == 'RETURN';
+  return await offerToAsk(
+        context,
+        error,
+        action: returning ? 'sale_return' : 'sale_lower',
+        targetId: sale.id,
+        wanted: edit.toApiBody(),
+        line: returning
+            ? 'Return items of sale ${sale.receiptNumber}'
+            : 'Make sale ${sale.receiptNumber} smaller',
+        userId: userId,
+      )
+      ? true
+      : null;
 }
 
 /// Moves the split from [oldTotal] to [newTotal]: extra money defaults to
@@ -238,11 +263,7 @@ Future<bool> showEditPaymentsDialog(
                         return;
                       }
                       if (!dialogContext.mounted) return;
-                      final ok = await runAction<bool>(
-                        dialogContext,
-                        action: () async {
-                          await deps.sales.editSale(
-                            SaleEdit(
+                      final edit = SaleEdit(
                               saleId: sale.id,
                               expectedRevision: sale.editCount,
                               newLines: lines,
@@ -254,15 +275,19 @@ Future<bool> showEditPaymentsDialog(
                                 banks: banks.parts,
                               ),
                               kind: kind,
-                            ),
-                            userId: deps.currentUser.id,
-                          );
+                            );
+                      final ok = await runAction<bool>(
+                        dialogContext,
+                        action: () async {
+                          await deps.sales.editSale(edit, userId: deps.currentUser.id);
                           return true;
                         },
                         successTitle: 'Sale updated',
                         successDetail: (_) =>
                             '${sale.receiptNumber} · ${MoneyUtils.formatBr(total)}',
                         failTitle: 'Sale not updated',
+                        instead: (e) =>
+                            askForEdit(dialogContext, e, sale, edit, deps.currentUser.id),
                       );
                       if (ok == true && dialogContext.mounted) {
                         Navigator.of(dialogContext).pop(true);
@@ -481,26 +506,26 @@ Future<bool> showReturnItemsDialog(
         return;
       }
       if (!dialogContext.mounted) return;
-      final ok = await runAction<bool>(
-                        dialogContext,
-                        action: () async {
-                          await deps.sales.editSale(
-                            SaleEdit(
+      final edit = SaleEdit(
                               saleId: sale.id,
                               expectedRevision: sale.editCount,
                               newLines: newLines,
                               newPayments: split,
                               kind: 'RETURN',
                               refund: choice.way,
-                            ),
-                            userId: deps.currentUser.id,
-                          );
+                            );
+      final ok = await runAction<bool>(
+                        dialogContext,
+                        action: () async {
+                          await deps.sales.editSale(edit, userId: deps.currentUser.id);
                           return true;
                         },
                         successTitle: 'Items returned',
                         successDetail: (_) =>
                             'Refund ${MoneyUtils.formatBr(refund)}',
                         failTitle: 'Items not returned',
+        instead: (e) =>
+            askForEdit(dialogContext, e, sale, edit, deps.currentUser.id),
                       );
                       if (ok == true && dialogContext.mounted) {
                         Navigator.of(dialogContext).pop(true);
@@ -586,7 +611,7 @@ Future<bool> showVoidSaleDialog(
   required Sale sale,
 }) async {
   final reason = TextEditingController();
-  final owner = deps.isOwner;
+  final owner = deps.canVoid;
   var refund = 0;
   if (owner) {
     try {

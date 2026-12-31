@@ -112,6 +112,8 @@ const ENTITY_ALIAS: Record<string, string> = {
   cash_movements: "cash_movement",
   cash_void: "cash_void",
   void_requests: "void_request",
+  action_request: "action_request",
+  action_requests: "action_request",
   sale: "sale",
   sale_edit: "sale_edit",
   sale_revisions: "sale_edit",
@@ -209,6 +211,8 @@ const ENTITY_ALIAS: Record<string, string> = {
 const MUTABLE_ENTITIES = new Set([
   // Asked for, then decided.
   "cash_void",
+  // Asked, then maybe taken back: the second push must be applied too.
+  "action_request",
   "user",
   "product",
   // A picklist's status and its items' taken quantities change as workers tick
@@ -904,7 +908,11 @@ async function isOwnerGrant(
     p_device_fingerprint: auth.fingerprint,
   });
   if (error) throw new Error(`owner grant: ${error.message}`);
-  return data?.[0]?.role === "OWNER";
+  // Also who sees cost prices and may change Salesman items.
+  const held = data?.[0]?.permissions;
+  return data?.[0]?.role === "OWNER" ||
+    (Array.isArray(held) && held.includes("cost_profit") &&
+      held.includes("salesman_items:yes"));
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,34 @@ import {
   revokeActorGrants,
 } from "../../shared/auth.ts";
 import { FEATURE_KEYS } from "../../shared/authorization.ts";
+import { normalizeRights, rightsChanges } from "../../shared/rights.ts";
+
+// Refuses bad entries, then lets the database decide what an old app may drop.
+async function mergeRights(
+  db: any,
+  old: unknown,
+  body: any,
+): Promise<{ perms: string[]; bad?: Response }> {
+  const given = Array.isArray(body.permissions);
+  let next: string[] = [];
+  try {
+    if (given) {
+      next = normalizeRights(body.permissions.map(String), FEATURE_KEYS);
+    }
+  } catch (e) {
+    return {
+      perms: [],
+      bad: json({ ok: false, error: (e as Error).message }, 400),
+    };
+  }
+  const { data, error } = await db.rpc("pos_merge_rights", {
+    p_old: Array.isArray(old) ? old : [],
+    p_new: next,
+    p_given: given,
+  });
+  if (error) throw new Error(`merge rights: ${error.message}`);
+  return { perms: data };
+}
 
 // userStamp is used across user mutations — mirroring the sync gateway paging requirement
 export { userStamp };
@@ -52,12 +80,11 @@ export async function createUser(db: any, ctx: Ctx, body: any) {
   if (password.length > 256) {
     return json({ ok: false, error: "Password is too long." }, 400);
   }
-  const rawPerms = Array.isArray(body.permissions)
-    ? body.permissions.map(String)
-    : [];
-  const perms = role === OWNER
-    ? []
-    : Array.from(new Set(rawPerms.filter((k: string) => FEATURE_KEYS.has(k))));
+  const merged = role === OWNER
+    ? { perms: [] }
+    : await mergeRights(db, [], body);
+  if ("bad" in merged && merged.bad) return merged.bad;
+  const perms = merged.perms;
   const { data: dup, error: dupErr } = await db.from("pos_users").select(
     "id, deleted_at",
   )
@@ -134,13 +161,8 @@ export async function createUser(db: any, ctx: Ctx, body: any) {
 
 export async function setUserPermissions(db: any, ctx: Ctx, body: any) {
   const target = String(body.target_user_id ?? "");
-  const rawPerms = Array.isArray(body.permissions)
-    ? body.permissions.map(String)
-    : [];
-  const perms = Array.from(
-    new Set(rawPerms.filter((k: string) => FEATURE_KEYS.has(k))),
-  );
-  const { data: t } = await db.from("pos_users").select("role, username")
+  const { data: t } = await db.from("pos_users")
+    .select("role, username, permissions")
     .eq("customer_id", ctx.customerId).eq("id", target).is("deleted_at", null)
     .maybeSingle();
   if (!t) return json({ ok: false, error: "User not found." }, 404);
@@ -150,18 +172,26 @@ export async function setUserPermissions(db: any, ctx: Ctx, body: any) {
       error: "Owner accounts bypass feature permissions.",
     }, 400);
   }
+  const { perms, bad } = await mergeRights(db, t.permissions, body);
+  if (bad) return bad;
   const up = await db.from("pos_users").update(
     userStamp({ permissions: perms }),
   )
     .eq("customer_id", ctx.customerId).eq("id", target);
   if (up.error) throw new Error(up.error.message);
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "USER_PERMISSIONS_SET",
-    `Permissions for "${t.username}": ${perms.join(", ") || "(none)"}.`,
+  const changes = rightsChanges(
+    { role: t.role, permissions: t.permissions ?? [] },
+    { role: t.role, permissions: perms },
   );
+  if (changes.length) {
+    await audit(
+      db,
+      ctx.customerId,
+      ctx.userId,
+      "USER_PERMISSIONS_SET",
+      `${t.username}: ${changes.join(", ")}`,
+    );
+  }
   return json({ ok: true });
 }
 

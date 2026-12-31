@@ -1,7 +1,8 @@
 # User guide
 
 For the people in the shop. The owner sees every page. Everyone else sees the
-pages the owner ticked for them under **Users**.
+pages the owner switched on for them under **Users**, and shows only the buttons
+they may use.
 
 ## Moving around
 
@@ -214,8 +215,16 @@ or Dashboard.
 
 ## Users (owner)
 
-Add a worker with a phone number and a first password, and tick the pages they
-may open. A worker who left: deactivate, then delete. Their old sales keep the
+Add a worker with a phone number and a first password. Their page then opens:
+switch on the pages they may open, open a page's card and choose **Yes**, **Ask**
+or **No** for each action, then **Save**. Only the main owner can change this.
+
+**Ask** means the worker can prepare it, but nothing changes until someone who
+may answer requests presses **Yes**. Requests wait on **Register** and on the
+sale; the worker can **Take back** one. A sale made offline is never lost
+because of rights.
+
+A worker who left: deactivate, then delete. Their old sales keep the
 name. **demo** is for practice; its sales do not count.
 
 ## Settings

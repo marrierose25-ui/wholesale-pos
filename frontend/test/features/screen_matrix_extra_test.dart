@@ -1,3 +1,5 @@
+import 'dart:convert';
+import '../support/rights_people.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -555,6 +557,116 @@ void main() {
       bulkOrders: SqfliteBulkOrderRepository(db),
     ),
   };
+
+  // Spec 7: for each of the five people, a "No" button is not there, an "Ask"
+  // one says so, a "Yes" one is there. The owner row is the control.
+  final buttons = <(String, bool, String, String?, List<String>)>[
+    // page, inside the ⋯ menu, label, label when asking, rights
+    ('Customers', false, 'New customer', null, ['customer_save']),
+    ('Register', false, '+ Cash in', null, ['cash_in']),
+    ('Register', false, '− Cash out', null, ['cash_out']),
+    ('Inventory', false, 'New item', null, ['item_add']),
+    ('Item detail', false, 'Edit item', null, ['item_edit', 'item_price']),
+    ('Item detail', true, 'Delete item', null, ['item_delete']),
+    ('Purchased', false, 'New purchase', null, ['purchase_add']),
+    ('Stock operations', false, 'Transfer', null, ['stock_move']),
+    (
+      'Stock operations',
+      false,
+      'Adjust',
+      'Adjust',
+      ['stock_raise', 'stock_lower'],
+    ),
+    ('Stock operations', false, 'Stocktake', null, ['stocktake']),
+    ('Pickup detail', false, 'Refund', 'Ask to refund', ['pickup_refund']),
+    ('Pickup detail', true, 'Swap item…', null, ['pickup_swap']),
+    (
+      'Sale preview',
+      true,
+      'Edit items',
+      'Ask to make it smaller',
+      ['sale_edit', 'sale_lower'],
+    ),
+    (
+      'Sale preview',
+      true,
+      'Return items',
+      'Ask to return items',
+      ['sale_return'],
+    ),
+    // Asking for a void keeps the button of today.
+    ('Sale preview', true, 'Void sale', 'Void sale', ['sale_void']),
+  ];
+  for (final width in [400.0, 1400.0]) {
+    for (final page in {for (final b in buttons) b.$1}) {
+      testWidgets('who may do what: $page at $width', (tester) async {
+        tester.view.physicalSize = Size(width, 2000); // lazy lists build all
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final boss = owner;
+        // Repositories look the signed-in person up.
+        await tester.runAsync(() async {
+          for (final p in [abel, dawit, musa, hana, sami]) {
+            await db.insert('users', {
+              'id': p.id,
+              'username': p.username,
+              'password_hash': 'x',
+              'salt': 'y',
+              'role': p.role,
+              'permissions': jsonEncode(p.permissions),
+              'created_at': DateTime.now().toIso8601String(),
+            });
+          }
+        });
+        Future<void> settle() => tester.runAsync(() async {
+          for (var i = 0; i < 6; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+            await tester.pump(const Duration(milliseconds: 40));
+          }
+        });
+        Finder button(String label) =>
+            find.text(label).evaluate().isNotEmpty
+            ? find.text(label)
+            : find.byTooltip(label);
+        for (final person in [boss, abel, dawit, musa, hana, sami]) {
+          owner = person;
+          await tester.pumpWidget(
+            MaterialApp(key: UniqueKey(), home: screens[page]!()),
+          );
+          await settle();
+          var menuOpen = false;
+          for (final (at, inMenu, label, askLabel, keys) in buttons) {
+            if (at != page) continue;
+            // A wide item page keeps "Edit item" in the menu too.
+            if ((inMenu || (label == 'Edit item' && width > 600)) &&
+                !menuOpen) {
+              final more = find.byTooltip('More');
+              if (more.evaluate().isNotEmpty) {
+                await tester.tap(more.last);
+                await settle();
+              }
+              menuOpen = true;
+            }
+            final yes = keys.any(person.mayDo);
+            final asks = !yes && askLabel != null && keys.any(person.mayAsk);
+            final who = '${person.username}: $label';
+            expect(
+              button(label),
+              yes || (askLabel == label && asks) ? findsWidgets : findsNothing,
+              reason: who,
+            );
+            if (askLabel != null && askLabel != label) {
+              expect(
+                button(askLabel),
+                asks ? findsWidgets : findsNothing,
+                reason: '$who (ask)',
+              );
+            }
+          }
+        }
+      });
+    }
+  }
 
   final cases = <(Brightness, Size, double)>[
     for (final brightness in [Brightness.light, Brightness.dark])

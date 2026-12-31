@@ -398,6 +398,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
   static String _shortDate(DateTime d) => formatAddisDate(d);
 
+  bool _may(String action) => widget.currentUser?.mayDo(action) ?? false;
+  bool get _canEdit => _may('item_edit') || _may('item_price');
+
   Future<void> _openEditWizard() async {
     final wizardContext = context;
     final productRepository = widget.productRepository;
@@ -580,7 +583,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           RefreshButton(onRefresh: _reloadAll),
           MoreMenu(
             items: [
-              MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
+              if (_canEdit)
+                MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
               if (widget.stockOperationsRepository != null &&
                   widget.currentUser != null)
                 MoreMenuItem(
@@ -591,11 +595,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 label: 'Filter by date',
                 onTap: () => _showFilterByDate(context),
               ),
-              MoreMenuItem(
-                label: _product.isActive ? 'Delete item' : 'Restore item',
-                onTap: _confirmToggleActive,
-                danger: _product.isActive,
-              ),
+              if (_may('item_delete'))
+                MoreMenuItem(
+                  label: _product.isActive ? 'Delete item' : 'Restore item',
+                  onTap: _confirmToggleActive,
+                  danger: _product.isActive,
+                ),
             ],
           ),
         ],
@@ -609,11 +614,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             big: true,
             onPressed: () async => _openStockOperations(),
           ),
-        BusyButton(
-          label: 'Edit item',
-          big: true,
-          onPressed: () async => _openEditWizard(),
-        ),
+        if (_canEdit)
+          BusyButton(
+            label: 'Edit item',
+            big: true,
+            onPressed: () async => _openEditWizard(),
+          ),
       ]),
       body: SafeArea(
         child: Column(

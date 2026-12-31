@@ -35,11 +35,48 @@ class SqfliteSaleRepository implements SaleRepository {
   /// removal once all consumers migrate to the reporting contract.
   @override
   Future<void> saveSale(Sale sale) =>
-      _db.transaction((txn) => saveSaleInTransaction(txn, sale));
+      _db.transaction((txn) async {
+        final actor = SyncOutbox.signedInUserId;
+        if (actor != null) await _requireSale(txn, sale, actor);
+        await saveSaleInTransaction(txn, sale);
+      });
+
+  static Future<void> _requireSale(
+    DatabaseExecutor txn,
+    Sale sale,
+    String userId,
+  ) async {
+    var priceChanged = false;
+    if (sale.customerId != 'giveaway') {
+      for (final item in sale.items) {
+        final price = await itemUnitPrice(
+          txn,
+          item.productId,
+          item.unitFactorMilliunits ?? 1000,
+        );
+        if (price != null && price != item.unitPriceSnapshotMinorUnits) {
+          priceChanged = true;
+          break;
+        }
+      }
+    }
+    await requireActions(
+      txn,
+      userId,
+      rightsOfSale(
+        giveaway: sale.customerId == 'giveaway',
+        loan:
+            sale.payments.any(
+              (p) => p.method == 'LOAN' && p.amountMinorUnits > 0,
+            ) ||
+            (sale.payments.isEmpty && sale.paymentMethod == 'LOAN'),
+        priceChanged: priceChanged,
+      ),
+    );
+  }
 
   @override
   Future<void> editSale(SaleEdit edit, {String? userId}) async {
-    await requireFeature(_db, userId, feature: 'pos');
     if (!{'ITEMS', 'PAYMENTS', 'RETURN'}.contains(edit.kind)) {
       throw Exception('Invalid sale edit kind.');
     }
@@ -322,6 +359,65 @@ class SqfliteSaleRepository implements SaleRepository {
         final refundBankName = refundBank > 0
             ? edit.refund?.bankName ?? (returned == null ? oldBankName : null)
             : null;
+
+        final actor = await rightsUser(txn, userId);
+        if (actor != null) {
+          final oldQuantity = <String, int>{...oldBaseByProduct};
+          final lines = <EditedLine>[
+            for (final m in newItemMaps)
+              (
+                productId: m['product_id'] as String,
+                quantity: roundRatio(
+                  m['billing_quantity_milliunits'] as int,
+                  m['unit_factor_milliunits'] as int,
+                  1000,
+                ),
+                price: m['unit_price_snapshot_minor_units'] as int,
+                itemPrice: await itemUnitPrice(
+                  txn,
+                  m['product_id'] as String,
+                  m['unit_factor_milliunits'] as int,
+                ),
+              ),
+          ];
+          Map<String, int> byMethod(
+            int cash,
+            int loan,
+            List<BankPart> banks,
+          ) => {
+            if (cash != 0) 'CASH': cash,
+            if (loan != 0) 'LOAN': loan,
+            for (final b in banks)
+              if (b.amount != 0) 'BANK ${b.name ?? ''}': b.amount,
+          };
+          await requireActions(
+            txn,
+            userId,
+            rightsOfSaleEdit(
+              isReturn: edit.kind == 'RETURN',
+              oldTotal: (sale['total_minor_units'] as num).toInt(),
+              newTotal: total,
+              oldQuantity: oldQuantity,
+              oldPrices: {
+                for (final i in oldItems)
+                  (
+                    i['product_id'] as String,
+                    (i['unit_price_snapshot_minor_units'] as num).toInt(),
+                  ),
+              },
+              lines: lines,
+              before: byMethod(oldPaymentSplit.cash, oldPaymentSplit.loan, [
+                for (final p in oldPayments)
+                  if (p['method'] == 'BANK')
+                    (
+                      name: p['bank_name'] as String?,
+                      amount: (p['amount_minor_units'] as num).toInt(),
+                    ),
+              ]),
+              after: byMethod(newPayments.cash, newPayments.loan, newBanks),
+            ),
+          );
+        }
 
         final movementIds = <String>[];
         final posting = StockPosting();
@@ -2164,18 +2260,7 @@ class SqfliteSaleRepository implements SaleRepository {
         if (saleMaps.isEmpty) {
           throw Exception('Sale not found');
         }
-        final users = await txn.query(
-          'users',
-          columns: ['role', 'is_active'],
-          where: 'id = ?',
-          whereArgs: [userId],
-          limit: 1,
-        );
-        if (users.isEmpty ||
-            users.first['role'] != 'OWNER' ||
-            users.first['is_active'] != 1) {
-          throw Exception('Only an active owner can void a sale.');
-        }
+        await requireAction(txn, userId, 'sale_void');
         final now = DateTime.now().toIso8601String();
         await _voidInTransaction(
           txn,
@@ -2407,18 +2492,7 @@ class SqfliteSaleRepository implements SaleRepository {
   /// for display. Owner-only surface, but readable by any caller.
   @override
   Future<List<VoidRequest>> getPendingVoidRequests({String? userId}) async {
-    if (userId != null) {
-      final actors = await _db.query(
-        'users',
-        columns: ['role'],
-        where: 'id = ? AND deleted_at IS NULL',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (actors.isEmpty || actors.first['role'] != 'OWNER') {
-        throw Exception('Only an owner can view pending void requests.');
-      }
-    }
+    await requireAction(_db, userId, 'approve_requests');
     final rows = await _db.rawQuery(
       '''
       SELECT vr.*, users.username AS requester_name
@@ -2467,18 +2541,19 @@ class SqfliteSaleRepository implements SaleRepository {
   }) async {
     await _db.transaction((txn) async {
       await _shifts.keepDrawer(txn, () async {
-        final owner = await txn.query(
-          'users',
-          columns: ['role', 'is_active'],
+        final asked = await txn.query(
+          'void_requests',
+          columns: ['requested_by'],
           where: 'id = ?',
-          whereArgs: [ownerId],
+          whereArgs: [requestId],
           limit: 1,
         );
-        if (owner.isEmpty ||
-            owner.first['role'] != 'OWNER' ||
-            owner.first['is_active'] != 1) {
-          throw Exception('Only an active owner can approve a void request.');
-        }
+        await requireDecision(
+          txn,
+          ownerId,
+          'sale_void',
+          requestedBy: asked.firstOrNull?['requested_by'] as String?,
+        );
         final requests = await txn.query(
           'void_requests',
           where: 'id = ?',
@@ -2543,18 +2618,7 @@ class SqfliteSaleRepository implements SaleRepository {
   @override
   Future<void> rejectVoidRequest(String requestId, String ownerId) async {
     await _db.transaction((txn) async {
-      final owner = await txn.query(
-        'users',
-        columns: ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [ownerId],
-        limit: 1,
-      );
-      if (owner.isEmpty ||
-          owner.first['role'] != 'OWNER' ||
-          owner.first['is_active'] != 1) {
-        throw Exception('Only an active owner can reject a void request.');
-      }
+      await requireDecision(txn, ownerId, 'sale_void');
       final requests = await txn.query(
         'void_requests',
         where: 'id = ?',

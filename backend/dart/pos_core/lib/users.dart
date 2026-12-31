@@ -2,3 +2,4 @@
 library;
 
 export 'src/modules/users/domain/entities/user.dart';
+export 'src/modules/users/domain/rights.dart';

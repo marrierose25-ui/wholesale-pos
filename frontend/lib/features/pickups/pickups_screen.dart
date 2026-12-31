@@ -20,6 +20,7 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
 import 'faktur_give_history.dart';
+import '../../core/requests/requests.dart';
 
 /// Launches the swap checkout for [order]: the owner confirms the refund on
 /// the pickups screen, then this callback opens the sale form in swap mode
@@ -778,10 +779,16 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
   String? _refundError;
   bool _busy = false;
   bool get _canGive =>
-      widget.currentUser.role == 'OWNER' ||
-      widget.currentUser.can('bulk_orders_take') || widget.currentUser.can('pickups');
-  bool get _canRefund => widget.currentUser.role == 'OWNER' ||
-      widget.currentUser.can('bulk_orders') || widget.currentUser.can('pickups');
+      widget.currentUser.mayDo('pickup_give') ||
+      widget.currentUser.can('bulk_orders_take');
+  // as the server: a Faktur page without its own entry may still refund
+  bool get _canRefund =>
+      widget.currentUser.mayDo('pickup_refund') ||
+      widget.currentUser.mayAsk('pickup_refund') ||
+      (widget.currentUser.can('bulk_orders') &&
+          !widget.currentUser.permissions.any(
+            (p) => p.startsWith('pickup_refund:'),
+          ));
   List<BulkOrderLine> get _lines => [
     for (final l in _order.lines)
       if (!l.isDeleted && BulkOrderMath.isLeftForPickup(l, _order.takes)) l,
@@ -870,7 +877,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
   }
 
   Widget _named(BulkOrderLine l, Widget cell) {
-    if (widget.currentUser.role != 'OWNER' ||
+    if (!widget.currentUser.mayDo('give_undo') ||
         _order.archivedAt != null ||
         BulkOrderMath.taken(l, _order.takes) <= 0) {
       return cell;
@@ -1387,7 +1394,6 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
   final Map<String, TextEditingController> _handOver = {};
   List<PickupWarehouseStore> _warehouseStores = const [];
 
-  bool get _isOwner => widget.currentUser.role == 'OWNER';
   WaitingPickupOrder get _order => widget.order;
 
   String _lineQty(String saleItemId, int milli) => _order.lines
@@ -1767,6 +1773,24 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           ? 'Refund ${MoneyUtils.formatBr(refund)}'
           : 'Stock is back on the shelf',
       failTitle: 'Not refunded',
+      instead: (e) async =>
+          await offerToAsk(
+            context,
+            e,
+            action: 'pickup_refund',
+            targetId: _order.saleId,
+            wanted: cancelRemainderBody(
+              saleId: _order.saleId,
+              cancelMilliunits: picked.qty,
+              refundMethod: picked.way.method,
+              refundCashMinor: picked.way.cashMinor,
+              bankName: picked.way.bankName,
+            ),
+            line: 'Refund goods waiting for ${_order.customerName}',
+            userId: widget.currentUser.id,
+          )
+          ? 0
+          : null,
     );
     if (ok != null) widget.onChanged();
   }
@@ -1856,9 +1880,11 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
             enabled: handOverReady,
             onTap: _handOverNow,
           ),
-        if (_isOwner && widget.swapLauncher != null)
+        if (widget.currentUser.mayDo('pickup_swap') &&
+            widget.swapLauncher != null)
           MoreMenuItem(label: 'Swap item…', enabled: waitingAny, onTap: _swap),
-        if (_isOwner && _order.lines.any((l) => l.collectedMilliunits > 0))
+        if (widget.currentUser.mayDo('give_undo') &&
+            _order.lines.any((l) => l.collectedMilliunits > 0))
           MoreMenuItem(label: 'Undo hand-over…', onTap: _undoHandOver),
         MoreMenuItem(
           label: 'Print slip',
@@ -1873,6 +1899,11 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
+        RequestsCard(
+          userId: widget.currentUser.id,
+          targetId: _order.saleId,
+          onAnswered: widget.onChanged,
+        ),
         KitCard(
           child: Row(
             children: [
@@ -1987,12 +2018,15 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
             ),
             child: Row(
               children: [
-                if (widget.currentUser.can('pickups')) ...[
+                if (widget.currentUser.mayDo('pickup_refund') ||
+                    widget.currentUser.mayAsk('pickup_refund')) ...[
                   Expanded(
                     flex: 2,
                     child: BusyButton(
                       key: const Key('pickup_refund'),
-                      label: 'Refund',
+                      label: widget.currentUser.mayAsk('pickup_refund')
+                          ? 'Ask to refund'
+                          : 'Refund',
                       style: BusyButtonStyle.danger,
                       big: true,
                       onPressed: waitingAny ? _cancel : null,
@@ -2080,7 +2114,8 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
   }
 
   Widget _named(WaitingPickupLine l, Widget cell) {
-    if (widget.currentUser?.role != 'OWNER' || l.collectedMilliunits <= 0) {
+    if (!(widget.currentUser?.mayDo('give_undo') ?? false) ||
+        l.collectedMilliunits <= 0) {
       return cell;
     }
     return Row(

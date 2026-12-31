@@ -1,3 +1,4 @@
+import { may } from "./rights.ts";
 import type { Ctx } from "./types.ts";
 import { audit, json, str, userStamp } from "./helpers.ts";
 import { JWT_SECRET } from "./env.ts";
@@ -777,13 +778,19 @@ async function ownerVoidSession(db: any, body: any): Promise<Response> {
     ? await loadActiveUser(db, proof.customerId, actor.user_id)
     : null;
   if (!user) return json({ ok: false, error: "Invalid credentials." }, 401);
-  if (user.role !== OWNER) {
+  // Also whoever may answer a void or a request. The token keeps their own
+  // role, and every release is checked again.
+  if (
+    !["sale_void", "purchase_void", "approve_requests"].some((k) =>
+      may(user, k) === "yes"
+    )
+  ) {
     return json({ ok: false, error: "Owner access required." }, 403);
   }
   const token = await signJwt({
     sub: actor.user_id,
     cid: proof.customerId,
-    role: OWNER,
+    role: user.role,
     tv: user.tokenVersion,
     voidsOnly: true,
   }, 600);

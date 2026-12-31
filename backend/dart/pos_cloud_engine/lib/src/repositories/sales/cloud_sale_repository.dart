@@ -97,45 +97,7 @@ class CloudSaleRepository implements SaleRepository {
 
   @override
   Future<void> editSale(SaleEdit edit, {String? userId}) => _api
-      .call('edit_sale', {
-        'sale_id': edit.saleId,
-        'expected_revision': edit.expectedRevision,
-        'kind': edit.kind,
-        'note': ?edit.note,
-        'refund': ?edit.refund?.toJson(),
-        'lines': [
-          for (final line in edit.newLines)
-            {
-              'product_id': line.productId,
-              'unit_index': line.unitIndex,
-              'quantity_milliunits': line.quantityMilliunits,
-              'unit_price_minor_units': line.unitPriceMinorUnits,
-            },
-        ],
-        'payments': edit.newPayments.banks.length > 1
-            ? [
-                {
-                  'method': 'CASH',
-                  'amount_minor_units': edit.newPayments.cash,
-                },
-                for (final b in edit.newPayments.banks)
-                  {
-                    'method': 'BANK',
-                    'amount_minor_units': b.amount,
-                    'bank_name': b.name,
-                  },
-                {
-                  'method': 'LOAN',
-                  'amount_minor_units': edit.newPayments.loan,
-                },
-              ]
-            : {
-                'cash': edit.newPayments.cash,
-                'bank': edit.newPayments.bank,
-                'bank_name': ?edit.newPayments.bankName,
-                'loan': edit.newPayments.loan,
-              },
-      })
+      .call('edit_sale', edit.toApiBody())
       .then((_) {});
 
   Future<bool> _saleWasRecorded(String saleId) async {

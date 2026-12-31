@@ -148,6 +148,9 @@ class CloudBackend extends AppBackend {
   @override
   SalesmanRepository get salesman => _salesman;
   @override
+  late final ActionRequestRepository actionRequests =
+      CloudActionRequestRepository(_api);
+  @override
   SessionStore get session => _session;
   @override
   String get deviceId => _deviceId;
