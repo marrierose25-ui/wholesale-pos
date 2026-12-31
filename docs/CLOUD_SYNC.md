@@ -59,6 +59,9 @@ the line "No internet. Numbers may be old or missing." stands over it.
   for that user on that device, and only its hash is stored. The server uses
   that user for every "made by" and checks their rights. A row without a valid
   grant waits.
+- **Rights lost while offline.** A new sale or cash movement happened, so it is
+  kept, with a `SALE_WITHOUT_RIGHT` or `CASH_WITHOUT_RIGHT` audit row. Any other
+  action the person may no longer do is refused and undone on the device.
 - **Staging.** A pushed row is kept in `sync_mirror` and `pos_sync_apply` books
   it, all or nothing. Sending it again changes nothing: sales, payments and
   stock movements have fixed ids.
@@ -86,8 +89,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   comes after goods were given can not go below them. A Warehouse list of a
   ቀሪ እቃ sale never says more was given than the sale does. The same payment
   undone on two devices counts once, with the name and time the server kept.
-- **Void.** An owner may void offline. The device sends it with the owner's
-  grant (`owner_void_session`), without asking the password again. If the shop
+- **Void.** Someone with the right may void offline. The device sends it with
+  their grant (`owner_void_session`), without asking the password again. If the shop
   decided otherwise meanwhile, the void is undone here and stands in the refused
   list. One device approves and another turns down: it ends as voided, because
   goods and money went back.

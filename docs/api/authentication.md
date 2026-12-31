@@ -118,7 +118,7 @@ Send the raw grant as `actorGrant` on sync outbox entries. The gateway stores on
 
 ### `owner_void_session`
 
-A session for ten minutes that can only void and decide voids, for a device that sends an owner's offline voids. It takes the signed device license and that owner's actor grant for this device; no password. A cashier's grant is refused (403), an unknown or expired one too (401).
+A session for ten minutes that can only void and decide voids (and requests), for a device that sends offline voids. It takes the signed device license and that person's actor grant for this device; no password. The person must be an owner, or have `yes` for `sale_void`, `purchase_void` or `approve_requests`; the token carries their real role. Anyone else is refused (403), an unknown or expired grant too (401).
 
 **Body:** `{ "license": "<signedLicenseCode>", "grant": "<opaqueGrant>" }`
 
