@@ -1,7 +1,7 @@
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:uuid/uuid.dart';
 
-import '../api/cloud_api_client.dart';
+import '../../api/cloud_api_client.dart';
 
 class CloudActionRequestRepository implements ActionRequestRepository {
   final CloudApiClient _api;
