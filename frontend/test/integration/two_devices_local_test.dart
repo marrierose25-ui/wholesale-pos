@@ -184,7 +184,7 @@ void main() {
         id: 'cheap',
         receiptNumber: 'REC-cheap',
         cashierId: 'seller-1',
-        deviceId: 'device-2',
+        deviceId: 'device-1',
         shiftId: shift.id,
         customerId: 'walk-in',
         subtotalMinorUnits: 80000,
