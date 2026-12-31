@@ -1,0 +1,401 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
+import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
+import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
+import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
+import 'package:wholesale_pos_app/features/register/register_screen.dart';
+import 'package:wholesale_pos_app/features/salesman/salesman_screen.dart';
+import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
+
+import '../../support/rights_people.dart';
+
+/// Item 7: a button is there only for someone who may use it, on the pages the
+/// screen matrix does not cover, for the owner, the five people and one more
+/// who has to ask, on a phone and on a computer.
+User _u(String id, String role, List<String> rights) => User(
+  id: id,
+  username: id,
+  passwordHash: 'x',
+  salt: 'x',
+  role: role,
+  permissions: rights,
+);
+
+final _owner = _u('owner', 'OWNER', const []);
+final _kim = _u('kim', 'CASHIER', [
+  for (final page in kRightPages.keys)
+    if (page != 'settings' && page != 'customers' && page != 'warehouse') page,
+  ...kWarehouseTicks,
+  for (final rule in kRightRules)
+    if (!kWarehouseTicks.contains(rule.key))
+      '${rule.key}:${rule.canAsk ? 'ask' : 'yes'}',
+  'rights:2',
+]);
+final _people = [_owner, abel, dawit, musa, hana, sami, _kim];
+
+class _Page {
+  _Page(this.tester, this.phone, this.user);
+  final WidgetTester tester;
+  final bool phone;
+  final User user;
+
+  Future<void> settle([int n = 8]) async {
+    for (var i = 0; i < n; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+  }
+
+  Future<void> show(Widget home) async {
+    await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: home));
+    await settle(12);
+  }
+
+  /// Taps it if it is there.
+  Future<bool> tap(Finder finder) async {
+    if (finder.evaluate().isEmpty) return false;
+    await tester.ensureVisible(finder.last);
+    await tester.pump();
+    await tester.tap(finder.last);
+    await settle();
+    return true;
+  }
+
+  /// A button on the page, or a row of one of its ⋯ menus.
+  void offers(String label, bool there) {
+    final inMenu = find
+        .byType(MoreMenu)
+        .evaluate()
+        .any((e) => (e.widget as MoreMenu).items.any((i) => i.label == label));
+    expect(
+      inMenu || find.text(label).evaluate().isNotEmpty,
+      there,
+      reason: '${user.username}: $label',
+    );
+  }
+
+  Future<void> back() async =>
+      tap(find.byKey(const ValueKey('app-top-bar-back')));
+
+  void sees(Finder finder, bool there, String what) => expect(
+    finder,
+    there ? findsWidgets : findsNothing,
+    reason: '${user.username}: $what',
+  );
+
+}
+
+void main() {
+  late Database db;
+  late SqfliteSalesmanRepository salesman;
+  late SqfliteBulkOrderRepository bulk;
+  late SqflitePicklistRepository lists;
+  final now = DateTime.now();
+  final stamp = now.toIso8601String();
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    salesman = SqfliteSalesmanRepository(db);
+    bulk = SqfliteBulkOrderRepository(db);
+    lists = SqflitePicklistRepository(db);
+    for (final u in _people) {
+      await db.insert('users', {
+        'id': u.id,
+        'username': u.username,
+        'password_hash': 'x',
+        'salt': 'x',
+        'role': u.role,
+        'permissions': jsonEncode(u.permissions),
+        'is_active': 1,
+        'created_at': stamp,
+      });
+    }
+    await db.insert('shifts', {
+      'id': 'shift',
+      'cashier_id': 'owner',
+      'opening_cash_minor_units': 10000000,
+      'opened_at': stamp,
+      'status': 'OPEN',
+    });
+    await db.insert('stores', {
+      'id': 'store',
+      'name': 'Store',
+      'pos_direct_deduction': 1,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    await db.insert('products', {
+      'id': 'product',
+      'name': 'Cement',
+      'code': 'CEM',
+      'unit': 'bag',
+      'selling_price_minor_units': 5000,
+      'avg_cost_mm': 1000,
+      'is_active': 1,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock',
+      'store_id': 'store',
+      'product_id': 'product',
+      'on_hand_milliunits': 500000,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    await db.insert('pos_customers', {
+      'id': 'customer',
+      'name': 'Almaz',
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+  });
+  tearDown(() => db.close());
+
+  /// Runs [body] for every person at a phone and a computer width.
+  void forEveryone(
+    String name,
+    Future<void> Function() seed,
+    Future<void> Function(_Page page, User user) body,
+  ) {
+    for (final width in [400.0, 1400.0]) {
+      testWidgets('who may do what: $name at $width', (tester) async {
+        tester.view.physicalSize = Size(width, 2400); // lazy lists build all
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.runAsync(() async {
+          await seed();
+          for (final user in _people) {
+            await body(_Page(tester, width < 600, user), user);
+          }
+        });
+      });
+    }
+  }
+
+  // --- Salesman -----------------------------------------------------------
+
+  forEveryone(
+    'Salesman',
+    () async {
+      final item = await salesman.saveItem(
+        name: 'Sosi',
+        unit: 'carton',
+        boughtPriceMinorUnits: 90000,
+        sellingPriceMinorUnits: 100000,
+        quantityMilliunits: 400000,
+        userId: 'owner',
+      );
+      Future<String> sale(String customer) => salesman.saveSale(
+        itemId: item,
+        customerName: customer,
+        quantityMilliunits: 10000,
+        unitPriceMinorUnits: 100000,
+        userId: 'owner',
+      );
+      // Waiting for release.
+      await sale('Aster');
+      // Given, with one payment the owner took and one waiting.
+      final given = await sale('Biruk');
+      await salesman.release(given, userId: 'owner');
+      await salesman.give(given, userId: 'owner');
+      await salesman.pay(
+        given,
+        cashMinor: 100000,
+        bankMinor: 0,
+        userId: 'owner',
+      );
+      await salesman.pay(
+        given,
+        cashMinor: 50000,
+        bankMinor: 0,
+        userId: 'kim',
+      );
+    },
+    (page, user) async {
+      await page.show(
+        SalesmanScreen(repository: salesman, currentUser: user),
+      );
+      page.sees(
+        find.byKey(const ValueKey('salesman_new_item')),
+        user.mayDo('salesman_items'),
+        'New item',
+      );
+      await page.tap(find.text('Sosi'));
+      page.sees(
+        find.byKey(const ValueKey('salesman_add_customer')),
+        user.mayDo('salesman_sell'),
+        'Add customer',
+      );
+      page.offers('Adjustment', user.mayDo('salesman_items'));
+      page.offers('Edit item', user.mayDo('salesman_items'));
+      await page.tap(find.text('Aster'));
+      page.offers('Edit', user.mayDo('salesman_edit'));
+      page.offers('Cancel sale', user.mayDo('salesman_cancel'));
+      page.offers('Undo give', false);
+      await page.back();
+      await page.tap(find.text('Biruk'));
+      page.offers(
+        'Mark as paid',
+        user.mayDo('salesman_paid') || user.mayAsk('salesman_paid'),
+      );
+      page.offers('Approve', user.mayDo('approve_requests'));
+      page.offers('Reject', user.mayDo('approve_requests'));
+      page.sees(
+        find.widgetWithText(BusyButton, 'Undo'),
+        user.mayDo('salesman_undo'),
+        'Undo payment',
+      );
+      page.offers('Return', user.mayDo('salesman_undo'));
+      page.offers('Undo give', user.mayDo('give_undo'));
+    },
+  );
+
+  // --- Faktur -------------------------------------------------------------
+
+  Future<BulkOrder> faktur(String id, {bool release = true}) async {
+    await bulk.save(
+      order: BulkOrder(
+        id: id,
+        customerId: 'customer',
+        storeId: 'store',
+        createdBy: 'owner',
+        createdAt: now,
+        updatedAt: now,
+        lines: [
+          BulkOrderLine(
+            id: 'line-$id',
+            orderId: id,
+            lineNo: 1,
+            productId: 'product',
+            productNameSnapshot: 'Cement',
+            unitLabel: 'bag',
+            quantityMilliunits: 15000,
+            listPriceMinorUnits: 5000,
+            unitPriceMinorUnits: 5000,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ],
+      ),
+      userId: 'owner',
+    );
+    if (release) await bulk.release(id, userId: 'owner');
+    return bulk.get(id);
+  }
+
+  Future<void> cityCustomer() async {
+    final city = await bulk.saveCity(name: 'Jigjiga', userId: 'owner');
+    await bulk.addBulkCustomer('customer', cityId: city.id, userId: 'owner');
+  }
+
+  forEveryone('Faktur list', cityCustomer, (page, user) async {
+    final manages = user.mayDo('faktur_customers');
+    await page.show(
+      BulkOrdersScreen(
+        repository: bulk,
+        currentUser: user,
+        creditRepository: SqfliteCreditRepository(db),
+        posInventory: SqfliteInventoryRepository(db),
+      ),
+    );
+    page.sees(find.byKey(const Key('bulk_add_city')), manages, 'Add city');
+    page.offers('Rename', manages);
+    page.offers('Delete', manages);
+    await page.tap(find.text('Jigjiga'));
+    expect(find.text('Almaz'), findsWidgets);
+    page.offers('Add customer', manages);
+    page.offers('Move to another city', manages);
+    page.offers('Remove from faktur', manages);
+  });
+
+  late BulkOrder fresh, released, waiting, done;
+  forEveryone(
+    'Faktur page',
+    () async {
+      await cityCustomer();
+      fresh = await faktur('fresh', release: false);
+      released = await faktur('released');
+      await faktur('waiting');
+      await bulk.take(
+        lineId: 'line-waiting',
+        quantityMilliunits: 5000,
+        userId: 'owner',
+      );
+      await bulk.leaveForPickup(orderId: 'waiting', userId: 'owner');
+      await bulk.payFaktur(
+        orderId: 'waiting',
+        cashMinor: 10000,
+        bankMinor: 0,
+        full: false,
+        userId: 'owner',
+      );
+      waiting = await bulk.get('waiting');
+      await faktur('done');
+      await bulk.take(
+        lineId: 'line-done',
+        quantityMilliunits: 15000,
+        userId: 'owner',
+      );
+      done = await bulk.get('done');
+    },
+    (page, user) async {
+      Future<void> open(BulkOrder order) => page.show(
+        BulkOrderEditorScreen(
+          repository: bulk,
+          currentUser: user,
+          creditRepository: SqfliteCreditRepository(db),
+          posInventory: SqfliteInventoryRepository(db),
+          order: order,
+        ),
+      );
+      bool may(String a) => user.mayDo(a);
+
+      await open(fresh);
+      page.offers('Release', may('faktur_release'));
+      page.offers('Mark paid', may('faktur_paid'));
+      page.offers('Cancel faktur', may('faktur_cancel'));
+      page.offers('Rest moved to a new faktur', may('faktur_rest_moved'));
+      page.offers('Change price', may('faktur_price'));
+      page.offers('Cancel untaken…', may('faktur_cancel'));
+      page.offers(
+        'Edit quantity',
+        user.role == 'OWNER' || user.can('bulk_orders'),
+      );
+
+      await open(released);
+      page.offers('Remove release', may('faktur_unrelease'));
+
+      await open(waiting);
+      page.sees(
+        find.byTooltip('Undo payment'),
+        may('faktur_undo_paid'),
+        'Undo payment',
+      );
+      final refunds =
+          may('pickup_refund') ||
+          user.mayAsk('pickup_refund') ||
+          (user.can('bulk_orders') &&
+              !user.permissions.any((p) => p.startsWith('pickup_refund:')));
+      page.offers('Undo give', may('give_undo'));
+      page.offers('Cancel untaken…', may('faktur_cancel') || refunds);
+
+      await open(done);
+      page.offers('Save to history', may('faktur_archive'));
+    },
+  );
+}
