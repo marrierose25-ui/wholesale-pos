@@ -23,6 +23,8 @@ CREATE FUNCTION pg_temp.refusal(label text, message text) RETURNS boolean LANGUA
     OR message ~* '(owner can|requires? owner authorization|not have access|permission|access to)'
 $$;
 
+SAVEPOINT a;
+
 DO $$
 DECLARE
   t uuid := gen_random_uuid();
@@ -99,6 +101,80 @@ BEGIN
     yes := pg_temp.try('SELECT public.' || format(r.call, t));
     IF NOT pg_temp.refusal(r.label, no) OR pg_temp.refusal(r.label, yes) THEN
       bad := bad || format(E'\n%s %s\n  no:  %s\n  yes: %s', r.key, split_part(r.call, '(', 1), no, yes);
+    END IF;
+  END LOOP;
+  IF bad <> '' THEN RAISE EXCEPTION 'FAIL%', bad; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT a;
+
+-- The sync funnel: each kind of change a device sends.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  r record;
+  no text;
+  yes text;
+  bad text := '';
+  base jsonb;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Every sync right');
+  INSERT INTO public.pos_users (id, customer_id, username, role, pw_salt, pw_hash)
+  VALUES ('o', t, 'owner', 'OWNER', 's', 'h'), ('p', t, 'Dawit', 'CASHIER', 's', 'h');
+  INSERT INTO public.stores (id, customer_id, name, code, created_at, updated_at, received_at)
+  VALUES ('st', t, 'Main store', 'M', '2026-01-01', '2026-01-01', now());
+  INSERT INTO public.pos_products (id, customer_id, name, code, category, unit,
+    selling_price_minor_units, is_active, created_at, updated_at, received_at)
+  VALUES ('x', t, 'Sugar', 'S', 'c', 'pc', 100, 1, '2026-01-01', '2026-01-01', now());
+  INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
+  VALUES ('c', t, 'Hana', '2026-01-01', '2026-01-01');
+  INSERT INTO public.shifts (id, customer_id, cashier_id, status, opening_cash_minor_units, device_id, opened_at)
+  VALUES ('sh', t, 'o', 'OPEN', 0, 'fp', now());
+  INSERT INTO public.sales (id, customer_id, receipt_number, cashier_id, device_id, shift_id,
+    subtotal_minor_units, discount_minor_units, total_minor_units, amount_paid_minor_units,
+    change_minor_units, status, created_at)
+  VALUES ('s', t, '1', 'o', 'fp', 'sh', 100, 0, 100, 100, 0, 'COMPLETED', now());
+  INSERT INTO public.sale_items (id, customer_id, sale_id, product_id, product_name_snapshot,
+    unit_price_snapshot_minor_units, quantity_text, line_total_minor_units, billing_quantity_milliunits)
+  VALUES ('l', t, 's', 'x', 'Sugar', 100, '1', 100, 1000);
+
+  FOR r IN SELECT v.key, k.label, v.entity, v.id, v.payload::jsonb AS payload, v.extra FROM (VALUES
+    ('customer_save', 'pos_customer', 'c', '{"customer":{"id":"c","name":"Other","updated_at":"2027-01-01"}}', ''),
+    ('customer_delete', 'pos_customer', 'c', '{"customer":{"id":"c","name":"Hana","deleted_at":"2027-01-01","updated_at":"2027-01-01"}}', ''),
+    ('sale_edit', 'sale_edit', 'e', '{"sale_id":"s","revision_id":"e","lines":[{"product_id":"x","billing_quantity_milliunits":2000,"unit_price_minor_units":100}]}', ''),
+    ('sale_lower', 'sale_edit', 'e', '{"sale_id":"s","revision_id":"e","lines":[{"product_id":"x","billing_quantity_milliunits":500,"unit_price_minor_units":100}]}', ''),
+    ('sale_return', 'sale_edit', 'e', '{"sale_id":"s","revision_id":"e","kind":"RETURN","lines":[{"product_id":"x","billing_quantity_milliunits":500,"unit_price_minor_units":100}]}', ''),
+    ('give_undo', 'sale_pickup', 'k', '{"sale_pickup":{"kind":"UNDO_PICKUP"}}', ''),
+    ('pickup_refund', 'sale_pickup', 'k', '{"sale_pickup":{"kind":"CANCEL"}}', ''),
+    ('pickup_give', 'sale_pickup', 'k', '{"sale_pickup":{"kind":"PICKUP"}}', 'pickup_send:no'),
+    ('sale_void', 'void_request', 'v', '{}', ''),
+    ('purchase_void', 'purchase_void_request', 'v', '{}', ''),
+    ('purchase_add', 'direct_purchase', 'd', '{}', ''),
+    ('pay_workers', 'workers_pay_entry', 'w', '{"workers_pay_entry":{"kind":"PAYOUT"}}', ''),
+    ('faktur_customers', 'bulk_customer', 'b', '{}', ''),
+    ('faktur_customers', 'faktur_city', 'b', '{}', ''),
+    ('faktur_customers', 'bulk_customer_price', 'b', '{}', ''),
+    ('banks', 'shop_profile', 'shop', '{"shop_profile":{"banks":"[1]"}}', ''),
+    ('shop_details', 'shop_profile', 'shop', '{"shop_profile":{"name":"Shop"}}', ''),
+    ('item_add', 'product', 'n', '{"product":{"id":"n","name":"Salt"}}', ''),
+    ('item_price', 'product', 'x', '{"product":{"selling_price_minor_units":90,"updated_at":"2027-01-01"}}', ''),
+    ('item_edit', 'product', 'x', '{"product":{"name":"Honey","updated_at":"2027-01-01"}}', ''),
+    ('item_delete', 'product', 'x', '{"product":{"is_active":0,"updated_at":"2027-01-01"}}', ''),
+    ('item_edit', 'product_image', 'x', '{"product_image":{"product_id":"x","image_data":"a"}}', 'item_add:no'),
+    ('store_edit', 'store', 'st', '{"store":{"name":"Back","updated_at":"2027-01-01"}}', ''),
+    ('store_edit', 'store', 'st2', '{"store":{"name":"New"}}', ''),
+    ('stock_move', 'stock_operation', 'op', '{"stock_operation":{"kind":"TRANSFER"}}', ''),
+    ('stocktake', 'stock_operation', 'op', '{"stock_operation":{"kind":"STOCKTAKE"}}', ''),
+    ('stock_raise', 'stock_operation', 'op', '{"stock_operation":{"kind":"ADJUSTMENT"},"stock_movements":[{"kind":"ADJUSTMENT_IN"}]}', ''),
+    ('stock_lower', 'stock_operation', 'op', '{"stock_operation":{"kind":"ADJUSTMENT"},"stock_movements":[{"kind":"ADJUSTMENT_OUT"}]}', '')
+  ) v(key, entity, id, payload, extra) JOIN public.pos_right_rules() k USING (key) LOOP
+    base := pg_temp.ticks();
+    IF r.extra <> '' THEN base := base || to_jsonb(r.extra); END IF;
+    UPDATE public.pos_users SET permissions = base || to_jsonb(r.key || ':no') WHERE customer_id = t AND id = 'p';
+    no := pg_temp.try(format('SELECT public.pos_sync_require(%L,''p'',%L,%L,%L)', t, r.entity, r.id, r.payload));
+    UPDATE public.pos_users SET permissions = base || to_jsonb(r.key || ':yes') WHERE customer_id = t AND id = 'p';
+    yes := pg_temp.try(format('SELECT public.pos_sync_require(%L,''p'',%L,%L,%L)', t, r.entity, r.id, r.payload));
+    IF no <> 'You may not do this: ' || r.label || '.' OR yes <> 'ran' THEN
+      bad := bad || format(E'\n%s %s\n  no:  %s\n  yes: %s', r.key, r.entity, no, yes);
     END IF;
   END LOOP;
   IF bad <> '' THEN RAISE EXCEPTION 'FAIL%', bad; END IF;
