@@ -15,7 +15,6 @@ import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
-import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
