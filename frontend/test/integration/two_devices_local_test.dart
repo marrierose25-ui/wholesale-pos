@@ -221,7 +221,7 @@ void main() {
     await sales.editSale(
       SaleEdit(
         saleId: 'cheap',
-        expectedRevision: 1,
+        expectedRevision: 0,
         kind: 'ITEMS',
         newLines: const [
           SaleEditLine(
