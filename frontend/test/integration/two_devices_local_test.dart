@@ -170,6 +170,17 @@ void main() {
     ]);
     await a.sync();
 
+    Future<(Object?, Object?)> counted() async => (
+      (await a.db.query(
+        'store_inventory',
+        where: "product_id = 'rice' AND store_id IN "
+            "(SELECT id FROM stores WHERE name = 'Main')",
+      )).single['on_hand_milliunits'],
+      (await _numbers(a.db))['cash sales'],
+    );
+    SyncOutbox.signedInUserId = 'owner-1';
+    final (stockBefore, cashBefore) = await counted();
+
     SyncOutbox.signedInUserId = 'seller-1';
     // It sells 2 below the price, then makes that sale smaller.
     final store =
@@ -252,10 +263,116 @@ void main() {
       final row = (await device.db.query('sales', where: "id = 'cheap'")).single;
       expect(row['total_minor_units'], 80000);
     }
+    // Two sacks left the shop and the money came in, once: also when the
+    // phone sends the sale a second time.
+    SyncOutbox.signedInUserId = 'owner-1';
+    final kept = ((stockBefore as int) - 2000, (cashBefore as int) + 80000);
+    expect(await counted(), kept);
+    await _sendAgain(b, 'sale', 'cheap');
+    await a.sync();
+    expect(await counted(), kept);
     SyncOutbox.signedInUserId = null;
   },
       skip: info == null ? 'needs two_devices/run.sh' : false,
       timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a page taken away while a phone is signed in', () async {
+    final shop = jsonDecode(File(info!).readAsStringSync()) as Map;
+    final url = shop['url'] as String;
+    expect(Uri.parse(url).host, '127.0.0.1', reason: 'local server only');
+    final a = await LocalDevice.open(url, shop['devices'][0] as Map);
+    final b = await LocalDevice.open(url, shop['devices'][1] as Map);
+    await a.sync();
+    await b.sync();
+    b.grants.currentUserId = 'seller-1';
+
+    SyncOutbox.signedInUserId = 'owner-1';
+    await SqfliteCreditRepository(a.db).saveCustomer(
+      PosCustomer(
+        id: 'on-list',
+        name: 'Listed',
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    final users = SqfliteUserRepository(a.db);
+    final start = (await users.getById('seller-1'))!.permissions;
+    Future<User> seenByPhone(List<String> permissions) async {
+      SyncOutbox.signedInUserId = 'owner-1';
+      await users.setUserPermissions('seller-1', permissions);
+      await a.sync();
+      await b.sync();
+      return (await SqfliteUserRepository(b.db).getById('seller-1'))!;
+    }
+
+    // POS taken away: POS and Customers are both gone.
+    var me = await seenByPhone([
+      for (final p in start)
+        if (p != 'pos' && !p.startsWith('customers:')) p,
+    ]);
+    expect(rightPageOn(me, 'pos'), isFalse);
+    expect(rightPageOn(me, 'customers'), isFalse);
+
+    // Only the Customers switch off: selling still works, also to a customer
+    // from the list and to a new one.
+    me = await seenByPhone([
+      for (final p in {...start, 'pos', 'rights:2'})
+        if (!p.startsWith('customers:')) p,
+      'customers:no',
+    ]);
+    expect(rightPageOn(me, 'pos'), isTrue);
+    expect(rightPageOn(me, 'customers'), isFalse);
+    expect(mayAddCustomer(me), isTrue);
+
+    SyncOutbox.signedInUserId = 'seller-1';
+    await SqfliteCreditRepository(b.db).saveCustomer(
+      PosCustomer(
+        id: 'walked-in',
+        name: 'New person',
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await _sell(b.db, 'to-listed', 1, by: 'seller-1', customer: 'on-list');
+    await _sell(b.db, 'to-new', 1, by: 'seller-1', customer: 'walked-in');
+    await b.sync();
+    await _sendAgain(b, 'pos_customer', 'walked-in');
+    await a.sync();
+    expect(
+      await a.db.query('pos_customers', where: "name = 'New person'"),
+      hasLength(1),
+    );
+    for (final (sale, customer) in [
+      ('to-listed', 'on-list'),
+      ('to-new', 'walked-in'),
+    ]) {
+      final row = (await a.db.query('sales', where: "id = '$sale'")).single;
+      expect(row['customer_id'], customer);
+    }
+
+    // As it was, for whatever runs after.
+    SyncOutbox.signedInUserId = 'owner-1';
+    await users.setUserPermissions('seller-1', [
+      ...start,
+      if (!start.any((p) => p.startsWith('customers:'))) 'customers:yes',
+    ]);
+    await a.sync();
+    SyncOutbox.signedInUserId = null;
+  },
+      skip: info == null ? 'needs two_devices/run.sh' : false,
+      timeout: const Timeout(Duration(minutes: 2)));
+}
+
+/// The device sends what it already sent once more.
+Future<void> _sendAgain(LocalDevice d, String type, String id) async {
+  final sent = await d.db.update(
+    'sync_outbox',
+    {'synced_at': null, 'status': 'pending'},
+    where: 'entity_type = ? AND entity_id = ?',
+    whereArgs: [type, id],
+  );
+  expect(sent, greaterThan(0), reason: '$type $id was never queued');
+  await d.sync();
 }
 
 /// An empty device that brought back the file of a browser. Its owner has
@@ -319,7 +436,13 @@ Future<Map<String, Object?>> _numbers(Database db) async {
   };
 }
 
-Future<void> _sell(Database db, String id, int qty) async {
+Future<void> _sell(
+  Database db,
+  String id,
+  int qty, {
+  String by = 'owner-1',
+  String customer = 'walk-in',
+}) async {
   final store =
       (await db.query('stores', where: "name = 'Main'")).single['id'] as String;
   final money = 50000 * qty;
@@ -327,11 +450,11 @@ Future<void> _sell(Database db, String id, int qty) async {
     Sale(
       id: id,
       receiptNumber: 'REC-$id',
-      cashierId: 'owner-1',
+      cashierId: by,
       deviceId: 'device-1',
-      shiftId: (await SqfliteShiftRepository(db).ensureActiveShift('owner-1'))
+      shiftId: (await SqfliteShiftRepository(db).ensureActiveShift(by))
           .id,
-      customerId: 'walk-in',
+      customerId: customer,
       subtotalMinorUnits: money,
       discountMinorUnits: 0,
       totalMinorUnits: money,
