@@ -591,7 +591,7 @@ void main() {
         storeId: main,
         productId: 'asked-item',
         deltaMilliunits: -4000,
-        reason: 'counted',
+        reason: 'qz-recount',
       ),
       stock: -4000,
       drawer: 0,
