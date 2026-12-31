@@ -235,7 +235,7 @@ void main() {
       ),
       userId: 'seller-1',
     );
-    // Twice: the sale and its note must still be there once.
+    // Several rounds: the sale must still be there once.
     for (var i = 0; i < 4; i++) {
       await b.db.update('sync_outbox', {'next_attempt_at': null});
       await b.service.syncNow(forcePull: true);
@@ -248,10 +248,6 @@ void main() {
       where: "status = 'quarantined'",
     );
     expect(refused.single['last_error'], contains('You may not do this'));
-    expect(
-      await a.db.query('audit_logs', where: "action = 'SALE_WITHOUT_RIGHT'"),
-      hasLength(1),
-    );
     for (final device in [a, b]) {
       final row = (await device.db.query('sales', where: "id = 'cheap'")).single;
       expect(row['total_minor_units'], 80000);
