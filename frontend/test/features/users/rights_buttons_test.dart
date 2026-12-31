@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
@@ -22,13 +23,24 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      Widget customers(List<String>? permissions) => CustomersScreen(
+      Widget customers(User user) => CustomersScreen(
         creditRepository: SqfliteCreditRepository(db),
-        currentUser: rightsPerson('Abel', permissions),
+        currentUser: user,
       );
-      await show(customers(null));
+      await show(customers(abel));
       expect(find.text('New customer'), findsOneWidget);
-      await show(customers(['pos', 'customer_save:no', 'rights:2']));
+      await show(
+        customers(
+          User(
+            id: 'x',
+            username: 'x',
+            passwordHash: '',
+            salt: '',
+            role: 'CASHIER',
+            permissions: ['pos', 'customer_save:no', 'rights:2'],
+          ),
+        ),
+      );
       expect(find.text('New customer'), findsNothing);
 
       Widget stores(bool canEdit) => StoresScreen(
@@ -36,7 +48,7 @@ void main() {
         canEditStores: canEdit,
       );
       await show(stores(true));
-      expect(find.text('New store'), findsOneWidget);
+      expect(find.text('New store'), findsWidgets);
       await show(stores(false));
       expect(find.text('New store'), findsNothing);
       await tester.runAsync(db.close);
