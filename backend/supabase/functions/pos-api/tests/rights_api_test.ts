@@ -4,7 +4,7 @@ import "./test_env.ts";
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { createMockDb, resetMockRateLimits, type Row } from "./mock_db.ts";
 import { signJwt } from "../shared/auth.ts";
-import { ONE_TO_ONE, rightLabel } from "../shared/rights.ts";
+import { ASK_ALLOWED, may, ONE_TO_ONE, rightLabel } from "../shared/rights.ts";
 import { RIGHT_RULES } from "../shared/rights_table.ts";
 
 const { handleRequest } = await import("../index.ts");
@@ -111,9 +111,25 @@ const SAMPLES: Record<string, readonly [string, Record<string, unknown>]> = {
     { shop_profile: { name: "Shop", banks: "[1]" } },
   ],
 };
+SAMPLES.faktur_edit_released = ["save_bulk_order", {
+  bulk_order: { id: "b1" },
+}];
+SAMPLES.faktur_cancel = ["cancel_bulk_order_lines", { order_id: "b1" }];
 for (const [action, key] of Object.entries(ONE_TO_ONE)) {
   SAMPLES[key] ??= [action, {}];
 }
+// The rest: warehouse ticks (below), `faktur_price` puts the normal price
+// (SQL), `refused_drop` is device only, `warehouse_fill` has no new check.
+const TICK_SAMPLES: Record<string, readonly [string, string[]]> = {
+  warehouse: ["create_picklist", []],
+  bulk_orders_take: ["take_bulk_order_line", ["pickups"]],
+};
+const NO_SAMPLE = [
+  "customers",
+  "faktur_price",
+  "warehouse_fill",
+  "refused_drop",
+];
 
 function setup(permissions: string[]) {
   resetMockRateLimits();
@@ -140,6 +156,11 @@ function setup(permissions: string[]) {
     sale_items: [line],
     direct_purchases: [purchase],
     direct_purchase_lines: [bought],
+    bulk_orders: [{
+      id: "b1",
+      customer_id: CID,
+      released_at: "2026-12-31T08:00:00Z",
+    }],
     pos_customers: [{ id: "c1", customer_id: CID, name: "Old name" }],
     shop_profile: [{
       id: "shop",
@@ -170,19 +191,7 @@ async function send(
   return { status: res.status, body: await res.json() };
 }
 
-const TABLES = [
-  "pos_products",
-  "sales",
-  "sale_items",
-  "direct_purchases",
-  "pos_customers",
-  "shop_profile",
-  "pos_request_keys",
-  "pos_audit_logs",
-  "cash_movements",
-];
-const dump = (db: ReturnType<typeof setup>) =>
-  JSON.stringify(TABLES.map((t) => db.table(t)));
+const dump = (db: ReturnType<typeof setup>) => db.dump();
 
 const ticks = [...new Set(RIGHT_RULES.map((r) => r[1])), "pos", "cost_profit"];
 
@@ -228,4 +237,141 @@ Deno.test("nobody says yes to their own request", async () => {
     r.body.error,
     "Someone else has to say yes to your own request.",
   );
+});
+
+Deno.test("every action of the table is tried", () => {
+  const tried = [
+    ...Object.keys(SAMPLES),
+    ...Object.keys(TICK_SAMPLES),
+    ...NO_SAMPLE,
+  ];
+  assertEquals(
+    RIGHT_RULES.map((r) => r[0]).filter((k) => !tried.includes(k)),
+    [],
+  );
+});
+
+for (const [key, [action, others]] of Object.entries(TICK_SAMPLES)) {
+  Deno.test(`${key}: without the tick it is refused (${action})`, async () => {
+    const all = RIGHT_RULES.map((r) => r[1]).filter((p) =>
+      p !== "warehouse" && !others.includes(p)
+    );
+    let db = setup([...new Set(all), "pos", "rights:2"]);
+    const before = dump(db);
+    const no = await send(db, action, {});
+    assertEquals(no.status, 403, JSON.stringify(no.body));
+    assertEquals(dump(db), before);
+    db = setup([key, "rights:2"]);
+    assert((await send(db, action, {})).status !== 403);
+  });
+}
+
+// Someone nobody has set anything for: the ticks decide, as before.
+for (const [key, [action, body]] of Object.entries(SAMPLES)) {
+  Deno.test(`${key}: no entry is as before (${action})`, async () => {
+    for (const held of [ticks, [ticks[0]], ["pos"]]) {
+      const db = setup([...new Set(held)]);
+      const before = dump(db);
+      const res = await send(db, action, body);
+      const want = may({ role: "CASHIER", permissions: [...held] }, key);
+      if (want === "yes" || (want === "ask" && ASK_ALLOWED.has(action))) {
+        assert(
+          !String(res.body.error ?? "").startsWith("You may not do this") &&
+            res.body.code !== "ASK_FIRST",
+          `${held}: ${res.status} ${res.body.error}`,
+        );
+      } else {
+        assertEquals(res.status, 403, `${held}: ${res.body.error}`);
+        assertEquals(dump(db), before, `${held}`);
+      }
+    }
+  });
+}
+
+const person = (...list: string[]) => [...list, "rights:2"];
+const refused = async (
+  db: ReturnType<typeof setup>,
+  action: string,
+  body: Record<string, unknown>,
+) => {
+  const before = dump(db);
+  const r = await send(db, action, body);
+  assertEquals(r.status, 403, `${action} ${JSON.stringify(r.body)}`);
+  assertEquals(dump(db), before, action);
+};
+const passes = async (
+  db: ReturnType<typeof setup>,
+  action: string,
+  body: Record<string, unknown>,
+) => {
+  const r = await send(db, action, body);
+  assert(r.status !== 403, `${action} ${r.status} ${r.body.error}`);
+};
+const addCustomer = (id: string) =>
+  ["save_credit_customer", { customer: { id, name: "Abebe" } }] as const;
+const renameCustomer = [
+  "save_credit_customer",
+  { customer: { id: "c1", name: "Renamed" } },
+] as const;
+const sellTo = (id: string) => sell({ sale: { customer_id: id } });
+
+Deno.test("Hana (customers only) lists and adds, and can't sell", async () => {
+  const db = setup(
+    person("customers:yes", "customer_save:yes", "customer_delete:yes"),
+  );
+  await passes(db, "list_credit_customers", {});
+  await passes(db, ...addCustomer("c9"));
+  await refused(db, ...sellTo("c1"));
+});
+
+for (const extra of [[], ["customer_save:no"]]) {
+  Deno.test(`Dawit, Customers off ${extra}: sells and adds only`, async () => {
+    const db = setup(person("pos", "customers:no", ...extra));
+    await passes(db, "list_credit_customers", {});
+    await passes(db, ...sellTo("c1"));
+    await passes(db, ...addCustomer("c9"));
+    await passes(db, ...sellTo("c9"));
+    await refused(db, ...renameCustomer);
+    await refused(db, "delete_credit_customer", { customer_id: "c1" });
+  });
+}
+
+Deno.test("Musa (no POS) may not add a customer", async () => {
+  await refused(setup(person("warehouse", "inventory")), ...addCustomer("c9"));
+});
+
+Deno.test("Dawit calls an action they don't have", async () => {
+  await refused(setup(person("pos", "history")), "create_store", {
+    name: "x",
+  });
+});
+
+Deno.test("Sami, every yes, still can't do what is the owner's", async () => {
+  const sami = [
+    ...ticks,
+    ...RIGHT_RULES.map((r) => `${r[0]}:yes`).filter((e) =>
+      !e.startsWith("warehouse") && !e.startsWith("bulk_orders_take")
+    ),
+    "users",
+    "rights:2",
+  ];
+  for (
+    const action of [
+      "create_user",
+      "set_user_active",
+      "delete_user",
+      "set_user_permissions",
+      "set_user_phone",
+      "reset_password",
+      "list_devices",
+      "deactivate_device",
+      "reactivate_device",
+    ]
+  ) {
+    await refused(setup(sami), action, {
+      target_user_id: ME,
+      user_id: ME,
+      permissions: ["pos"],
+    });
+  }
 });

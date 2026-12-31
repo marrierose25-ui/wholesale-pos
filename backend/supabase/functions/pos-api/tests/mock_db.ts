@@ -602,6 +602,13 @@ export class MockDb {
     this.rpcHandlers = { ...DEFAULT_RPC, ...(rpc ?? {}) };
   }
 
+  /** Every table's rows, to check that a refusal wrote nothing. */
+  dump(): string {
+    return JSON.stringify(
+      [...this.tables].filter(([, r]) => r.length).sort(),
+    );
+  }
+
   table(name: string): Row[] {
     if (!this.tables.has(name)) this.tables.set(name, []);
     return this.tables.get(name)!;
