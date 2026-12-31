@@ -65,6 +65,9 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       throw Exception('Unknown payment method.');
     }
 
+    // A refused person must not leave an unfinished purchase behind.
+    await requireAction(_db, userId, 'purchase_add');
+
     // Durable intent BEFORE the transaction opens: if the app dies between
     // commit and the UI acknowledgement, restart recovery can still tell a
     // committed purchase (same id exists) from one that never posted, and a

@@ -82,6 +82,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     }
 
     await _db.transaction((txn) async {
+      await requireAction(txn, SyncOutbox.signedInUserId, 'warehouse');
       await txn.insert('picklists', picklist.toMap());
       for (final item in items) {
         final takenQty = item.takenQty < 0
@@ -117,6 +118,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     String? userId,
   }) async {
     await _db.transaction((txn) async {
+      await requireAction(txn, userId ?? SyncOutbox.signedInUserId, 'warehouse');
       final headerRows = await txn.query(
         'picklists',
         columns: ['status', 'deleted_at'],
