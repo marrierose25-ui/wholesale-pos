@@ -300,11 +300,37 @@ BEGIN
       AND deleted_at IS NULL
   ) THEN$old$,
     $new$IF public.pos_may(p_customer, p_user, 'conflicts') <> 'yes' THEN$new$);
+  -- Smaller and bigger are two rights; a mixed edit needs both (as the app decides it).
   PERFORM public.pos_patch_function('public.pos_purchase_edit_base(uuid,text,jsonb)',
-    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'inventory');$old$,
-    $new$IF public.pos_may(p_customer, p_user, 'purchase_lower') <> 'yes' THEN
-    PERFORM public.pos_require_action(p_customer, p_user, 'purchase_edit');
-  END IF;$new$);
+    $old$  -- Step 1: per product+store delta$old$,
+    $new$IF NOT (v_rev_id LIKE 'ask:%' AND public.pos_may(p_customer, p_user, 'approve_requests') = 'yes') THEN
+    DECLARE
+      v_lower boolean; v_edit boolean; v_total_before bigint;
+    BEGIN
+      WITH o AS (
+        SELECT x->>'product_id' AS product,
+               sum(((x->>'quantity_milliunits')::bigint * (x->>'unit_factor_milliunits')::bigint + 500) / 1000) AS q
+          FROM jsonb_array_elements(v_old_norm) x GROUP BY 1),
+      n AS (
+        SELECT x->>'product_id' AS product,
+               sum(((x->>'quantity_milliunits')::bigint * (x->>'unit_factor_milliunits')::bigint + 500) / 1000) AS q
+          FROM jsonb_array_elements(v_norm) x GROUP BY 1)
+      SELECT COALESCE(bool_or(COALESCE(n.q, 0) < o.q) FILTER (WHERE o.q IS NOT NULL), false),
+             COALESCE(bool_or(n.q > COALESCE(o.q, 0)) FILTER (WHERE n.q IS NOT NULL), false)
+        INTO v_lower, v_edit
+        FROM o FULL JOIN n USING (product);
+      SELECT COALESCE(sum(((x->>'quantity_milliunits')::bigint * (x->>'unit_cost_minor_units')::bigint + 500) / 1000), 0)
+        INTO v_total_before FROM jsonb_array_elements(v_old_norm) x;
+      v_lower := v_lower OR v_new_total < v_total_before;
+      v_edit := v_edit OR NOT v_lower OR v_new_total > v_total_before
+        OR v_new_store IS DISTINCT FROM v_old_store
+        OR (p_payload->>'notes' IS NOT NULL AND p_payload->>'notes' IS DISTINCT FROM COALESCE(v_purchase.notes, ''));
+      IF v_lower THEN PERFORM public.pos_require_action(p_customer, p_user, 'purchase_lower'); END IF;
+      IF v_edit THEN PERFORM public.pos_require_action(p_customer, p_user, 'purchase_edit'); END IF;
+    END;
+  END IF;
+
+  -- Step 1: per product+store delta$new$);
   PERFORM public.pos_patch_function('public.pos_add_cash_movement(uuid,text,text,text,bigint,text,text,text,text)',
     $old$PERFORM public.pos_require_feature(p_customer, p_user, 'register');$old$,
     $new$PERFORM public.pos_require_action(p_customer, p_user,
