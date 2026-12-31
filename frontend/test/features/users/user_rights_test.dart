@@ -8,11 +8,13 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/app_shell.dart';
 import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/core/shell/phone_frame.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
 import 'package:wholesale_pos_app/features/users/user_rights_view.dart';
 
 import '../../support/rights_people.dart';
+import '../../support/rights_people.dart' as people;
 
 User person(String name, List<String> permissions) => User(
   id: name,
@@ -71,6 +73,7 @@ void main() {
   );
 
   final dawitPerson = person('dawit', ['pos', 'customers:yes', 'rights:2']);
+  final dawit_ = people.dawit;
   final dawit = person('Dawit', ['pos', 'history', 'sale_return:ask', 'rights:2']);
 
   testWidgets('a line: one change, a dot, save; back again is no change', (
@@ -300,6 +303,68 @@ void main() {
     }
   });
 
+  for (final width in [400.0, 1400.0]) {
+    testWidgets('each of the five sees their own pages only, at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final db = await shop(tester, [abel, dawit_, musa, hana, sami]);
+      final backend = NativeBackend(
+        db: db,
+        deviceId: 'device-1',
+        users: SqfliteUserRepository(db),
+      );
+      const settings = 'Settings';
+      final expected = {
+        abel: {'POS', 'Register', 'Customers', settings},
+        dawit_: {'POS', 'Register', 'Customers', 'Reports', settings},
+        // Faktur: the take tick opens it, as before this change.
+        musa: {'Faktur', 'Warehouse', 'Inventory', 'Purchased', settings},
+        hana: {'Customers', settings},
+        sami: {
+          'Dashboard', 'POS', 'Register', 'Faktur', 'Warehouse', 'Inventory', //
+          'Purchased', 'Salesman', 'Customers', 'Reports', settings,
+        },
+      };
+      for (final entry in expected.entries) {
+        final user = entry.key;
+        SyncOutbox.signedInUserId = user.id;
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MainScaffold(
+              backend: backend,
+              currentUser: user,
+              onLogout: () {},
+              isDarkMode: false,
+              onToggleTheme: () {},
+            ),
+          ),
+        );
+        await settle(tester);
+        final shown = width < 600
+            ? {
+                for (final d
+                    in tester.widget<PhoneFrame>(find.byType(PhoneFrame))
+                        .destinations)
+                  d.label,
+              }
+            : {
+                for (final w in tester.widgetList(
+                  find.byWidgetPredicate(
+                    (w) => '${w.runtimeType}' == '_SidebarNavButton',
+                  ),
+                ))
+                  (w as dynamic).label as String,
+              };
+        expect(shown, entry.value, reason: user.username);
+      }
+      SyncOutbox.signedInUserId = null;
+    });
+  }
+
   testWidgets('Add user asks for no list of ticks', (tester) async {
     tester.view.physicalSize = const Size(400, 900);
     tester.view.devicePixelRatio = 1;
@@ -317,7 +382,9 @@ void main() {
     await tester.tap(find.text('Add user'));
     await settle(tester);
     expect(find.text('Phone Number'), findsOneWidget);
-    expect(find.byType(Checkbox), findsNothing);
+    // Only the owner box, no list of page ticks.
+    expect(find.byType(Checkbox), findsOneWidget);
+    expect(find.text('Owner access (sees everything)'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
   });
 
