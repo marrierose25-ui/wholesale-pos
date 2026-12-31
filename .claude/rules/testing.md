@@ -20,7 +20,7 @@ Authoritative sources: `docs/DEVELOPMENT.md`,
 - Preserve test scenarios, fixtures, and assertions. Never weaken a test to
   make production code pass; if a test exposes a real defect, report it.
 - `frontend/test/core/database/schema_test.dart` compares a new database with
-  `schema_v3.json`. A new version adds its own snapshot and an upgrade test that
+  `schema_v4.json`. A new version adds its own snapshot and an upgrade test that
   starts from a filled database of the version before.
 - Widget tests must reflect the current `AppBackend` seam; use
   `NativeBackend(db: ..., deviceId: ..., users: ...)` for native-backed screens.

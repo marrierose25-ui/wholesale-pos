@@ -13,6 +13,8 @@ void main() {
       ('owner', 'OWNER', '[]'),
       ('dawit', 'CASHIER', '["history","sale_lower:ask","rights:2"]'),
       ('abel', 'CASHIER', '["history","sale_lower:no","rights:2"]'),
+      ('sara', 'CASHIER', '["history","approve_requests:yes","sale_lower:yes","rights:2"]'),
+      ('musa', 'CASHIER', '["inventory","approve_requests:yes","rights:2"]'),
     ]) {
       await db.insert('users', {
         'id': id,
@@ -58,6 +60,9 @@ void main() {
     expect((mine.line, mine.open, mine.askedByName), ('Sale of Abebe', true, 'dawit'));
     expect(await requests.list('owner'), hasLength(1));
     expect(await requests.list('abel'), isEmpty);
+    expect(await requests.list('sara'), hasLength(1));
+    // May answer requests, but not this kind.
+    expect(await requests.list('musa'), isEmpty);
     await expectLater(
       requests.takeBack(mine.id, 'owner'),
       throwsA(anything),

@@ -87,15 +87,15 @@ const ACTION_FEATURES: Record<string, string[]> = {
   dashboard_summary: ["dashboard"],
   revenue_trend: ["dashboard"],
   // POS / products
-  list_products: ["pos"],
+  list_products: ["pos", "purchased"],
   save_product: ["inventory"],
   update_product: ["inventory"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
-  get_sale: ["pos"],
+  get_sale: ["pos", "history"],
   // Editing a finished sale is a POS action (no owner approval).
   // The sale's own cashier or the owner (checked in the handler).
-  get_sale_revisions: ["pos"],
+  get_sale_revisions: ["pos", "history"],
   // The Register screen reads these with the `register` tick, so it is
   // accepted alongside the dedicated Register History tick.
   register_day: ["register_history", "register"],
@@ -168,13 +168,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   ],
   list_sellable_stores: [
     "pos",
+    "history",
     "bulk_orders",
     "bulk_orders_take",
     "pickups",
     "warehouse",
     "warehouse_fill",
   ],
-  search_pos_products: ["pos", "bulk_orders", "bulk_orders_take"],
+  search_pos_products: ["pos", "history", "bulk_orders", "bulk_orders_take"],
   // Register / shifts
   get_shift: ["register", "pos"],
   ensure_shift: ["register", "pos"],
@@ -219,7 +220,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   shift_history: ["register_history", "register"],
   list_cash_movements: ["register_history", "register", "reports"],
   list_stores: ["inventory", "purchased"],
-  list_inventory: ["inventory", "reports"],
+  list_inventory: ["inventory", "purchased", "reports"],
   list_product_images: ["inventory"],
   list_stock_movements: ["inventory"],
   list_stock_operations: ["inventory"],
@@ -296,7 +297,8 @@ async function checkAuthorization(
         actor.permissions.includes("warehouse") ||
         actor.permissions.includes("warehouse_fill"),
       canSeePurchasePrice: actor.role === OWNER ||
-        actor.permissions.includes("inventory"),
+        actor.permissions.includes("inventory") ||
+        actor.permissions.includes("purchased"),
       canSeeCosts: actor.role === OWNER ||
         actor.permissions.includes("cost_profit"),
       deviceId: null, // set by caller

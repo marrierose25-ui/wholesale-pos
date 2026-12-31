@@ -1364,6 +1364,14 @@ Deno.test("a page opened by one tick gets every list that page reads", () => {
     warehouse_fill: ["list_bulk_orders", "get_bulk_order", "get_customers"],
     bulk_orders: ["list_credit_customers", "list_sellable_stores"],
     bulk_orders_take: ["list_picklists", "get_picklist_items", "get_customers"],
+    // Editing works from these pages without POS or Inventory.
+    history: [
+      "get_sale",
+      "get_sale_revisions",
+      "search_pos_products",
+      "list_sellable_stores",
+    ],
+    purchased: ["list_products", "list_stores", "list_inventory"],
   };
   for (const [tick, actions] of Object.entries(pages)) {
     for (const action of actions) {

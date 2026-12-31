@@ -65,7 +65,10 @@ export async function listRequests(db: any, ctx: Ctx) {
   );
   return json({
     ok: true,
-    requests: (data ?? []).map((r: any) => ({
+    // Only what this person may answer, and their own.
+    requests: (data ?? []).filter((r: any) =>
+      r.asked_by === ctx.userId || may(actor, r.action) === "yes"
+    ).map((r: any) => ({
       ...r,
       asked_by_name: names.get(r.asked_by) ?? null,
       decided_by_name: names.get(r.decided_by) ?? null,

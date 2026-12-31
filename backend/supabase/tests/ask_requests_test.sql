@@ -114,8 +114,50 @@ BEGIN
     AND action = 'REQUEST_APPROVED' AND details LIKE '%broken (asked by Dawit)'));
 
   PERFORM pg_temp.check_true('pickup line', public.pos_ask_describe(t, 'pickup_refund', 's1',
-    '{"lines":[{"sale_item_id":"s1-l","quantity_milliunits":3000}]}')->>'line'
-    = 'Sale 00123: refund 3 Carton of Sugar that wait, 3,600.00 Br');
+    '{"sale_id":"s1","refund_method":"BANK","lines":[{"sale_item_id":"s1-l","quantity_milliunits":3000}]}')->>'line'
+    = 'Sale 00123: refund 3 Carton of Sugar that wait, 3,600.00 Br by bank');
+  -- The line says everything a yes would change, and only about its own sale.
+  INSERT INTO public.pos_products (id, customer_id, name, code, category, unit, pack_units_json,
+    selling_price_minor_units, is_active, created_at, updated_at, received_at)
+  VALUES ('rice', t, 'Rice', 'R', 'c', 'Bag', '', 5000, 1, now(), now(), now());
+  PERFORM pg_temp.check_true('mixed line', public.pos_ask_describe(t, 'sale_lower', 's1',
+    '{"sale_id":"s1","kind":"ITEMS","lines":[
+      {"product_id":"sugar","unit_index":0,"quantity_milliunits":8000,"unit_price_minor_units":110000},
+      {"product_id":"rice","unit_index":0,"quantity_milliunits":2000,"unit_price_minor_units":5000}],
+      "payments":{"cash":500000,"bank":390000,"loan":0}}')->>'line'
+    = 'Sale 00123: 0 to 2 Bag of Rice at 50.00 Br, 10 to 8 Carton of Sugar at 1,100.00 Br instead of 1,200.00, '
+      || '3,100.00 Br less. Paid then: 3,900.00 by bank, 5,000.00 cash');
+  PERFORM pg_temp.check_true('price only', public.pos_ask_describe(t, 'sale_lower', 's1',
+    '{"sale_id":"s1","lines":[{"product_id":"sugar","unit_index":0,"quantity_milliunits":10000,"unit_price_minor_units":110000}],
+      "payments":{"cash":1100000}}')->>'line'
+    = 'Sale 00123: Sugar at 1,100.00 Br instead of 1,200.00, 1,000.00 Br less');
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_describe(%L, ''sale_lower'', ''s1'', %L)', t,
+    '{"sale_id":"other","lines":[{"product_id":"sugar","quantity_milliunits":8000,"unit_price_minor_units":120000}]}'),
+    'This sale is not there any more.');
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_describe(%L, ''pickup_refund'', ''s1'', %L)', t,
+    '{"sale_id":"other","lines":[{"sale_item_id":"s1-l","quantity_milliunits":3000}]}'),
+    'This sale is not there any more.');
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_describe(%L, ''sale_lower'', ''s1'', %L)', t,
+    '{"sale_id":"s1","lines":[{"product_id":"sugar","quantity_milliunits":9000,"billing_quantity_milliunits":1000,"unit_price_minor_units":120000}]}'),
+    'This cannot be asked for.');
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_describe(%L, ''sale_return'', ''s1'', %L)', t,
+    '{"sale_id":"s1","kind":"RETURN","lines":[{"product_id":"sugar","quantity_milliunits":8000,"unit_price_minor_units":120000},
+      {"product_id":"rice","quantity_milliunits":1000,"unit_price_minor_units":5000}]}'),
+    'A return only takes goods back.');
+  -- A yes that stopped half way: after 3 minutes it can be taken back or refused.
+  PERFORM public.pos_ask_add(t, 'd', stock || '{"id":"half"}');
+  UPDATE public.action_requests SET status = 'APPROVING' WHERE customer_id = t AND id = 'half';
+  UPDATE public.pos_users SET permissions = '["inventory","approve_requests:yes","stock_lower:yes","rights:2"]'
+  WHERE customer_id = t AND id = 'h';
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_refuse(%L, ''h'', ''half'', ''No'')', t),
+    'This request was answered already.');
+  PERFORM public.pos_ask_take_back(t, 'd', 'half');
+  PERFORM pg_temp.check_true('still being answered', (SELECT status = 'APPROVING' FROM public.action_requests
+    WHERE customer_id = t AND id = 'half'));
+  UPDATE public.action_requests SET updated_at = now() - interval '4 minutes' WHERE customer_id = t AND id = 'half';
+  PERFORM public.pos_ask_refuse(t, 'h', 'half', 'No');
+  PERFORM pg_temp.check_true('refused', (SELECT status = 'REJECTED' FROM public.action_requests
+    WHERE customer_id = t AND id = 'half'));
   INSERT INTO public.direct_purchases (id, customer_id, store_id, payment_method, status, purchased_by,
     purchased_at, created_at, edit_count)
   VALUES ('p1', t, 'st', 'CASH', 'POSTED', 'o', '2026-12-30T09:00:00Z', now(), 0);
@@ -123,8 +165,12 @@ BEGIN
     unit, quantity_milliunits, unit_cost_minor_units)
   VALUES (t, 'p1-l', 'p1', 1, 'sugar', 'Sugar', 'Carton', 10000, 100000);
   PERFORM pg_temp.check_true('purchase line', public.pos_ask_describe(t, 'purchase_lower', 'p1',
-    '{"purchase_id":"p1","lines":[{"product_id":"sugar","unit":"Carton","quantity_milliunits":8000}]}')->>'line'
+    '{"purchase_id":"p1","store_id":"st","lines":[{"product_id":"sugar","quantity_milliunits":8000,"unit_cost_minor_units":100000}]}')->>'line'
     = 'Purchase of 30 Dec: 10 to 8 Carton of Sugar');
+  PERFORM pg_temp.check_true('purchase mixed line', public.pos_ask_describe(t, 'purchase_lower', 'p1',
+    '{"purchase_id":"p1","lines":[{"product_id":"sugar","quantity_milliunits":8000,"unit_cost_minor_units":90000},
+      {"product_id":"rice","quantity_milliunits":1000,"unit_cost_minor_units":100}]}')->>'line'
+    = 'Purchase of 30 Dec: 0 to 1 Bag of Rice, 10 to 8 Carton of Sugar at another price');
 
   -- Changed meanwhile, for the things the other three actions look at.
   UPDATE public.pos_users SET permissions = '["pos","history","inventory","pickups","purchased","sale_return:ask","pickup_refund:ask","stock_lower:ask","purchase_lower:ask","rights:2"]'

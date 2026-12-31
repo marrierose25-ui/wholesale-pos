@@ -80,6 +80,49 @@ BEGIN
     WHERE customer_id = t AND entity_id = 'e1'));
   PERFORM pg_temp.check_true('sale unchanged', (SELECT total_minor_units = 110000 FROM public.sales WHERE customer_id = t)
     AND (SELECT name = 'Hana' FROM public.pos_customers WHERE customer_id = t AND id = 'c1'));
+
+  -- Purchased without Inventory: buying and editing on a till reach the server.
+  INSERT INTO public.stores (id, customer_id, name, code, created_at, updated_at, received_at)
+  VALUES ('st', t, 'Main store', 'M', now(), now(), now());
+  INSERT INTO public.pos_users (id, customer_id, username, role, pw_salt, pw_hash, permissions) VALUES
+    ('b', t, 'Biruk', 'CASHIER', 's', 'h', '["purchased","purchase_add:yes","purchase_edit:yes","purchase_lower:no","purchase_void:ask","rights:2"]'),
+    ('v', t, 'Viewer', 'CASHIER', 's', 'h', '["purchased","rights:2"]');
+  g := public.pos_issue_actor_grant(t, 'b', 'fp', 3600)->>'grant';
+  sale := jsonb_build_object(
+    'direct_purchase', jsonb_build_object('id', 'dp1', 'store_id', 'st', 'payment_method', 'LOAN',
+      'status', 'POSTED', 'purchased_by', 'b', 'purchased_at', now(), 'created_at', now(),
+      'total_cost_minor_units', 500000),
+    'direct_purchase_lines', jsonb_build_array(jsonb_build_object('id', 'dp1-l', 'purchase_id', 'dp1', 'line_no', 1,
+      'product_id', 'sugar', 'product_name', 'Sugar', 'unit', 'Piece', 'unit_factor_milliunits', 1000,
+      'quantity_milliunits', 5000, 'unit_cost_minor_units', 100000, 'line_total_minor_units', 500000)),
+    'stock_operation', jsonb_build_object('id', 'dp-dp1', 'kind', 'PURCHASE_RECEIPT', 'status', 'POSTED',
+      'store_id', 'st', 'created_by', 'b', 'created_at', now(), 'posted_at', now()),
+    'stock_movements', jsonb_build_array(jsonb_build_object('id', 'dp-dp1:mv:0', 'operation_id', 'dp-dp1',
+      'kind', 'PURCHASE_RECEIPT', 'store_id', 'st', 'product_id', 'sugar', 'quantity_milliunits', 5000,
+      'occurred_at', now(), 'created_at', now())));
+  PERFORM pg_temp.stage(t, 'direct_purchase', 'dp1', sale, g);
+  PERFORM public.pos_sync_apply(t, 200, 'fp');
+  PERFORM pg_temp.stage(t, 'purchase_edit', 'pe1', jsonb_build_object('revision_id', 'pe1', 'purchase_id', 'dp1',
+    'revision_no', 1, 'lines', jsonb_build_array(jsonb_build_object('id', 'dp1-l', 'product_id', 'sugar', 'unit', 'Piece',
+      'unit_factor_milliunits', 1000, 'quantity_milliunits', 7000, 'unit_cost_minor_units', 100000))), g);
+  PERFORM public.pos_sync_apply(t, 200, 'fp');
+  PERFORM pg_temp.stage(t, 'purchase_edit', 'pe2', jsonb_build_object('revision_id', 'pe2', 'purchase_id', 'dp1',
+    'revision_no', 2, 'lines', jsonb_build_array(jsonb_build_object('id', 'dp1-l', 'product_id', 'sugar', 'unit', 'Piece',
+      'unit_factor_milliunits', 1000, 'quantity_milliunits', 6000, 'unit_cost_minor_units', 100000))), g);
+  PERFORM public.pos_sync_apply(t, 200, 'fp');
+  PERFORM pg_temp.check_true('bought and edited: ' || (SELECT string_agg(entity_id || ' ' || apply_status || ' '
+      || COALESCE(apply_error, ''), '; ' ORDER BY entity_id) FROM public.sync_mirror WHERE customer_id = t AND entity_id IN ('dp1','pe1','pe2')),
+    (SELECT string_agg(apply_status, ',' ORDER BY entity_id) = 'APPLIED,APPLIED,REJECTED'
+     FROM public.sync_mirror WHERE customer_id = t AND entity_id IN ('dp1','pe1','pe2'))
+    AND (SELECT on_hand_milliunits = 7000 FROM public.store_inventory
+      WHERE customer_id = t AND store_id = 'st' AND product_id = 'sugar'));
+  -- Only looking at Purchased is not buying.
+  g := public.pos_issue_actor_grant(t, 'v', 'fp', 3600)->>'grant';
+  PERFORM pg_temp.stage(t, 'direct_purchase', 'dp2', replace(sale::text, 'dp1', 'dp2')::jsonb, g);
+  PERFORM public.pos_sync_apply(t, 200, 'fp');
+  PERFORM pg_temp.check_true('viewer refused', (SELECT apply_status = 'REJECTED'
+    AND apply_error LIKE '%You may not do this: Add a purchase.%' FROM public.sync_mirror
+    WHERE customer_id = t AND entity_id = 'dp2'));
 END $$;
 
 ROLLBACK;

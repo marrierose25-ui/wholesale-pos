@@ -80,7 +80,11 @@ class SqfliteActionRequestRepository implements ActionRequestRepository {
       'ORDER BY r.asked_at DESC LIMIT 200',
       [userId],
     );
-    return rows.map(ActionRequest.fromRow).toList();
+    // Only what this person may answer, and their own.
+    return [
+      for (final r in rows.map(ActionRequest.fromRow))
+        if (r.askedBy == userId || may(user, r.action) == Right.yes) r,
+    ];
   }
 
   @override

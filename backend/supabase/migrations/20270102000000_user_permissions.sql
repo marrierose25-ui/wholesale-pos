@@ -619,7 +619,8 @@ BEGIN
   -- Without the page the branch refuses, with its own words.
   IF p_entity IN ('store', 'product_image', 'stock_operation', 'direct_purchase', 'product')
      AND NOT public.pos_user_has_any_feature(p_customer, p_user,
-       CASE WHEN p_entity = 'product' THEN ARRAY['pos', 'inventory'] ELSE ARRAY['inventory'] END) THEN
+       CASE p_entity WHEN 'product' THEN ARRAY['pos', 'inventory']
+         WHEN 'direct_purchase' THEN ARRAY['inventory', 'purchased'] ELSE ARRAY['inventory'] END) THEN
     RETURN;
   END IF;
   IF p_entity = 'pos_customer' THEN
@@ -897,6 +898,20 @@ BEGIN
     PERFORM public.pos_require_action(p_customer, p_user,
       CASE WHEN p_type = 'DEPOSIT' THEN 'cash_in' ELSE 'cash_out' END);
   END IF;$new$);
+  -- The Purchased page works without the Inventory page.
+  FOREACH n IN ARRAY ARRAY[
+      'PERFORM public.pos_purchase_edit_core(p_customer, v_actor_id, rec.payload);',
+      'vr := rec.payload->''purchase_void_request'';',
+      'dp := rec.payload->''direct_purchase'';'] LOOP
+    PERFORM public.pos_patch_function(f,
+      'PERFORM public.pos_require_feature(p_customer, v_actor_id, ''inventory'');
+        ' || n,
+      'PERFORM public.pos_require_any_feature(p_customer, v_actor_id, ARRAY[''inventory'', ''purchased'']);
+        ' || n);
+  END LOOP;
+  PERFORM public.pos_patch_function('public.pos_purchase_edit_base(uuid,text,jsonb)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'inventory');$old$,
+    $new$PERFORM public.pos_require_any_feature(p_customer, p_user, ARRAY['inventory', 'purchased']);$new$);
   -- Owner and tick checks that pos_sync_require now makes.
   PERFORM public.pos_patch_function(f,
     $old$PERFORM public.pos_require_feature(p_customer, v_actor_id, 'pickups');
@@ -1001,18 +1016,28 @@ CREATE FUNCTION public.pos_ask_describe(p_customer uuid, p_action text, p_target
 RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $$
 DECLARE
   money constant text := 'FM999,999,999,990.00';
-  s record; p record; v_base text; v_line text; v_parts text; v_less bigint; v_type text;
+  s record; p record; v_base text; v_line text; v_parts text; v_less bigint; v_type text; v_lower boolean; v_more boolean;
 BEGIN
   IF p_action IN ('sale_lower','sale_return','pickup_refund') THEN
     v_type := 'sale';
     SELECT * INTO s FROM public.sales WHERE customer_id = p_customer AND id = p_target;
-    IF NOT FOUND OR s.status = 'VOIDED' THEN RAISE EXCEPTION 'This sale is not there any more.'; END IF;
+    IF NOT FOUND OR s.status = 'VOIDED' OR p_wanted->>'sale_id' IS DISTINCT FROM p_target THEN
+      RAISE EXCEPTION 'This sale is not there any more.';
+    END IF;
   END IF;
   IF p_action IN ('sale_lower','sale_return') THEN
     v_base := s.edit_count::text;
+    -- Fields the edit would read and this line would not show.
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_wanted->'lines') l
+        WHERE l ?| ARRAY['billing_quantity_milliunits','unit_price_snapshot_minor_units','unit_factor_milliunits'])
+       OR (upper(COALESCE(p_wanted->>'kind', '')) = 'RETURN') <> (p_action = 'sale_return') THEN
+      RAISE EXCEPTION 'This cannot be asked for.';
+    END IF;
+    -- Everything the yes would change is said, not only what gets less.
     WITH old AS (
       SELECT x.product_id, x.pos, min(x.product_name_snapshot) AS name, sum(x.billing_quantity_milliunits) AS qty,
-             sum(x.line_total_minor_units) AS total
+             sum(x.line_total_minor_units) AS total,
+             array_agg(DISTINCT x.unit_price_snapshot_minor_units) AS prices
       FROM (SELECT si.*, greatest(COALESCE(array_length(f, 1) - array_position(f,
               COALESCE(NULLIF(si.unit_factor_milliunits, 0), 1000)), 0), 0) AS pos
             FROM public.sale_items si, LATERAL public.pos_product_unit_factors(p_customer, si.product_id) f
@@ -1021,21 +1046,67 @@ BEGIN
     ), new AS (
       SELECT l->>'product_id' AS product_id, COALESCE((l->>'unit_index')::int, 0) AS pos,
              sum((l->>'quantity_milliunits')::bigint) AS qty,
-             sum(((l->>'quantity_milliunits')::bigint * (l->>'unit_price_minor_units')::bigint + 500) / 1000) AS total
+             sum(((l->>'quantity_milliunits')::bigint * (l->>'unit_price_minor_units')::bigint + 500) / 1000) AS total,
+             array_agg(DISTINCT (l->>'unit_price_minor_units')::bigint) AS prices
       FROM jsonb_array_elements(p_wanted->'lines') l GROUP BY 1, 2
+    ), d AS (
+      SELECT product_id, pos, COALESCE(o.name, (SELECT pr.name FROM public.pos_products pr
+               WHERE pr.customer_id = p_customer AND pr.id = product_id)) AS name,
+             COALESCE(o.qty, 0) AS was, COALESCE(n.qty, 0) AS wants,
+             COALESCE(o.total, 0) - COALESCE(n.total, 0) AS less,
+             o.prices AS old_prices, n.prices AS new_prices,
+             NOT COALESCE(o.prices @> n.prices, n.prices IS NULL) AS priced
+      FROM old o FULL JOIN new n USING (product_id, pos)
     )
-    SELECT string_agg(CASE WHEN p_action = 'sale_return'
-             THEN format('return %s %s of %s', trim_scale((o.qty - COALESCE(n.qty, 0)) / 1000.0),
-                    public.pos_unit_name(p_customer, o.product_id, o.pos), o.name)
-             ELSE format('%s to %s %s of %s', trim_scale(o.qty / 1000.0), trim_scale(COALESCE(n.qty, 0) / 1000.0),
-                    public.pos_unit_name(p_customer, o.product_id, o.pos), o.name) END, ', ' ORDER BY o.name)
-             FILTER (WHERE COALESCE(n.qty, 0) < o.qty),
-           sum(o.total - COALESCE(n.total, 0))
-    INTO v_parts, v_less FROM old o LEFT JOIN new n USING (product_id, pos);
-    IF v_parts IS NULL THEN RAISE EXCEPTION 'This takes nothing off the sale.'; END IF;
-    v_line := format('Sale %s: %s, %s Br %s', s.receipt_number, v_parts, to_char(v_less / 100.0, money),
-      CASE WHEN p_action = 'sale_lower' THEN 'less' ELSE 'back' || CASE p_wanted->'refund'->>'method'
+    SELECT string_agg(
+             CASE WHEN p_action = 'sale_return' AND wants < was THEN format('return %s %s of %s',
+                    trim_scale((was - wants) / 1000.0), public.pos_unit_name(p_customer, product_id, pos), name)
+                  WHEN wants <> was THEN format('%s to %s %s of %s', trim_scale(was / 1000.0),
+                    trim_scale(wants / 1000.0), public.pos_unit_name(p_customer, product_id, pos), name)
+                  ELSE name END
+             || CASE WHEN priced THEN format(' at %s Br', to_char(new_prices[1] / 100.0, money))
+                  || COALESCE(' instead of ' || to_char(old_prices[1] / 100.0, money), '') ELSE '' END,
+             ', ' ORDER BY name, pos) FILTER (WHERE wants <> was OR priced),
+           bool_or(wants < was), bool_or(wants > was OR priced), sum(less)
+    INTO v_parts, v_lower, v_more, v_less FROM d;
+    IF v_parts IS NULL OR NOT (v_lower OR v_less > 0) THEN
+      RAISE EXCEPTION 'This takes nothing off the sale.';
+    END IF;
+    IF p_action = 'sale_return' AND v_more THEN
+      RAISE EXCEPTION 'A return only takes goods back.';
+    END IF;
+    v_line := format('Sale %s: %s, %s Br %s', s.receipt_number, v_parts, to_char(abs(v_less) / 100.0, money),
+      CASE WHEN p_action = 'sale_lower' THEN CASE WHEN v_less < 0 THEN 'more' ELSE 'less' END
+        ELSE 'back' || CASE p_wanted->'refund'->>'method'
         WHEN 'CASH' THEN ' in cash' WHEN 'BANK' THEN ' by bank' WHEN 'LOAN' THEN ' off the loan' ELSE '' END END);
+    -- A way of paying that grows is money moved: say how it is paid then.
+    IF p_action = 'sale_lower' THEN
+      WITH pays AS (
+        SELECT x->>'method' AS method, COALESCE((x->>'amount_minor_units')::bigint, 0) AS amount
+        FROM jsonb_array_elements(CASE jsonb_typeof(p_wanted->'payments')
+          WHEN 'array' THEN p_wanted->'payments'
+          WHEN 'object' THEN jsonb_build_array(
+            jsonb_build_object('method', 'CASH', 'amount_minor_units', p_wanted->'payments'->'cash'),
+            jsonb_build_object('method', 'BANK', 'amount_minor_units', p_wanted->'payments'->'bank'),
+            jsonb_build_object('method', 'LOAN', 'amount_minor_units', p_wanted->'payments'->'loan'))
+          ELSE '[]' END) x
+      ), was AS (
+        SELECT method, amount_minor_units AS amount FROM public.sale_payments
+        WHERE customer_id = p_customer AND sale_id = p_target
+        UNION ALL
+        SELECT s.payment_method, s.total_minor_units WHERE NOT EXISTS (SELECT 1 FROM public.sale_payments
+          WHERE customer_id = p_customer AND sale_id = p_target)
+      ), d AS (
+        SELECT method, sum(w) AS was, sum(n) AS wants FROM (
+          SELECT upper(method) AS method, amount AS w, 0 AS n FROM was
+          UNION ALL SELECT upper(method), 0, amount FROM pays) x GROUP BY 1
+      )
+      SELECT string_agg(format('%s %s', to_char(wants / 100.0, money), CASE method
+               WHEN 'CASH' THEN 'cash' WHEN 'BANK' THEN 'by bank' ELSE 'on loan' END), ', ' ORDER BY method)
+             FILTER (WHERE wants > 0)
+      INTO v_parts FROM d HAVING bool_or(wants > was);
+      v_line := v_line || COALESCE('. Paid then: ' || v_parts, '');
+    END IF;
   ELSIF p_action = 'pickup_refund' THEN
     SELECT jsonb_object_agg(si.id, si.billing_quantity_milliunits - COALESCE((SELECT sum(sp.quantity_milliunits)
              FROM public.sale_pickups sp WHERE sp.customer_id = p_customer AND sp.sale_item_id = si.id), 0)
@@ -1051,7 +1122,9 @@ BEGIN
           FROM public.sale_items si, LATERAL public.pos_product_unit_factors(p_customer, si.product_id) f
           WHERE si.customer_id = p_customer AND si.sale_id = p_target) x ON x.id = l->>'sale_item_id';
     IF v_parts IS NULL THEN RAISE EXCEPTION 'Nothing of this waits.'; END IF;
-    v_line := format('Sale %s: refund %s that wait, %s Br', s.receipt_number, v_parts, to_char(v_less / 100.0, money));
+    v_line := format('Sale %s: refund %s that wait, %s Br%s', s.receipt_number, v_parts, to_char(v_less / 100.0, money),
+      CASE upper(p_wanted->>'refund_method') WHEN 'CASH' THEN ' in cash' WHEN 'BANK' THEN ' by bank'
+        WHEN 'BOTH' THEN ' in cash and by bank' WHEN 'LOAN' THEN ' off the loan' ELSE '' END);
   ELSIF p_action = 'stock_lower' THEN
     v_type := 'product';
     IF COALESCE((p_wanted->>'delta_milliunits')::bigint, 0) >= 0 THEN
@@ -1079,17 +1152,36 @@ BEGIN
       RAISE EXCEPTION 'This purchase is not there any more.';
     END IF;
     v_base := p.edit_count::text;
+    -- The edit names its unit by the size, as pos_purchase_edit_base reads it.
     WITH old AS (
-      SELECT product_id, unit, min(product_name) AS name, sum(quantity_milliunits) AS qty
+      SELECT product_id, unit, min(product_name) AS name, sum(quantity_milliunits) AS qty,
+             array_agg(DISTINCT unit_cost_minor_units) AS costs
       FROM public.direct_purchase_lines WHERE customer_id = p_customer AND purchase_id = p_target GROUP BY 1, 2
     ), new AS (
-      SELECT l->>'product_id' AS product_id, l->>'unit' AS unit, sum((l->>'quantity_milliunits')::bigint) AS qty
-      FROM jsonb_array_elements(p_wanted->'lines') l GROUP BY 1, 2
+      SELECT l->>'product_id' AS product_id,
+             public.pos_unit_name(p_customer, l->>'product_id', COALESCE(array_length(f, 1)
+               - array_position(f, (l->>'unit_factor_milliunits')::bigint), 0)) AS unit,
+             sum((l->>'quantity_milliunits')::bigint) AS qty,
+             array_agg(DISTINCT (l->>'unit_cost_minor_units')::bigint) AS costs
+      FROM jsonb_array_elements(p_wanted->'lines') l,
+           LATERAL public.pos_product_unit_factors(p_customer, l->>'product_id') f GROUP BY 1, 2
+    ), d AS (
+      SELECT unit, COALESCE(o.name, (SELECT pr.name FROM public.pos_products pr
+               WHERE pr.customer_id = p_customer AND pr.id = product_id)) AS name,
+             COALESCE(o.qty, 0) AS was, COALESCE(n.qty, 0) AS wants,
+             COALESCE(NOT o.costs @> n.costs, false) AS priced
+      FROM old o FULL JOIN new n USING (product_id, unit)
     )
-    SELECT string_agg(format('%s to %s %s of %s', trim_scale(o.qty / 1000.0),
-             trim_scale(COALESCE(n.qty, 0) / 1000.0), o.unit, o.name), ', ' ORDER BY o.name)
-    INTO v_parts FROM old o LEFT JOIN new n USING (product_id, unit) WHERE COALESCE(n.qty, 0) < o.qty;
+    SELECT string_agg(CASE WHEN wants <> was THEN format('%s to %s %s of %s', trim_scale(was / 1000.0),
+               trim_scale(wants / 1000.0), unit, name) || CASE WHEN priced THEN ' at another price' ELSE '' END
+             ELSE 'another price for ' || name END, ', ' ORDER BY name, unit)
+             FILTER (WHERE wants <> was OR priced)
+    INTO v_parts FROM d;
     IF v_parts IS NULL THEN RAISE EXCEPTION 'This takes nothing off the purchase.'; END IF;
+    IF NULLIF(p_wanted->>'store_id', '') IS DISTINCT FROM p.store_id AND NULLIF(p_wanted->>'store_id', '') IS NOT NULL THEN
+      v_parts := v_parts || ', to ' || COALESCE((SELECT st.name FROM public.stores st
+        WHERE st.customer_id = p_customer AND st.id = p_wanted->>'store_id'), 'another store');
+    END IF;
     v_line := format('Purchase of %s: %s', to_char(p.purchased_at AT TIME ZONE 'Africa/Addis_Ababa', 'FMDD Mon'), v_parts);
   ELSE
     RAISE EXCEPTION 'This cannot be asked for.';
@@ -1175,7 +1267,10 @@ BEGIN
      OR public.pos_may(p_customer, p_actor, r.action) <> 'yes' THEN
     RAISE EXCEPTION 'You may not answer this request.';
   END IF;
-  IF r.status <> 'PENDING' THEN RAISE EXCEPTION 'This request was answered already.'; END IF;
+  -- A yes that stopped half way must not lock the request for good.
+  IF NOT (r.status = 'PENDING' OR (r.status = 'APPROVING' AND r.updated_at < now() - interval '3 minutes')) THEN
+    RAISE EXCEPTION 'This request was answered already.';
+  END IF;
   UPDATE public.action_requests SET status = 'REJECTED', decided_by = p_actor, decided_at = now(),
     note = left(btrim(p_note), 500), updated_at = now() WHERE customer_id = p_customer AND id = p_id;
   PERFORM public.pos_ask_note(p_customer, p_actor, p_id, 'REQUEST_REFUSED');
@@ -1185,7 +1280,8 @@ CREATE FUNCTION public.pos_ask_take_back(p_customer uuid, p_actor text, p_id tex
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 BEGIN
   UPDATE public.action_requests SET status = 'TAKEN_BACK', updated_at = now()
-  WHERE customer_id = p_customer AND id = p_id AND asked_by = p_actor AND status = 'PENDING';
+  WHERE customer_id = p_customer AND id = p_id AND asked_by = p_actor
+    AND (status = 'PENDING' OR (status = 'APPROVING' AND updated_at < now() - interval '3 minutes'));
   IF FOUND THEN PERFORM public.pos_ask_note(p_customer, p_actor, p_id, 'REQUEST_TAKEN_BACK'); END IF;
 END $$;
 

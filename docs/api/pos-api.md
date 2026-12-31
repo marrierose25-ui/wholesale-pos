@@ -17,7 +17,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | POST | POS | The whole catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
+| `list_products` | POST | POS / PURCHASED | The whole catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
 | `save_product` | POST | INVENTORY | Upsert product |
 | `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
@@ -27,13 +27,13 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_sellable_stores` | POST | POS | Live stores explicitly enabled for direct POS deduction |
-| `search_pos_products` | POST | POS | Active products (by name or code) and on-hand stock for one eligible store; excludes purchase prices |
+| `list_sellable_stores` | POST | POS / HISTORY | Live stores explicitly enabled for direct POS deduction |
+| `search_pos_products` | POST | POS / HISTORY | Active products (by name or code) and on-hand stock for one eligible store; excludes purchase prices |
 | `list_stores` | POST | INVENTORY | Manageable tenant stores |
 | `create_store` | POST | INVENTORY | Create a store |
 | `set_store_pos_deduction` | POST | INVENTORY | Explicitly classify a store for ordinary direct POS deduction |
 | `delete_store` | POST | INVENTORY | Delete an empty store |
-| `list_inventory` | POST | INVENTORY | Per-store inventory balances; `avg_cost_mm` stripped without `cost_profit` |
+| `list_inventory` | POST | INVENTORY / PURCHASED | Per-store inventory balances; `avg_cost_mm` stripped without `cost_profit` |
 | `create_inventory_product` | POST | INVENTORY | Create a product with initial store stock |
 | `save_product_image` | POST | INVENTORY | Save a product image (up to 5; the main one is also named in `products.image_id`) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
@@ -72,7 +72,7 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `cancel_purchase_order` | POST | INVENTORY | Cancel any order that is not cancelled or fully received; optional `reason` is audited |
 | `post_purchase_receipt` | POST | INVENTORY | Receive order lines into a store through `pos_apply_purchase_receipt`; quantities convert through the product's unit chain; without `receipt_id` the native idempotency key is derived, so a retry returns the first receipt |
 | `list_purchase_receipts` | POST | INVENTORY or PURCHASED | Receipts with lines; filters `id`, `order_id`, `store_id` |
-| `create_direct_purchase` | POST | INVENTORY | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
+| `create_direct_purchase` | POST | `purchase_add` | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
 | `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first; `void_pending: true` returns only those waiting for the owner |
 | `get_direct_purchase` | POST | INVENTORY or PURCHASED | One direct purchase (`purchase: null` when missing) |
 | `purchase_void_check` | POST | INVENTORY | What voiding `purchase_id` would do: stock left per store and product, sales since then, and what is short |
@@ -280,10 +280,10 @@ Who may call an action follows the rights table in
 
 | Action | Method | Summary |
 | -------- | -------- | --------- |
-| `ask_request` | POST | Store a wanted change (`sale_lower`, `sale_return`, `pickup_refund`, `stock_lower`, `purchase_lower`); changes nothing |
-| `list_requests` | POST | One's own, and the open ones for whoever may answer |
+| `ask_request` | POST | Store a wanted change (`sale_lower`, `sale_return`, `pickup_refund`, `stock_lower`, `purchase_lower`); changes nothing. The server writes the line people decide on, with everything a yes would change |
+| `list_requests` | POST | One's own, and the open ones of the actions this person may answer |
 | `take_back_request` | POST | The asker takes it back |
-| `decide_request` | POST | Yes carries it out once; no keeps a note |
+| `decide_request` | POST | Yes carries it out once; no keeps a note. A yes that stopped half way can be answered or taken back after 3 minutes |
 
 ## Licensing Module
 
