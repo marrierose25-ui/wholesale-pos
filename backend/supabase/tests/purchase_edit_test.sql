@@ -459,6 +459,39 @@ BEGIN
             AND deleted_at IS NULL) = 1000);
 END $$;
 
+-- The browser, and a request asked from a till, send no line id, unit name or
+-- workers' price: the server fills them, in the line's own unit.
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, pack_units_json,
+   selling_price_minor_units, bought_price_minor_units, is_active,
+   created_at, updated_at, workers_price_minor_units)
+VALUES ('r4-packed', '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'R4 Packed',
+        'R4P2', 'Carton', '[{"unit":"Piece","factor_milliunits":12000}]',
+        60000, 3600, 1, now(), now(), 1200);
+INSERT INTO public.store_inventory
+  (id, customer_id, store_id, product_id, on_hand_milliunits,
+   reorder_milliunits, created_at, updated_at)
+VALUES ('si-r4p', '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-store',
+        'r4-packed', 0, 0, now(), now());
+
+SELECT public.pos_purchase_edit_core(
+  '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner',
+  jsonb_build_object(
+    'revision_id', 'r4-rev-2', 'purchase_id', 'r4-dp-1', 'revision_no', 2,
+    'lines', jsonb_build_array(
+      jsonb_build_object('product_id', 'r4-prod',
+        'quantity_milliunits', 3000, 'unit_cost_minor_units', 300),
+      jsonb_build_object('product_id', 'r4-packed',
+        'quantity_milliunits', 6000, 'unit_cost_minor_units', 300,
+        'unit_factor_milliunits', 1000))));
+
+SELECT pg_temp.expect_true('an edit without line id, unit or workers price is filled in',
+  (SELECT string_agg(id || ' ' || unit || ' ' || workers_price_minor_units, ', ' ORDER BY line_no)
+     FROM public.direct_purchase_lines
+    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
+      AND purchase_id = 'r4-dp-1')
+  = 'r4-rev-2:1 Piece 1000, r4-rev-2:2 Piece 100');
+
 -- ============================================================= PICKLIST ====
 -- taking a warehouse pickup item writes a sale_pickups PICKUP row.
 SELECT public.pos_apply_stock_operation(

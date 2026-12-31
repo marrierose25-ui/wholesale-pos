@@ -300,6 +300,25 @@ BEGIN
       AND deleted_at IS NULL
   ) THEN$old$,
     $new$IF public.pos_may(p_customer, p_user, 'conflicts') <> 'yes' THEN$new$);
+  -- The browser, and a request asked from a till, send no line id, unit name or
+  -- workers' price: fill them as the till does, or every such edit is refused.
+  PERFORM public.pos_patch_function('public.pos_purchase_edit_base(uuid,text,jsonb)',
+    $old$v_lid := NULLIF(v_line->>'id', '');$old$,
+    $new$IF NULLIF(v_line->>'id', '') IS NULL THEN
+      v_line := v_line || COALESCE((
+        SELECT jsonb_build_object(
+            'id', v_rev_id || ':' || v_ord,
+            'unit', public.pos_unit_name(p_customer, pp.id, CASE WHEN u.f IS NULL THEN 0
+              ELSE array_length(u.chain, 1) - array_position(u.chain, u.f) END),
+            'workers_price_minor_units',
+              (pp.workers_price_minor_units * COALESCE(u.f, u.big) * 2 + u.big) / (u.big * 2))
+        FROM public.pos_products pp
+        CROSS JOIN LATERAL (SELECT (v_line->>'unit_factor_milliunits')::bigint AS f,
+          COALESCE(public.pos_biggest_unit_factor(pp.pack_units_json), 1000) AS big,
+          public.pos_product_unit_factors(p_customer, pp.id) AS chain) u
+        WHERE pp.customer_id = p_customer AND pp.id = v_line->>'product_id'), '{}'::jsonb);
+    END IF;
+    v_lid := NULLIF(v_line->>'id', '');$new$);
   -- Smaller and bigger are two rights; a mixed edit needs both (as the app decides it).
   PERFORM public.pos_patch_function('public.pos_purchase_edit_base(uuid,text,jsonb)',
     $old$  -- Step 1: per product+store delta$old$,
