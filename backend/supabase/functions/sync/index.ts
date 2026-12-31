@@ -211,6 +211,8 @@ const ENTITY_ALIAS: Record<string, string> = {
 const MUTABLE_ENTITIES = new Set([
   // Asked for, then decided.
   "cash_void",
+  // Asked, then maybe taken back: the second push must be applied too.
+  "action_request",
   "user",
   "product",
   // A picklist's status and its items' taken quantities change as workers tick
