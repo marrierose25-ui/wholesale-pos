@@ -365,6 +365,57 @@ void main() {
     });
   }
 
+  testWidgets('pages follow a change of rights without signing out', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = await shop(tester, [hana]);
+    SyncOutbox.signedInUserId = hana.id;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MainScaffold(
+          backend: NativeBackend(
+            db: db,
+            deviceId: 'device-1',
+            users: SqfliteUserRepository(db),
+          ),
+          currentUser: hana,
+          onLogout: () {},
+          isDarkMode: false,
+          onToggleTheme: () {},
+        ),
+      ),
+    );
+    await settle(tester);
+    Set<String> shown() => {
+      for (final w in tester.widgetList(
+        find.byWidgetPredicate(
+          (w) => '${w.runtimeType}' == '_SidebarNavButton',
+        ),
+      ))
+        (w as dynamic).label as String,
+    };
+    expect(shown(), {'Customers', 'Settings'});
+    // What a pull from another device writes.
+    await tester.runAsync(
+      () => db.update(
+        'users',
+        {'permissions': jsonEncode(abel.permissions)},
+        where: 'id = ?',
+        whereArgs: [hana.id],
+      ),
+    );
+    await tester.runAsync(
+      () => tester.state<MainScaffoldState>(find.byType(MainScaffold))
+          .reloadUser(),
+    );
+    await settle(tester);
+    expect(shown(), {'POS', 'Register', 'Customers', 'Settings'});
+    SyncOutbox.signedInUserId = null;
+  });
+
   testWidgets('Add user asks for no list of ticks', (tester) async {
     tester.view.physicalSize = const Size(400, 900);
     tester.view.devicePixelRatio = 1;
