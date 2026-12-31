@@ -121,16 +121,13 @@ class CloudPickupRepository implements PickupRepository {
     String? bankName,
     required String userId,
   }) async {
-    final json = await _api.call('cancel_pickup_remainder', {
-      'sale_id': saleId,
-      'refund_method': refundMethod,
-      if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,
-      'bank_name': ?bankName,
-      'lines': [
-        for (final entry in cancelMilliunits.entries)
-          {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
-      ],
-    });
+    final json = await _api.call('cancel_pickup_remainder', cancelRemainderBody(
+      saleId: saleId,
+      cancelMilliunits: cancelMilliunits,
+      refundMethod: refundMethod,
+      refundCashMinor: refundCashMinor,
+      bankName: bankName,
+    ));
     return _int(json['refund_minor']);
   }
 

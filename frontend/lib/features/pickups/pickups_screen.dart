@@ -20,6 +20,7 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
 import 'faktur_give_history.dart';
+import '../../core/requests/requests.dart';
 
 /// Launches the swap checkout for [order]: the owner confirms the refund on
 /// the pickups screen, then this callback opens the sale form in swap mode
@@ -1767,6 +1768,24 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           ? 'Refund ${MoneyUtils.formatBr(refund)}'
           : 'Stock is back on the shelf',
       failTitle: 'Not refunded',
+      instead: (e) async =>
+          await offerToAsk(
+            context,
+            e,
+            action: 'pickup_refund',
+            targetId: _order.saleId,
+            wanted: cancelRemainderBody(
+              saleId: _order.saleId,
+              cancelMilliunits: picked.qty,
+              refundMethod: picked.way.method,
+              refundCashMinor: picked.way.cashMinor,
+              bankName: picked.way.bankName,
+            ),
+            line: 'Refund goods waiting for ${_order.customerName}',
+            userId: widget.currentUser.id,
+          )
+          ? 0
+          : null,
     );
     if (ok != null) widget.onChanged();
   }

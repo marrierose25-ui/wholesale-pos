@@ -11,6 +11,7 @@ import '../../core/utils/date_formatter.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/pickers/pickers.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/requests/requests.dart';
 
 /// New Purchase — the single-screen direct-purchase form behind the
 /// Purchased tab's "+" button.
@@ -507,6 +508,35 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
         // A surviving intent self-heals on the next recovery pass.
       }
     } catch (e) {
+      final edited = widget.editing;
+      if (edited != null &&
+          mounted &&
+          await offerToAsk(
+            context,
+            e,
+            action: 'purchase_lower',
+            targetId: edited.id,
+            wanted: purchaseEditBody(
+              purchaseId: edited.id,
+              lines: [
+                for (final l in review.lines)
+                  DirectPurchaseLineInput(
+                    productId: l.row.product.id,
+                    quantityMilliunits: l.quantityMilliunits,
+                    unitCostMinorUnits: l.unitCostMinorUnits,
+                    unitFactorMilliunits: l.unitFactorMilliunits,
+                  ),
+              ],
+              storeId: store.id,
+              notes: notes.isEmpty ? null : notes,
+              expectedEditCount: edited.editCount,
+            ),
+            line: 'Make a purchase smaller',
+            userId: widget.userId,
+          )) {
+        if (mounted) Navigator.of(context).pop(false);
+        return;
+      }
       if (mounted) {
         setState(() {
           _busy = false;

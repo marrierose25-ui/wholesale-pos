@@ -151,7 +151,19 @@ Future<void> _startup() async {
       grantFor: actorGrantStore.grantFor,
     ),
   );
-  final runtime = SyncRuntime(service: syncService, puller: puller);
+  final runtime = SyncRuntime(
+    service: syncService,
+    puller: puller,
+    answer: (body, userId) async {
+      await ownerVoids.answerRequest(
+        body,
+        userId: userId,
+        license: actorGrantService.licenseProvider,
+        grantFor: actorGrantStore.grantFor,
+      );
+      await syncService.syncNow(forcePull: true);
+    },
+  );
   if (syncBackend.isConfigured) {
     _startSyncLoop(syncService, outbox);
   }

@@ -36,6 +36,7 @@ import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'core/printing/print_actions.dart';
 import 'core/printing/print_document.dart';
 import 'core/printing/templates/day_report_print.dart';
+import 'core/requests/requests.dart';
 
 /// The adaptive, storage-agnostic application shell shared by the native and
 /// web builds. It owns only theming + the auth gate + the navigation layout;
@@ -574,6 +575,7 @@ class MainScaffoldState extends State<MainScaffold> {
           : null,
       onOpenPickups: () { _warehouseKey.currentState?.openPickups(); openTab('warehouse')?.call(); },
     );
+    actionRequests = backend.actionRequests;
     final registerScreen = RegisterScreen(
       key: _registerKey,
       onShiftUpdated: _onDataChanged,

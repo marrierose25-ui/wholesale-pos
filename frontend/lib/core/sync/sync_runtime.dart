@@ -13,5 +13,8 @@ class SyncRuntime {
   final SyncService service;
   final CloudSyncPuller puller;
 
-  const SyncRuntime({required this.service, required this.puller});
+  /// Sends a yes or no to the server as this person.
+  final Future<void> Function(Map<String, Object?> body, String userId)? answer;
+
+  const SyncRuntime({required this.service, required this.puller, this.answer});
 }

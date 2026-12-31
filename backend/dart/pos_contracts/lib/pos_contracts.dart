@@ -6,6 +6,8 @@
 
 library pos_contracts;
 
+export 'src/repositories/action_request_repository.dart';
+export 'src/repositories/request_bodies.dart';
 export 'src/repositories/sale_repository.dart';
 export 'src/repositories/shop_profile_repository.dart';
 export 'src/repositories/pickup_repository.dart';

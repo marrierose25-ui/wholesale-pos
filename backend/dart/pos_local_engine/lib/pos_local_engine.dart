@@ -12,6 +12,7 @@ library pos_local_engine;
 export 'src/pos_local_engine.dart';
 export 'src/database/local_database.dart';
 export 'src/database/local_database_app.dart';
+export 'src/repositories/sqflite_action_request_repository.dart';
 export 'src/repositories/sqflite_sale_repository.dart';
 export 'src/repositories/sqflite_pickup_repository.dart';
 export 'src/repositories/sqflite_shop_profile_repository.dart';

@@ -10,6 +10,33 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 
 /// A device in the shop that still has the first schema opens this app.
 void main() {
+  test('version three keeps every row and gains the requests', () async {
+    sqfliteFfiInit();
+    final temp = await Directory.systemTemp.createTemp('pos_v3_upgrade');
+    addTearDown(() => temp.delete(recursive: true));
+    final path = '${temp.path}/till.db';
+    final schema = jsonDecode(
+      File('test/core/database/schema_v3.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final old = await databaseFactoryFfi.openDatabase(path);
+    for (final kind in ['table ', 'index ', 'trigger ']) {
+      for (final entry in schema.entries) {
+        if (entry.key.startsWith(kind)) await old.execute(entry.value as String);
+      }
+    }
+    await old.insert('picklists', {
+      'id': 'list', 'customer_name': 'Customer', 'created_by': 'owner',
+      'created_at': '2026-12-20T08:00:00', 'updated_at': '2026-12-20T08:00:00',
+    });
+    await old.execute('PRAGMA user_version = 3');
+    await old.close();
+    final db = await LocalDatabase.openAt(path);
+    expect(await db.query('picklists'), hasLength(1));
+    expect(await db.query('action_requests'), isEmpty);
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    await db.close();
+  });
+
   test('version two keeps existing Warehouse quantities at scale one', () async {
     sqfliteFfiInit();
     final temp = await Directory.systemTemp.createTemp('pos_v2_upgrade');

@@ -15,6 +15,7 @@ import '../../../core/utils/date_formatter.dart';
 import 'sale_edit_flows.dart';
 import 'sale_edit_items_screen.dart';
 import 'sale_history_source.dart';
+import '../../../core/requests/requests.dart';
 
 /// Opens the sale preview.
 Future<void> openSalePreview(
@@ -276,6 +277,14 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
       onPrint: () => printDocument(context, _buildReceipt, _fileName),
       moreItems: _menu,
       detailsTitle: 'Sale details',
+      below: RequestsCard(
+        userId: deps.currentUser.id,
+        targetId: sale.id,
+        onAnswered: () {
+          deps.onChanged?.call();
+          _reload();
+        },
+      ),
       details: [
         HistoryDetail('Customer', name),
         HistoryDetail('Phone', _customer?.phone ?? '—'),

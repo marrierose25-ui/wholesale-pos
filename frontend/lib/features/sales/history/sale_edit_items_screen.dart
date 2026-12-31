@@ -255,17 +255,18 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     ];
     final total = _newTotal;
     if (total == widget.sale.totalMinorUnits) {
-      final ok = await runAction<bool>(
-        context,
-        action: () async {
-          await widget.deps.sales.editSale(
-            SaleEdit(
+      final edit = SaleEdit(
               saleId: widget.sale.id,
               expectedRevision: widget.sale.editCount,
               newLines: lines,
               newPayments: saleSplit(widget.sale),
               kind: 'ITEMS',
-            ),
+            );
+      final ok = await runAction<bool>(
+        context,
+        action: () async {
+          await widget.deps.sales.editSale(
+            edit,
             userId: widget.deps.currentUser.id,
           );
           return true;
@@ -273,6 +274,13 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
         successTitle: 'Sale updated',
         successDetail: (_) => widget.sale.receiptNumber,
         failTitle: 'Sale not updated',
+        instead: (e) => askForEdit(
+          context,
+          e,
+          widget.sale,
+          edit,
+          widget.deps.currentUser.id,
+        ),
       );
       if (ok == true) {
         widget.deps.onChanged?.call();

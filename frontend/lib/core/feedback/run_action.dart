@@ -12,6 +12,8 @@ Future<T?> runAction<T>(
   required String successTitle,
   String Function(T value)? successDetail,
   required String failTitle,
+  /// A value: the step went another way after [error], nothing more to show.
+  Future<T?> Function(Object error)? instead,
 }) async {
   try {
     final value = await action();
@@ -25,6 +27,10 @@ Future<T?> runAction<T>(
     }
     return value;
   } catch (error) {
+    if (instead != null) {
+      final other = await instead(error);
+      if (other != null) return other;
+    }
     if (context.mounted) {
       await showResult(
         context,

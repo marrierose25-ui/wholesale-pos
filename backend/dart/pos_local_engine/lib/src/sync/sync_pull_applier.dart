@@ -596,6 +596,10 @@ class SyncPullApplier {
         page.changes['void_requests'] ?? const [],
         'void_requests',
       );
+      await _applyActionRequests(
+        txn,
+        page.changes['action_requests'] ?? const [],
+      );
     });
 
     // Conflicts are the only thing a caller can act on; keep them visible.
@@ -2831,6 +2835,36 @@ class SyncPullApplier {
       });
     }
     return created;
+  }
+
+  /// The server's line and answer. `wanted` stays as this device wrote it.
+  Future<void> _applyActionRequests(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    for (final row in rows) {
+      final id = _str(row['id']);
+      if (id == null || await _hasPending(txn, 'action_request', id)) continue;
+      final values = <String, Object?>{
+        'action': _str(row['action']),
+        'target_type': _str(row['target_type']),
+        'target_id': _str(row['target_id']),
+        'line': _str(row['line']) ?? '',
+        'asked_by': await _ensureUser(txn, row['asked_by']),
+        'asked_at': _localIso(row['asked_at']) ?? _nowIso(),
+        'status': _str(row['status']) ?? 'PENDING',
+        'decided_by': _str(row['decided_by']),
+        'decided_at': _localIso(row['decided_at']),
+        'note': _str(row['note']),
+      };
+      final changed = await txn.update(
+        'action_requests',
+        values,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed == 0) await _insert(txn, 'action_requests', {'id': id, ...values});
+    }
   }
 
   /// A void request decided in the browser has to stop showing as pending on

@@ -194,6 +194,7 @@ class DataExporter {
     'sale_payment_changes',
     'sale_pickups',
     'void_requests',
+    'action_requests',
     'stock_operations',
     'stocktake_lines',
     'stock_movements',

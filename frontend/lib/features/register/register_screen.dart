@@ -19,6 +19,7 @@ import '../sales/history/sale_history_source.dart';
 import '../salesman/salesman_dialogs.dart';
 import 'register_history_screen.dart';
 import 'register_kit.dart';
+import '../../core/requests/requests.dart';
 
 /// The register. There is no closing: the day
 /// resets at midnight and the drawer cash carries over. KPI row, today's
@@ -517,6 +518,10 @@ class RegisterScreenState extends State<RegisterScreen>
                 const SizedBox(height: 14),
                 _waitingCard(),
               ],
+              RequestsCard(
+                userId: widget.currentUser.id,
+                onAnswered: () => loadData(silent: true),
+              ),
             ],
           );
           return ListView(

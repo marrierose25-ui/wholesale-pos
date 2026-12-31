@@ -265,6 +265,9 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final SalesmanRepository salesman = SqfliteSalesmanRepository(_db);
   @override
   SessionStore get session => _session;
+  @override
+  late final ActionRequestRepository actionRequests =
+      SqfliteActionRequestRepository(_db, answer: syncRuntime?.answer);
 
   @override
   LocalDataOps get localDataOps => _localDataOps;

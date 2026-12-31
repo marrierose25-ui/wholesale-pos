@@ -11,6 +11,7 @@ import '../../core/utils/date_formatter.dart';
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/requests/requests.dart';
 
 /// Stock operations hub: adjustments, transfers, stocktakes and the movement
 /// ledger. Every write goes through [StockOperationsRepository] — the UI
@@ -97,7 +98,11 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
     return null;
   }
 
-  Future<void> _run(Future<void> Function() action, String success) async {
+  Future<void> _run(
+    Future<void> Function() action,
+    String success, {
+    Future<bool> Function(Object error)? instead,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
@@ -106,6 +111,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
       _refresh();
       if (mounted) await showResult(context, ok: true, title: success);
     } catch (e) {
+      if (instead != null && await instead(e)) return;
       if (mounted) {
         await showResult(
           context,
@@ -190,6 +196,22 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                                 )
                                 .then((_) {}),
                             'Stock adjusted.',
+                            instead: (e) => offerToAsk(
+                              context,
+                              e,
+                              action: 'stock_lower',
+                              targetId: productId,
+                              wanted: stockAdjustBody(
+                                storeId: storeId,
+                                productId: productId,
+                                deltaMilliunits: delta,
+                                reason: reason.isEmpty ? null : reason,
+                              ),
+                              line:
+                                  'Lower the stock of '
+                                  '${_productName(data, productId)}',
+                              userId: widget.currentUser.id,
+                            ),
                           ),
                     ),
                     _Tab.transfer => _TransferTab(

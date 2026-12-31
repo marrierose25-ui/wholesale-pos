@@ -86,6 +86,7 @@ abstract final class SyncEntities {
   /// from it, under the movement's id.
   static const String cashVoid = 'cash_void';
   static const String voidRequest = 'void_request';
+  static const String actionRequest = 'action_request';
   static const String user = 'user';
   static const String product = 'product';
   static const String picklist = 'picklist';
@@ -224,6 +225,7 @@ abstract final class SyncEntities {
     cashMovement: 'cash_movement',
     cashVoid: 'cash_void',
     voidRequest: 'void_request',
+    actionRequest: 'action_request',
     user: 'user',
     product: 'product',
     picklist: 'picklist',
