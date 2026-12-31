@@ -1,0 +1,54 @@
+# Temporary, on this branch only: builds the offline test version. Not for main.
+name: Test version
+on:
+  push:
+    branches: ['claude/project-thread-2f0c4m']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Test version (${{ matrix.platform }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [apk, windows]
+    defaults:
+      run:
+        working-directory: ./frontend
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure unzip is available (Windows runner)
+        shell: bash
+        working-directory: .
+        run: command -v unzip || choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: flutter pub get
+      - run: ./tools/build_demo.ps1 ${{ matrix.platform }}
+      - name: Runtime files, and the program must stay open
+        if: matrix.platform == 'windows'
+        run: |
+          $out = 'build/windows/x64/runner/Release'
+          foreach ($d in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') { Copy-Item "$env:WINDIR\System32\$d" $out }
+          $exe = Get-ChildItem "$out/*.exe" | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 30
+          $app.Refresh()
+          if ($app.HasExited -or -not $app.Responding -or $app.MainWindowHandle -eq 0) { throw "The program does not start" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-${{ matrix.platform }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            demo_app/dist/*.apk
+            frontend/build/windows/x64/runner/Release
