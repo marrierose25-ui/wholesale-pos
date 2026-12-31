@@ -602,7 +602,7 @@ class _AdjustTabState extends State<_AdjustTab> {
                     Expanded(
                       child: _directionChip(
                         false,
-                        widget.asksToLower ? 'Ask to decrease' : 'Decrease',
+                        widget.asksToLower ? 'Ask to lower the stock' : 'Decrease',
                         CupertinoIcons.minus,
                       ),
                     ),

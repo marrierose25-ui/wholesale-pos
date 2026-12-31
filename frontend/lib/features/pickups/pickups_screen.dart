@@ -1899,6 +1899,11 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
+        RequestsCard(
+          userId: widget.currentUser.id,
+          targetId: _order.saleId,
+          onAnswered: widget.onChanged,
+        ),
         KitCard(
           child: Row(
             children: [

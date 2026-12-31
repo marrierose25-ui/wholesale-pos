@@ -146,6 +146,116 @@ void main() {
   },
       skip: info == null ? 'needs two_devices/run.sh' : false,
       timeout: const Timeout(Duration(minutes: 2)));
+
+  test('rights taken away while a phone was offline', () async {
+    final shop = jsonDecode(File(info!).readAsStringSync()) as Map;
+    final url = shop['url'] as String;
+    expect(Uri.parse(url).host, '127.0.0.1', reason: 'local server only');
+    final a = await LocalDevice.open(url, shop['devices'][0] as Map);
+    final b = await LocalDevice.open(url, shop['devices'][1] as Map);
+    await a.sync();
+    await b.sync();
+    b.grants.currentUserId = 'seller-1';
+
+    // The owner takes two rights away; the phone does not know yet.
+    final users = SqfliteUserRepository(a.db);
+    final seller = (await a.db.query('users', where: "id = 'seller-1'")).single;
+    await users.setUserPermissions('seller-1', [
+      ...(jsonDecode(seller['permissions'] as String) as List).cast<String>(),
+      'price_change:no',
+      'sale_lower:no',
+      'rights:2',
+    ]);
+    await a.sync();
+
+    // It sells 2 below the price, then makes that sale smaller.
+    final store =
+        (await b.db.query('stores', where: "name = 'Main'")).single['id']
+            as String;
+    final shift = await SqfliteShiftRepository(
+      b.db,
+    ).ensureActiveShift('seller-1');
+    final sales = SqfliteSaleRepository(b.db);
+    await sales.saveSale(
+      Sale(
+        id: 'cheap',
+        receiptNumber: 'REC-cheap',
+        cashierId: 'seller-1',
+        deviceId: 'device-2',
+        shiftId: shift.id,
+        customerId: 'walk-in',
+        subtotalMinorUnits: 80000,
+        discountMinorUnits: 0,
+        totalMinorUnits: 80000,
+        amountPaidMinorUnits: 80000,
+        changeMinorUnits: 0,
+        createdAt: DateTime.now(),
+        items: [
+          SaleItem(
+            id: 'item-cheap',
+            saleId: 'cheap',
+            productId: 'rice',
+            stockStoreId: store,
+            productNameSnapshot: 'rice',
+            unitPriceSnapshotMinorUnits: 40000,
+            quantityText: '2',
+            billingQuantityMilliunits: 2000,
+            unitFactorMilliunits: 1000,
+            lineTotalMinorUnits: 80000,
+          ),
+        ],
+        payments: [
+          SalePayment(
+            id: 'pay-cheap',
+            saleId: 'cheap',
+            method: 'CASH',
+            amountMinorUnits: 80000,
+            createdAt: DateTime.now(),
+          ),
+        ],
+      ),
+    );
+    await sales.editSale(
+      SaleEdit(
+        saleId: 'cheap',
+        expectedRevision: 1,
+        kind: 'ITEMS',
+        newLines: const [
+          SaleEditLine(
+            productId: 'rice',
+            unitIndex: 0,
+            quantityMilliunits: 1000,
+            unitPriceMinorUnits: 40000,
+          ),
+        ],
+        newPayments: const SalePaymentSplit(cash: 40000, bank: 0, loan: 0),
+      ),
+      userId: 'seller-1',
+    );
+    // Twice: the sale and its note must still be there once.
+    for (var i = 0; i < 4; i++) {
+      await b.db.update('sync_outbox', {'next_attempt_at': null});
+      await b.service.syncNow(forcePull: true);
+    }
+    await a.sync();
+
+    // The sale happened, so it stays; making it smaller is refused.
+    final refused = await b.db.query(
+      'sync_outbox',
+      where: "status = 'quarantined'",
+    );
+    expect(refused.single['last_error'], contains('You may not do this'));
+    expect(
+      await a.db.query('audit_logs', where: "action = 'SALE_WITHOUT_RIGHT'"),
+      hasLength(1),
+    );
+    for (final device in [a, b]) {
+      final row = (await device.db.query('sales', where: "id = 'cheap'")).single;
+      expect(row['total_minor_units'], 80000);
+    }
+  },
+      skip: info == null ? 'needs two_devices/run.sh' : false,
+      timeout: const Timeout(Duration(minutes: 2)));
 }
 
 /// An empty device that brought back the file of a browser. Its owner has

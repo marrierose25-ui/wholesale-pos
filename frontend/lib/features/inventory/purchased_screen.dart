@@ -432,7 +432,11 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
                 user.mayDo('purchase_lower') ||
                 user.mayAsk('purchase_lower')))
           MoreMenuItem(
-            label: 'Edit purchase',
+            label: user != null &&
+                    !user.mayDo('purchase_edit') &&
+                    !user.mayDo('purchase_lower')
+                ? 'Ask to make it smaller'
+                : 'Edit purchase',
             onTap: () => _openEditor(context),
           ),
         MoreMenuItem(

@@ -224,7 +224,13 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     final canRaise = canEdit && may('sale_edit');
     return [
       if (canRaise || (canEdit && may('sale_lower')))
-        MoreMenuItem(label: 'Edit items', onTap: _editItems),
+        MoreMenuItem(
+          label: !deps.currentUser.mayDo('sale_edit') &&
+                  deps.currentUser.mayAsk('sale_lower')
+              ? 'Ask to make it smaller'
+              : 'Edit items',
+          onTap: _editItems,
+        ),
       if (canRaise) MoreMenuItem(label: 'Edit payments', onTap: _editPayments),
       MoreMenuItem(
         label: 'Print',
