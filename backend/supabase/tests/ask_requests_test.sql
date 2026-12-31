@@ -125,5 +125,26 @@ BEGIN
   PERFORM pg_temp.check_true('purchase line', public.pos_ask_describe(t, 'purchase_lower', 'p1',
     '{"purchase_id":"p1","lines":[{"product_id":"sugar","unit":"Carton","quantity_milliunits":8000}]}')->>'line'
     = 'Purchase of 30 Dec: 10 to 8 Carton of Sugar');
+
+  -- Changed meanwhile, for the things the other three actions look at.
+  UPDATE public.pos_users SET permissions = '["pos","history","inventory","pickups","purchased","sale_return:ask","pickup_refund:ask","stock_lower:ask","purchase_lower:ask","rights:2"]'
+  WHERE customer_id = t AND id = 'd';
+  PERFORM public.pos_ask_add(t, 'd', '{"id":"c1","action":"sale_return","target_id":"s1","wanted":{"sale_id":"s1",
+    "kind":"RETURN","lines":[{"product_id":"sugar","unit_index":0,"quantity_milliunits":8000,"unit_price_minor_units":120000}]}}');
+  UPDATE public.sales SET edit_count = 2 WHERE customer_id = t AND id = 's1';
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_take(%L, ''o'', ''c1'')', t),
+    'This changed after the request. Ask for a new one.');
+  PERFORM public.pos_ask_add(t, 'd', '{"id":"c2","action":"purchase_lower","target_id":"p1","wanted":{"purchase_id":"p1",
+    "lines":[{"product_id":"sugar","unit":"Carton","quantity_milliunits":8000}]}}');
+  UPDATE public.direct_purchases SET edit_count = 1 WHERE customer_id = t AND id = 'p1';
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_take(%L, ''o'', ''c2'')', t),
+    'This changed after the request. Ask for a new one.');
+  PERFORM public.pos_ask_add(t, 'd', stock || '{"id":"c3"}');
+  UPDATE public.pos_products SET pack_units_json = '[{"name":"Dozen","factor_milliunits":12000}]'
+  WHERE customer_id = t AND id = 'sugar';
+  PERFORM pg_temp.refused(format('SELECT public.pos_ask_take(%L, ''o'', ''c3'')', t),
+    'This changed after the request. Ask for a new one.');
+  PERFORM pg_temp.check_true('still waiting', (SELECT count(*) = 3 FROM public.action_requests
+    WHERE customer_id = t AND id IN ('c1','c2','c3') AND status = 'PENDING'));
 END $$;
 ROLLBACK;
