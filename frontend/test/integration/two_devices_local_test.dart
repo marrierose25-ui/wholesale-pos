@@ -652,7 +652,6 @@ void main() {
     await users.setUserPermissions('seller-1', [
       ...start,
       for (final k in const [
-        'history',
         'sale_lower',
         'sale_return',
         'pickup_refund',
