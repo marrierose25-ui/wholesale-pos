@@ -23,6 +23,8 @@ import 'package:wholesale_pos_app/features/salesman/salesman_screen.dart';
 import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 
+import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
+import 'package:wholesale_pos_app/core/history/history_screen.dart';
 import '../../helpers/sale_fixtures.dart';
 import '../../support/rights_people.dart';
 
@@ -706,8 +708,71 @@ void main() {
       } else {
         expect(user.id, isIn(['abel', 'dawit', 'hana']));
       }
+
+      await page.show(
+        WarehouseHistoryScreen(
+          repository: lists,
+          bulkOrders: bulk,
+          currentUser: user,
+        ),
+      );
+      await page.tap(find.textContaining('Today'));
+      expect(await page.tap(find.textContaining('Abdi')), isTrue);
+      page.offers('Undo give', undo);
+      page.offers('Undo all gives', undo);
     },
   );
+
+  // --- Pickups hand-over ---------------------------------------------------
+
+  forEveryone('Pickup undo', () async {}, (page, user) async {
+    final repository = _Pickups(
+      WaitingPickupOrder(
+        saleId: 'sale',
+        receiptNumber: 'R1',
+        customerName: 'Abdi',
+        saleDate: now,
+        waitingItemCount: 1,
+        lines: const [
+          WaitingPickupLine(
+            saleItemId: 'item',
+            productName: 'Sugar',
+            orderedMilliunits: 5000,
+            collectedMilliunits: 2000,
+            cancelledMilliunits: 0,
+            waitingMilliunits: 3000,
+          ),
+        ],
+      ),
+    );
+    await page.show(
+      PickupDetailScreen(
+        order: repository.order,
+        repository: repository,
+        currentUser: user,
+        swapLauncher: (
+          _, {
+          required order,
+          required cancelMilliunits,
+          required refundMinor,
+        }) async {},
+      ),
+    );
+    page.offers('Undo hand-over…', user.mayDo('give_undo'));
+    page.offers('Swap item…', user.mayDo('pickup_swap'));
+
+    await page.show(
+      HistoryScreen(
+        title: 'History',
+        source: PickupHistorySource(repository, currentUser: user),
+        searchHint: 'Search',
+        emptyText: 'Nothing',
+      ),
+    );
+    await page.tap(find.textContaining('Today'));
+    expect(await page.tap(find.textContaining('Abdi')), isTrue);
+    page.offers('Undo hand-over', user.mayDo('give_undo'));
+  });
 
   // --- POS -----------------------------------------------------------------
 
@@ -816,4 +881,38 @@ void main() {
       SyncOutbox.signedInUserId = null;
     },
   );
+}
+
+class _Pickups implements PickupRepository {
+  _Pickups(this.order);
+  final WaitingPickupOrder order;
+
+  @override
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) async => [
+    order,
+  ];
+  @override
+  Future<List<WaitingPickupOrder>> listDone({
+    String? search,
+    DateTime? from,
+  }) async => [order];
+  @override
+  Future<List<PickupHistoryRow>> listHistory({required String saleId}) async =>
+      const [];
+  @override
+  Future<List<PickupRefund>> listRefunds({
+    required DateTime from,
+    required DateTime to,
+  }) async => const [];
+  @override
+  Future<List<PickupRefund>> listFakturRefunds({
+    String? orderId,
+    DateTime? from,
+    DateTime? to,
+  }) async => const [];
+  @override
+  Future<List<PickupWarehouseStore>> listWarehouseStores() async => const [];
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('unused pickup method');
 }
