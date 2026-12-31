@@ -272,6 +272,19 @@ collect-later sale and lists made by hand stay free to change.
 | `set_user_active` | POST | OWNER_ONLY | Activate/deactivate |
 | `delete_user` | POST | OWNER_ONLY | Mark the account deleted; the row stays so every device learns of it |
 
+## Requests and rights
+
+Who may call an action follows the rights table in
+`docs/architecture/feature-ownership.md`, not only the page tick; a refusal is
+`You may not do this: <label>.`, or `This needs a yes. Use "Ask".`
+
+| Action | Method | Summary |
+| -------- | -------- | --------- |
+| `ask_request` | POST | Store a wanted change (`sale_lower`, `sale_return`, `pickup_refund`, `stock_lower`, `purchase_lower`); changes nothing |
+| `list_requests` | POST | One's own, and the open ones for whoever may answer |
+| `take_back_request` | POST | The asker takes it back |
+| `decide_request` | POST | Yes carries it out once; no keeps a note |
+
 ## Licensing Module
 
 | Action | Method | Requires Auth | Summary |

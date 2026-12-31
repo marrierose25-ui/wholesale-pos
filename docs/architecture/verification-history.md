@@ -60,6 +60,12 @@ The tables are the same, so these still say what to expect.
 | Full storage | the sale is refused, nothing half saved, the app opens |
 | Wrong date, 400 days | 0 differences between the devices |
 
+## Who may do what (2026-12-31)
+
+SQL suites, Deno tests, Dart packages and the app tests ran on Linux. Not run:
+the browser number tests (no Chrome), the two-devices script (no PostgREST),
+the Windows build.
+
 ## Not verified
 
 - A live or staging server: `20261226000000_schema.sql` and the functions are

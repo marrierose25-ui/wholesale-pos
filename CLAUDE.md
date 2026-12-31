@@ -55,7 +55,8 @@ stop and ask — do not choose.
   duplicate business data.
 - **AuthN/AuthZ:** tenant isolation is enforced server-side from the verified
   JWT/activation code — never trust client-supplied `customer_id`; owner-vs-
-  cashier permissions are enforced per action.
+  cashier permissions are enforced per action (yes, ask or no; the table is
+  `pos_core` `rights.dart`, see `docs/architecture/feature-ownership.md`).
 - **Testing:** `flutter analyze` must exit 0 (`--fatal-infos` in CI) and
   `flutter test` must pass before any change is considered done. Preserve test
   scenarios; do not weaken assertions to make code pass.

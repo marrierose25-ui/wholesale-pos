@@ -5,7 +5,7 @@ Authoritative source: `docs/DATABASE.md` and
 
 ## Rules
 
-- `LocalDatabase.schemaVersion` (now 3) is the ONLY schema version definition;
+- `LocalDatabase.schemaVersion` (now 4) is the ONLY schema version definition;
   the tables are in `schema.dart` beside it.
 - Schema changes happen exclusively through `_onUpgrade` migrations in
   `local_database.dart` — additive, guarded (`PRAGMA table_info` checks), and

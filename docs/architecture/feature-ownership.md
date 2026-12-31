@@ -58,7 +58,74 @@ same press counts once.
 
 ## Rights
 
-The owner may do everything. A worker has ticks.
+The owner may do everything. A worker has ticks (pages) and, per action, an
+entry `key:yes`, `key:ask` or `key:no`; `rights:2` marks a list saved by an app
+that knows entries. Without an entry an action follows "Today" below. The table
+is written once, in `pos_core` `rights.dart`; `rights_table_test.dart` writes
+the TypeScript and SQL copies. **Ask** stores a row in `action_requests`;
+nothing changes until someone with `approve_requests` says yes.
+
+| Action | Page | Label | Today | Can ask |
+| --- | --- | --- | --- | --- |
+| `price_change` | pos | Change a price while selling | yes with `pos` |  |
+| `sell_loan` | pos | Sell on loan | yes with `pos` |  |
+| `giveaway` | pos | Give goods away for free | yes with `pos` |  |
+| `customers` | customers | See the Customers page (the switch of the page) | yes with `pos` |  |
+| `customer_save` | customers | Add and edit customers | yes with `pos` |  |
+| `customer_delete` | customers | Delete a customer | no (owner) |  |
+| `sale_edit` | history | Edit a finished sale | yes with `pos` |  |
+| `sale_lower` | history | Make a finished sale smaller | yes with `pos` | yes |
+| `sale_return` | history | Return items | yes with `pos` | yes |
+| `sale_void` | history | Void a sale | ask with `pos`, `history`, `register_history` | yes |
+| `cash_in` | register | Cash in | yes with `register` |  |
+| `cash_out` | register | Cash out | yes with `register` |  |
+| `cash_void` | register | Void a cash in or out | ask with `register` | yes |
+| `pay_workers` | register | Pay the workers | no (owner) |  |
+| `faktur_release` | bulk_orders | Release a faktur | yes with `bulk_orders` |  |
+| `faktur_archive` | bulk_orders | Save a faktur to history | yes with `bulk_orders` |  |
+| `faktur_price` | bulk_orders | Change prices on a faktur | no (owner) |  |
+| `faktur_edit_released` | bulk_orders | Edit a faktur after Release | no (owner) |  |
+| `faktur_unrelease` | bulk_orders | Take back a release | no (owner) |  |
+| `faktur_paid` | bulk_orders | Mark a faktur paid | no (owner) |  |
+| `faktur_undo_paid` | bulk_orders | Undo a faktur payment | no (owner) |  |
+| `faktur_cancel` | bulk_orders | Cancel a faktur | no (owner) |  |
+| `faktur_rest_moved` | bulk_orders | Mark the rest moved | no (owner) |  |
+| `faktur_customers` | bulk_orders | Cities, customers and discounts | no (owner) |  |
+| `salesman_sell` | salesman | Sell and release | yes with `salesman` |  |
+| `salesman_paid` | salesman | Mark a sale paid | ask with `salesman` | yes |
+| `salesman_edit` | salesman | Edit a sale | no (owner) |  |
+| `salesman_cancel` | salesman | Cancel a sale | no (owner) |  |
+| `salesman_undo` | salesman | Undo a payment, take goods back | no (owner) |  |
+| `salesman_items` | salesman | Add, edit and adjust items | no (owner) |  |
+| `warehouse` | warehouse | Make lists | yes with `warehouse` |  |
+| `warehouse_fill` | warehouse | Give from orders | yes with `warehouse_fill` |  |
+| `bulk_orders_take` | warehouse | Give Faktur and Salesman goods | yes with `bulk_orders_take` |  |
+| `list_delete` | warehouse | Delete entries and lists | yes with `warehouse`, `warehouse_fill` |  |
+| `give_undo` | warehouse | Undo a Give | no (owner) |  |
+| `pickup_give` | pickups | Hand over goods | yes with `pickups` |  |
+| `pickup_send` | pickups | Send to a warehouse | yes with `pickups` |  |
+| `pickup_refund` | pickups | Refund ቀሪ እቃ | yes with `pickups` | yes |
+| `pickup_swap` | pickups | Swap an item | no (owner) |  |
+| `item_add` | inventory | Add an item | yes with `inventory` |  |
+| `item_edit` | inventory | Edit names, units and photos | yes with `inventory` |  |
+| `item_price` | inventory | Change prices | yes with `inventory` |  |
+| `item_delete` | inventory | Delete and restore items | yes with `inventory` |  |
+| `stock_raise` | inventory | Add stock | yes with `inventory` |  |
+| `stock_lower` | inventory | Lower the stock | yes with `inventory` | yes |
+| `stock_move` | inventory | Move stock to another store | yes with `inventory` |  |
+| `stocktake` | inventory | Stocktake | yes with `inventory` |  |
+| `store_edit` | inventory | Add, rename and delete stores | yes with `inventory` |  |
+| `store_switches` | inventory | Choose if a store sells in POS and makes lists | no (owner) |  |
+| `conflicts` | inventory | Solve stock conflicts | no (owner) |  |
+| `purchase_add` | purchased | Add a purchase | yes with `inventory` |  |
+| `purchase_edit` | purchased | Edit a purchase | yes with `inventory` |  |
+| `purchase_lower` | purchased | Make a purchase smaller | yes with `inventory` | yes |
+| `purchase_void` | purchased | Void a purchase | ask with `inventory` | yes |
+| `approve_requests` | settings | Say yes or no to requests | no (owner) |  |
+| `shop_details` | settings | Shop details | no (owner) |  |
+| `banks` | settings | Add and edit banks | no (owner) |  |
+| `backup` | settings | Save a backup | no (owner) |  |
+| `refused_drop` | settings | Throw away a refused sale | no (owner) |  |
 
 - `kFeatures` (`lib/core/auth/features.dart`) is the list in the app,
   `kFeatureOrder` in `pos_contracts` what a device saves, `FEATURE_KEYS` in
