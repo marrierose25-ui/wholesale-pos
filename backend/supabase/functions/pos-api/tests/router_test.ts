@@ -4,6 +4,7 @@
 // scoping, dispatch, response shapes, pagination, and audit writes — all
 // against the in-memory MockDb (no network, no production credentials).
 
+import { RIGHTS_GATED } from "../shared/rights.ts";
 import "./test_env.ts";
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import {
@@ -757,19 +758,19 @@ function creditDb(
 Deno.test("bulk order money actions are owner-only", async () => {
   const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
   for (
-    const action of [
-      "faktur_pay",
-      "faktur_undo_payment",
-      "set_bulk_order_rest_moved",
-      "unrelease_bulk_order",
-      "untake_bulk_order_line",
-      "save_bulk_customer",
-      "remove_bulk_customer",
+    const [action, label] of [
+      ["faktur_pay", "Mark a faktur paid"],
+      ["faktur_undo_payment", "Undo a faktur payment"],
+      ["set_bulk_order_rest_moved", "Mark the rest moved"],
+      ["unrelease_bulk_order", "Take back a release"],
+      ["untake_bulk_order_line", "Undo a Give"],
+      ["save_bulk_customer", "Cities, customers and discounts"],
+      ["remove_bulk_customer", "Cities, customers and discounts"],
     ]
   ) {
     const r = await cashierCall(db, action, { order_id: "bo-1" });
     assertEquals(r.status, 403, `${action} must refuse a cashier`);
-    assertEquals(r.json.error, "Owner access required.");
+    assertEquals(r.json.error, `You may not do this: ${label}.`);
   }
 });
 
@@ -809,7 +810,7 @@ Deno.test("save_shop_profile is owner-only; get_shop_profile allows any signed-i
     shop_profile: { name: "Nope" },
   });
   assertEquals(saveRes.status, 403);
-  assertEquals(saveRes.json.error, "Owner access required.");
+  assertEquals(saveRes.json.error, "You may not do this: Shop details.");
   const getRes = await cashierCall(db, "get_shop_profile", {});
   assert(
     getRes.status !== 403,
@@ -821,7 +822,7 @@ Deno.test("delete_credit_customer is owner-only", async () => {
   const db = creditDb(0);
   const r = await cashierCall(db, "delete_credit_customer", { id: "c1" });
   assertEquals(r.status, 403);
-  assertEquals(r.json.error, "Owner access required.");
+  assertEquals(r.json.error, "You may not do this: Delete a customer.");
   // The row must survive a rejected delete.
   const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
   assertEquals(live.length, 1);
@@ -1162,6 +1163,7 @@ Deno.test(
       !OWNER_ONLY.has(action) &&
       !Object.hasOwn(ACTION_FEATURES, action) &&
       !COST_REPORTS.has(action) &&
+      !RIGHTS_GATED.has(action) &&
       !selfService.has(action)
     );
     assertEquals(unclassified, []);

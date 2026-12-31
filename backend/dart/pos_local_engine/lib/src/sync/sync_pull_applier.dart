@@ -5212,7 +5212,11 @@ class CloudSyncPuller {
     final owner = await db.query(
       'users',
       columns: const ['id'],
-      where: "id = ? AND role = 'OWNER' AND is_active = 1",
+      // The owner, or cost prices together with changing Salesman items.
+      where:
+          "id = ? AND is_active = 1 AND (role = 'OWNER' OR "
+          "(permissions LIKE '%\"cost_profit\"%' AND "
+          "permissions LIKE '%\"salesman_items:yes\"%'))",
       whereArgs: [userId],
     );
     if (owner.isNotEmpty) return true;

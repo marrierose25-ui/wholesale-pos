@@ -201,6 +201,355 @@ $new$);
             NULL,$new$);
 END $do$;
 
+-- Item 2: the owner and tick checks now ask pos_may.
+DO $do$
+BEGIN
+  PERFORM public.pos_patch_function('public.pos_apply_stock_movement(uuid,text,text,text,text,timestamp with time zone)',
+    $old$ELSIF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer AND id = p_actor
+      AND role = 'OWNER' AND active = true AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$ELSIF public.pos_may(p_customer, p_actor, 'sale_void') <> 'yes'
+    AND public.pos_may(p_customer, p_actor, 'conflicts') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_approve_void_inventory_base(uuid,text,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer AND id = p_user
+      AND role = 'OWNER' AND active = true AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'sale_void') <> 'yes'
+     OR (public.pos_may(p_customer, p_user, 'approve_requests') <> 'yes'
+         AND NOT EXISTS (SELECT 1 FROM public.void_requests v WHERE v.customer_id = p_customer AND v.id = p_request_id AND v.requested_by = p_user)) THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_reject_void(uuid,text,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer AND id = p_user
+      AND role = 'OWNER' AND active = true AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'sale_void') <> 'yes' OR public.pos_may(p_customer, p_user, 'approve_requests') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_void_sale_inventory_base(uuid,text,text,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer AND id = p_user
+      AND role = 'OWNER' AND active = true AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'sale_void') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_cash_movement_void_approve(uuid,text,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+     WHERE customer_id = p_customer AND id = p_actor AND role = 'OWNER'
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'cash_void') <> 'yes'
+     OR (public.pos_may(p_customer, p_actor, 'approve_requests') <> 'yes'
+         AND NOT EXISTS (SELECT 1 FROM public.cash_movements m WHERE m.customer_id = p_customer AND m.id = p_movement_id AND m.void_requested_by = p_actor)) THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_cash_movement_void_reject(uuid,text,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+     WHERE customer_id = p_customer AND id = p_actor AND role = 'OWNER'
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'cash_void') <> 'yes' OR public.pos_may(p_customer, p_actor, 'approve_requests') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_cash_movement_void_request(uuid,text,text,text)',
+    $old$IF public.pos_bulk_order_is_owner(p_customer, p_actor) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'cash_void') = 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_purchase_void_core(uuid,text,text,text,integer)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer, p_user) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'purchase_void') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_purchase_void_decide(uuid,text,text,boolean,integer)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer, p_user) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'purchase_void') <> 'yes'
+     OR (public.pos_may(p_customer, p_user, 'approve_requests') <> 'yes'
+         AND NOT EXISTS (SELECT 1 FROM public.direct_purchases d WHERE d.customer_id = p_customer AND d.void_request_id = p_request_id AND d.void_requested_by = p_user)) THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_pay_workers(uuid,text,bigint,text,text)',
+    $old$IF v_role IS DISTINCT FROM 'OWNER' THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'pay_workers') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_save_shop_profile(uuid,text,jsonb)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users pu
+    WHERE pu.customer_id = p_customer AND pu.id = p_user
+      AND pu.role = 'OWNER' AND pu.active AND pu.deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'shop_details') <> 'yes' AND public.pos_may(p_customer, p_user, 'banks') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_swap_collect_later_base(uuid,text,text,jsonb,jsonb,jsonb)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users pu
+    WHERE pu.customer_id = p_customer AND pu.id = p_user
+      AND pu.role = 'OWNER' AND pu.active AND pu.deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'pickup_swap') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_swap_collect_later_base(uuid,text,text,jsonb,jsonb,jsonb)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');$old$,
+    $new$$new$);
+  PERFORM public.pos_patch_function('public.pos_list_inventory_conflicts(uuid,text,text,integer)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer
+      AND id = p_user
+      AND role = 'OWNER'
+      AND active = true
+      AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'conflicts') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_resolve_inventory_conflict(uuid,text,text,bigint,text)',
+    $old$IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer
+      AND id = p_user
+      AND role = 'OWNER'
+      AND active = true
+      AND deleted_at IS NULL
+  ) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'conflicts') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_purchase_edit_base(uuid,text,jsonb)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'inventory');$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'purchase_lower') <> 'yes' THEN
+    PERFORM public.pos_require_action(p_customer, p_user, 'purchase_edit');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_add_cash_movement(uuid,text,text,text,bigint,text,text,text,text)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'register');$old$,
+    $new$PERFORM public.pos_require_action(p_customer, p_user,
+    CASE WHEN p_purpose = 'WORKERS_PAY' THEN 'pay_workers'
+         WHEN p_type = 'DEPOSIT' THEN 'cash_in' ELSE 'cash_out' END);$new$);
+  PERFORM public.pos_patch_function('public.pos_record_pickup(uuid,text,text,jsonb)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'pickup_give') <> 'yes' THEN
+    PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
+    PERFORM public.pos_require_action(p_customer, p_user, 'pickup_give');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_send_pickup_to_warehouse(uuid,text,text,jsonb,text)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'pickup_send') <> 'yes' THEN
+    PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
+    PERFORM public.pos_require_action(p_customer, p_user, 'pickup_send');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_cancel_pickup_remainder(uuid,text,text,jsonb,text,text,text,bigint)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');$old$,
+    $new$IF public.pos_may(p_customer, p_user, 'pickup_refund') <> 'yes' THEN
+    PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
+    PERFORM public.pos_require_action(p_customer, p_user, 'pickup_refund');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_release(uuid,text,text)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_actor, 'bulk_orders');$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_release') <> 'yes' THEN
+    PERFORM public.pos_require_feature(p_customer, p_actor, 'bulk_orders');
+    PERFORM public.pos_require_action(p_customer, p_actor, 'faktur_release');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_archive(uuid,text,text)',
+    $old$PERFORM public.pos_require_feature(p_customer, p_actor, 'bulk_orders');$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_archive') <> 'yes' THEN
+    PERFORM public.pos_require_feature(p_customer, p_actor, 'bulk_orders');
+    PERFORM public.pos_require_action(p_customer, p_actor, 'faktur_archive');
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_set_rest_moved(uuid,text,text,boolean)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_rest_moved') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_unrelease(uuid,text,text)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer, p_actor) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_unrelease') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_faktur_pay(uuid,text,text,bigint,bigint,boolean,text,text)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_paid') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_faktur_undo_pay(uuid,text,text)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_undo_paid') <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_pay_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN
+    IF v_kind <> 'REFUND'$old$,
+    $new$IF public.pos_may(p_customer, p_actor, (CASE v_kind WHEN 'UNDO' THEN 'faktur_undo_paid' ELSE 'faktur_paid' END)) <> 'yes' THEN
+    IF v_kind <> 'REFUND'$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_pay_core(uuid,text,jsonb,boolean)',
+    $old$ELSE
+    IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN
+      IF v_amount$old$,
+    $new$ELSE
+    IF public.pos_may(p_customer, p_actor, 'faktur_paid') <> 'yes' THEN
+      IF v_amount$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$IF v_cancel_all THEN
+    IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
+  ELSE
+    PERFORM public.pos_require_any_feature(p_customer,p_actor,ARRAY['bulk_orders','pickups']);$old$,
+    $new$IF v_cancel_all THEN
+    IF public.pos_may(p_customer, p_actor, 'faktur_cancel') <> 'yes' THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
+  ELSIF public.pos_may(p_customer, p_actor, 'pickup_refund') <> 'yes' THEN
+    -- A stored No or Ask holds; without one the Faktur page tick is enough, as before.
+    IF EXISTS (SELECT 1 FROM public.pos_users u WHERE u.customer_id = p_customer AND u.id = p_actor
+        AND u.permissions ?| ARRAY['pickup_refund:ask', 'pickup_refund:no']) THEN
+      PERFORM public.pos_require_action(p_customer, p_actor, 'pickup_refund');
+    END IF;
+    PERFORM public.pos_require_feature(p_customer, p_actor, 'bulk_orders');$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_cancel_lines(uuid,text,text,jsonb,text,text,bigint)',
+    $old$THEN RAISE EXCEPTION 'This faktur is in history.'; END IF;
+        IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;$old$,
+    $new$THEN RAISE EXCEPTION 'This faktur is in history.'; END IF;
+        IF public.pos_may(p_customer, p_actor, 'faktur_cancel') <> 'yes' THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_take_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT v_owner THEN
+      RAISE EXCEPTION 'Only an active owner can return faktur goods.';$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'give_undo') <> 'yes' THEN
+      RAISE EXCEPTION 'Only an active owner can return faktur goods.';$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$v_owner       boolean;$old$,
+    $new$v_owner       boolean;
+  v_price       boolean;
+  v_released    boolean;$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$v_owner := public.pos_bulk_order_is_owner(p_customer, p_actor);$old$,
+    $new$v_owner := public.pos_bulk_order_is_owner(p_customer, p_actor);
+  v_price := public.pos_may(p_customer, p_actor, 'faktur_price') = 'yes';
+  v_released := public.pos_may(p_customer, p_actor, 'faktur_edit_released') = 'yes';$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT v_owner THEN
+        RAISE EXCEPTION 'Only the owner can create$old$,
+    $new$IF NOT v_released THEN
+        RAISE EXCEPTION 'Only the owner can create$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$CASE WHEN v_owner THEN NULLIF(v_bo->>'rest_moved_at','')::timestamptz END,
+      CASE WHEN v_owner AND$old$,
+    $new$CASE WHEN public.pos_may(p_customer, p_actor, 'faktur_rest_moved') = 'yes' THEN NULLIF(v_bo->>'rest_moved_at','')::timestamptz END,
+      CASE WHEN public.pos_may(p_customer, p_actor, 'faktur_rest_moved') = 'yes' AND$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT v_owner THEN
+    PERFORM public.pos_require_any_feature(p_customer, p_actor, ARRAY['bulk_orders','pickups']);
+    IF v_status IS DISTINCT FROM v_existing.status
+       OR v_cancelled_at IS DISTINCT FROM v_existing.cancelled_at
+       OR (v_existing.released_at IS NOT NULL AND (
+         v_released_at IS DISTINCT FROM v_existing.released_at
+         OR v_released_by IS DISTINCT FROM v_existing.released_by
+         OR v_pos_customer$old$,
+    $new$IF NOT v_owner THEN
+    PERFORM public.pos_require_any_feature(p_customer, p_actor, ARRAY['bulk_orders','pickups']);
+    IF ((v_status IS DISTINCT FROM v_existing.status
+         OR v_cancelled_at IS DISTINCT FROM v_existing.cancelled_at)
+        AND public.pos_may(p_customer, p_actor, 'faktur_cancel') <> 'yes')
+       OR (v_bo ? 'rest_moved_at' AND (NOT p_from_sync OR NULLIF(v_bo->>'rest_moved_at','') IS NOT NULL) AND NULLIF(v_bo->>'rest_moved_at','')::timestamptz IS DISTINCT FROM v_existing.rest_moved_at
+           AND public.pos_may(p_customer, p_actor, 'faktur_rest_moved') <> 'yes')
+       OR (v_existing.released_at IS NOT NULL
+         AND (v_released_at IS DISTINCT FROM v_existing.released_at
+           OR v_released_by IS DISTINCT FROM v_existing.released_by)
+         AND NOT v_released
+         AND NOT (v_released_at IS NULL AND public.pos_may(p_customer, p_actor, 'faktur_unrelease') = 'yes'))
+       OR (NOT v_released AND v_existing.released_at IS NOT NULL AND (
+         v_pos_customer$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$       OR (v_bo ? 'rest_moved_at' AND (NOT p_from_sync OR NULLIF(v_bo->>'rest_moved_at','') IS NOT NULL) AND NULLIF(v_bo->>'rest_moved_at','')::timestamptz IS DISTINCT FROM v_existing.rest_moved_at)
+       OR (v_existing.released_at IS NOT NULL AND (
+         COALESCE$old$,
+    $new$       OR (NOT v_released AND v_existing.released_at IS NOT NULL AND (
+         COALESCE$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT v_owner AND v_bo->>'archived_at' IS NOT NULL THEN
+    PERFORM public.pos_require_feature(p_customer,p_actor,'bulk_orders');$old$,
+    $new$IF v_bo->>'archived_at' IS NOT NULL AND v_existing.archived_at IS NULL THEN
+    PERFORM public.pos_require_action(p_customer, p_actor, 'faktur_archive');$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$rest_moved_at = CASE WHEN v_owner AND v_bo ? 'rest_moved_at'$old$,
+    $new$rest_moved_at = CASE WHEN public.pos_may(p_customer, p_actor, 'faktur_rest_moved') = 'yes' AND v_bo ? 'rest_moved_at'$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$rest_moved_by = CASE WHEN v_owner AND v_bo ? 'rest_moved_at'$old$,
+    $new$rest_moved_by = CASE WHEN public.pos_may(p_customer, p_actor, 'faktur_rest_moved') = 'yes' AND v_bo ? 'rest_moved_at'$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$CASE WHEN v_owner OR p_from_sync
+             THEN$old$,
+    $new$CASE WHEN v_price OR p_from_sync
+             THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$IF NOT v_owner AND v_cancel < v_lrow.cancelled_milliunits THEN$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'faktur_cancel') <> 'yes' AND v_cancel < v_lrow.cancelled_milliunits THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$AND (NOT v_owner OR
+$old$,
+    $new$AND (NOT v_price OR
+$new$);
+  PERFORM public.pos_patch_function('public.pos_bulk_order_save_core(uuid,text,jsonb,boolean)',
+    $old$WHEN v_owner OR p_from_sync
+        THEN$old$,
+    $new$WHEN v_price OR p_from_sync
+        THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_write(uuid,text,text,jsonb)',
+    $old$v_owner boolean := public.pos_bulk_order_is_owner(p_customer, p_actor);$old$,
+    $new$v_owner boolean := public.pos_may(p_customer, p_actor, 'salesman_paid') = 'yes'; -- pays at once$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_write(uuid,text,text,jsonb)',
+    $old$IF p_action IN ('create_salesman_sale', 'release_salesman_sale', 'pay_salesman_sale') THEN
+    PERFORM public.pos_require_feature(p_customer, p_actor, 'salesman');
+  ELSIF$old$,
+    $new$IF p_action IN ('create_salesman_sale', 'release_salesman_sale') THEN
+    IF public.pos_may(p_customer, p_actor, 'salesman_sell') <> 'yes' THEN
+      PERFORM public.pos_require_feature(p_customer, p_actor, 'salesman');
+      PERFORM public.pos_require_action(p_customer, p_actor, 'salesman_sell');
+    END IF;
+  ELSIF p_action = 'pay_salesman_sale' THEN
+    IF public.pos_may(p_customer, p_actor, 'salesman_paid') = 'no' THEN
+      PERFORM public.pos_require_feature(p_customer, p_actor, 'salesman');
+      PERFORM public.pos_require_action(p_customer, p_actor, 'salesman_paid');
+    END IF;
+  ELSIF$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_write(uuid,text,text,jsonb)',
+    $old$ELSE
+    PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
+  END IF;$old$,
+    $new$ELSIF public.pos_may(p_customer, p_actor, CASE
+      WHEN p_action IN ('save_salesman_item', 'adjust_salesman_item') THEN 'salesman_items'
+      WHEN p_action = 'edit_salesman_sale' THEN 'salesman_edit'
+      WHEN p_action = 'cancel_salesman_sale' THEN 'salesman_cancel'
+      WHEN p_action IN ('approve_salesman_payment', 'reject_salesman_payment') THEN 'salesman_paid'
+      WHEN p_action = 'undo_give_salesman_sale' THEN 'give_undo'
+      ELSE 'salesman_undo' END) <> 'yes'
+     OR (p_action IN ('approve_salesman_payment', 'reject_salesman_payment')
+         AND public.pos_may(p_customer, p_actor, 'approve_requests') <> 'yes')
+     OR p_action NOT IN ('save_salesman_item', 'adjust_salesman_item', 'edit_salesman_sale',
+         'cancel_salesman_sale', 'approve_salesman_payment', 'reject_salesman_payment',
+         'undo_give_salesman_sale', 'undo_salesman_payment', 'return_salesman_sale') THEN
+    PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$ELSIF p_type NOT IN ('salesman_customer', 'salesman_sale') AND NOT v_owner THEN$old$,
+    $new$ELSIF p_type NOT IN ('salesman_customer', 'salesman_sale', 'salesman_payment') AND NOT v_owner
+      AND public.pos_may(p_customer, p_actor,
+        CASE WHEN p_type = 'salesman_return' THEN 'salesman_undo' ELSE 'salesman_items' END) <> 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$v_status := CASE WHEN v_owner THEN r->>'status' ELSE 'PENDING' END;$old$,
+    $new$v_status := CASE WHEN public.pos_may(p_customer, p_actor, 'salesman_paid') = 'yes' THEN r->>'status' ELSE 'PENDING' END;$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$v_undone := CASE WHEN v_owner THEN$old$,
+    $new$v_undone := CASE WHEN public.pos_may(p_customer, p_actor, 'salesman_undo') = 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$IF v_rows = 0 AND v_owner AND v_status$old$,
+    $new$IF v_rows = 0 AND public.pos_may(p_customer, p_actor, 'salesman_paid') = 'yes' AND public.pos_may(p_customer, p_actor, 'approve_requests') = 'yes'
+       AND v_status$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$s.cancelled_at IS NULL AND v_owner THEN$old$,
+    $new$s.cancelled_at IS NULL
+     AND public.pos_may(p_customer, p_actor, 'salesman_cancel') = 'yes' THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$r->>'give_undone_at' IS NOT NULL AND v_owner AND$old$,
+    $new$r->>'give_undone_at' IS NOT NULL
+     AND public.pos_may(p_customer, p_actor, 'give_undo') = 'yes' AND$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$(v_owner OR public.pos_user_has_feature(p_customer, p_actor, 'salesman'))$old$,
+    $new$public.pos_may(p_customer, p_actor, 'salesman_sell') = 'yes'$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_sync_row(uuid,text,text,text,jsonb)',
+    $old$IF v_owner THEN
+    IF v_at > s.updated_at$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'salesman_edit') = 'yes' THEN
+    IF v_at > s.updated_at$new$);
+  PERFORM public.pos_patch_function('public.pos_salesman_book(uuid,text)',
+    $old$IF public.pos_bulk_order_is_owner(p_customer, p_actor) THEN$old$,
+    $new$IF public.pos_bulk_order_is_owner(p_customer, p_actor) OR EXISTS (
+      SELECT 1 FROM public.pos_users u WHERE u.customer_id = p_customer AND u.id = p_actor
+        AND u.permissions ?& ARRAY['cost_profit', 'salesman_items:yes']) THEN$new$);
+  PERFORM public.pos_patch_function('public.pos_undo_give_picklist_item(uuid,text,text,text,integer)',
+    $old$PERFORM public.pos_salesman_require_owner(p_customer, p_actor);$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'give_undo') <> 'yes' THEN
+    PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
+  END IF;$new$);
+  PERFORM public.pos_patch_function('public.pos_undo_pickup(uuid,text,text,text,bigint)',
+    $old$PERFORM public.pos_salesman_require_owner(p_customer, p_actor);$old$,
+    $new$IF public.pos_may(p_customer, p_actor, 'give_undo') <> 'yes' THEN
+    PERFORM public.pos_salesman_require_owner(p_customer, p_actor);
+  END IF;$new$);
+END $do$;
+
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_right_rules() FROM PUBLIC, anon, authenticated;

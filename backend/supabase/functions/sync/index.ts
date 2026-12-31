@@ -904,7 +904,11 @@ async function isOwnerGrant(
     p_device_fingerprint: auth.fingerprint,
   });
   if (error) throw new Error(`owner grant: ${error.message}`);
-  return data?.[0]?.role === "OWNER";
+  // Also who sees cost prices and may change Salesman items.
+  const held = data?.[0]?.permissions;
+  return data?.[0]?.role === "OWNER" ||
+    (Array.isArray(held) && held.includes("cost_profit") &&
+      held.includes("salesman_items:yes"));
 }
 
 // ---------------------------------------------------------------------------

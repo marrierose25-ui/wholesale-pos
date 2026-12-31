@@ -2,6 +2,7 @@ export interface Ctx {
   customerId: string;
   userId: string;
   role: string;
+  permissions?: string[];
   canSeePicklistMoney: boolean;
   canSeePurchasePrice: boolean;
   // cost_profit tick (or OWNER): gates avg_cost_mm / unit_cost_mm /

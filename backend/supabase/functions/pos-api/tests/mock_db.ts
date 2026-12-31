@@ -364,6 +364,9 @@ export function resetMockRateLimits() {
 
 const DEFAULT_RPC: Record<string, RpcHandler> = {
   // The real merge is SQL, tested in tests/rights_test.sql.
+  pos_product_unit_factors: () => [1000],
+  // Tests sell at the price they send unless they say otherwise.
+  pos_bulk_line_price: () => null,
   pos_merge_rights: (p) => p.p_given ? p.p_new : p.p_old,
   // No refund unless a test seeds one.
   pos_void_refund_amount: () => 0,
