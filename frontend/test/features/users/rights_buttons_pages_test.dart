@@ -18,10 +18,12 @@ import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
+import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 import 'package:wholesale_pos_app/features/salesman/salesman_screen.dart';
 import 'package:wholesale_pos_app/features/settings/settings_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 
+import '../../helpers/sale_fixtures.dart';
 import '../../support/rights_people.dart';
 
 /// Item 7: a button is there only for someone who may use it, on the pages the
@@ -704,6 +706,114 @@ void main() {
       } else {
         expect(user.id, isIn(['abel', 'dawit', 'hana']));
       }
+    },
+  );
+
+  // --- POS -----------------------------------------------------------------
+
+  forEveryone(
+    'POS',
+    () async {
+      await db.insert('devices', {
+        'id': 'device',
+        'name': 'Till',
+        'platform': 'Windows',
+      });
+    },
+    (page, user) async {
+      SyncOutbox.signedInUserId = user.id;
+      final tester = page.tester;
+      final inventory = FakePosInventoryRepository()
+        ..stores = [PosSellableStore(id: 'store', name: 'Store')]
+        ..results['store'] = [
+          PosInventoryProductMatch(
+            product: Product(
+              id: 'product',
+              name: 'Cement',
+              code: '',
+              unit: 'bag',
+              sellingPriceMinorUnits: 5000,
+              boughtPriceMinorUnits: 0,
+              createdAt: now,
+              updatedAt: now,
+            ),
+            storeId: 'store',
+            storeName: 'Store',
+            onHandMilliunits: 100000,
+          ),
+        ];
+      await page.show(
+        Scaffold(
+          body: SalesScreen(
+            saleRepository: SqfliteSaleRepository(db),
+            shiftRepository: SqfliteShiftRepository(db),
+            inventoryRepository: inventory,
+            creditRepository: SqfliteCreditRepository(db),
+            deviceId: 'device',
+            currentUser: user,
+            onSaleCompleted: () {},
+          ),
+        ),
+      );
+      await page.tap(find.byKey(const Key('pos_store_select')));
+      await page.tap(find.text('Store'));
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('pos_search_store')),
+          matching: find.byType(TextField),
+        ),
+        'Cement',
+      );
+      await page.settle(12);
+      await page.tap(find.text('Cement'));
+      final price = find.byWidgetPredicate(
+        (w) => w is KitTextField && w.hint == '–',
+      );
+      expect(price, findsWidgets, reason: user.id);
+      expect(
+        tester.widget<KitTextField>(price.first).readOnly,
+        !user.mayDo('price_change'),
+        reason: '${user.id}: price',
+      );
+      await tester.enterText(
+        find.descendant(
+          of: find.byWidgetPredicate((w) => w is KitTextField && w.hint == '0'),
+          matching: find.byType(TextField),
+        ),
+        '2',
+      );
+      final customer = find.byKey(const Key('customer_search_field'));
+      await tester.enterText(customer, 'Give');
+      await page.settle();
+      page.sees(
+        find.textContaining('Giveaway'),
+        user.mayDo('giveaway'),
+        'Giveaway customer',
+      );
+      // Selling on loan: nothing is paid now.
+      await tester.enterText(customer, 'Almaz');
+      await page.settle();
+      await page.tap(find.text('Almaz'));
+      expect(
+        await page.tap(find.text('Next: payment')),
+        isTrue,
+        reason: user.id,
+      );
+      await tester.enterText(find.byKey(const Key('pos_cash')), '0');
+      await tester.enterText(find.byKey(const Key('pos_note')), 'On loan');
+      await page.settle();
+      // The phone's button sits in the bottom bar, without the key.
+      final complete = tester.widget<BusyButton>(
+        find.byWidgetPredicate(
+          (w) => w is BusyButton && w.label == 'Complete sale',
+        ),
+      );
+      expect(
+        complete.onPressed != null,
+        user.mayDo('sell_loan'),
+        reason: '${user.id}: sell on loan',
+      );
+      SyncOutbox.signedInUserId = null;
     },
   );
 }
