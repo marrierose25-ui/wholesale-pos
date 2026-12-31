@@ -160,3 +160,98 @@ Right may(User user, String action) {
 /// Adding a customer also works from the till.
 bool mayAddCustomer(User user) =>
     user.can('pos') || user.mayDo('customer_save');
+
+// Which rights one save holds. The same rules as `requiredActions` in
+// pos-api/shared/rights.ts; the caller reads the stored row.
+
+/// A new sale. Giving goods away is only `giveaway`.
+List<String> rightsOfSale({
+  required bool giveaway,
+  required bool loan,
+  required bool priceChanged,
+}) => giveaway
+    ? ['giveaway']
+    : [if (loan) 'sell_loan', if (priceChanged) 'price_change'];
+
+/// One line of an edited sale: [quantity] in the smallest unit, [itemPrice]
+/// the item's own price for that unit (null: nothing to compare with).
+typedef EditedLine = ({
+  String productId,
+  int quantity,
+  int price,
+  int? itemPrice,
+});
+
+/// [before] and [after] are the money per way of paying, `LOAN` among them.
+List<String> rightsOfSaleEdit({
+  required bool isReturn,
+  required int oldTotal,
+  required int newTotal,
+  required Map<String, int> oldQuantity,
+  required Set<(String, int)> oldPrices,
+  required List<EditedLine> lines,
+  required Map<String, int> before,
+  required Map<String, int> after,
+}) {
+  final keys = <String>{};
+  final quantity = <String, int>{};
+  for (final line in lines) {
+    quantity[line.productId] =
+        (quantity[line.productId] ?? 0) + line.quantity;
+    if (oldPrices.contains((line.productId, line.price))) continue;
+    if (oldQuantity.containsKey(line.productId)) keys.add('sale_edit');
+    if (line.itemPrice != null && line.price != line.itemPrice) {
+      keys.add('price_change');
+    }
+  }
+  final lowered = isReturn ? 'sale_return' : 'sale_lower';
+  if (newTotal < oldTotal ||
+      oldQuantity.entries.any((e) => (quantity[e.key] ?? 0) < e.value)) {
+    keys.add(lowered);
+  }
+  if (quantity.entries.any((e) => e.value > (oldQuantity[e.key] ?? 0))) {
+    keys.add('sale_edit');
+  }
+  for (final method in {...before.keys, ...after.keys}) {
+    final was = before[method] ?? 0, now = after[method] ?? 0;
+    if (!isReturn && (now > was || (newTotal == oldTotal && now != was))) {
+      keys.add('sale_edit');
+    }
+  }
+  if ((after['LOAN'] ?? 0) > (before['LOAN'] ?? 0)) keys.add('sell_loan');
+  return keys.isEmpty ? ['sale_edit'] : keys.toList();
+}
+
+/// A product save over the stored row. [priced], [named] and [activeChanged]
+/// say what differs from it.
+List<String> rightsOfProductSave({
+  required bool isNew,
+  required bool priced,
+  required bool named,
+  required bool activeChanged,
+}) => isNew
+    ? ['item_add']
+    : [
+        if (priced) 'item_price',
+        if (named) 'item_edit',
+        if (activeChanged) 'item_delete',
+      ];
+
+/// [changed]: the store or the note differs.
+List<String> rightsOfPurchaseEdit({
+  required Map<String, int> oldQuantity,
+  required Map<String, int> newQuantity,
+  required int oldTotal,
+  required int newTotal,
+  bool changed = false,
+}) {
+  final lower =
+      newTotal < oldTotal ||
+      oldQuantity.entries.any((e) => (newQuantity[e.key] ?? 0) < e.value);
+  final edit =
+      !lower ||
+      changed ||
+      newTotal > oldTotal ||
+      newQuantity.entries.any((e) => e.value > (oldQuantity[e.key] ?? 0));
+  return [if (lower) 'purchase_lower', if (edit) 'purchase_edit'];
+}

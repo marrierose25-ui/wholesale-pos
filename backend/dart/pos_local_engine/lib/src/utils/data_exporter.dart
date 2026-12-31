@@ -1,3 +1,4 @@
+import '../repositories/feature_gate.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,18 +14,7 @@ class DataExporter {
     Database db, {
     required String requestingUserId,
   }) async {
-    final user = await db.query(
-      'users',
-      columns: ['role', 'is_active'],
-      where: 'id = ?',
-      whereArgs: [requestingUserId],
-      limit: 1,
-    );
-    if (user.isEmpty ||
-        user.first['role'] != 'OWNER' ||
-        user.first['is_active'] != 1) {
-      throw Exception('Only an active owner can export data.');
-    }
+    await requireAction(db, requestingUserId, 'backup');
 
     final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateTime.now()

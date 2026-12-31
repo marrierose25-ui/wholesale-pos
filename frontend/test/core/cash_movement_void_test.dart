@@ -77,7 +77,7 @@ void main() {
         isA<Exception>().having(
           (e) => e.toString(),
           'message',
-          contains('Only the owner'),
+          contains('You may not do this: Say yes or no to requests.'),
         ),
       ),
     );

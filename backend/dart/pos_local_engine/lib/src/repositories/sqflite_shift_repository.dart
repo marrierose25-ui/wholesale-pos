@@ -1,3 +1,4 @@
+import 'package:pos_core/users.dart';
 import 'dart:convert';
 
 import 'package:sqflite/sqflite.dart';
@@ -138,7 +139,11 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
     String? photo,
   }) async {
-    await requireFeature(_db, userId, feature: 'register');
+    await requireAction(
+      _db,
+      userId,
+      type == 'DEPOSIT' ? 'cash_in' : 'cash_out',
+    );
     if (amount <= 0) throw Exception('Movement amount must be positive.');
     if (!{'WITHDRAWAL', 'DEPOSIT', 'EXPENSE'}.contains(type)) {
       throw Exception('Invalid cash movement type.');
@@ -252,20 +257,6 @@ class SqfliteShiftRepository implements ShiftRepository {
     }).toList();
   }
 
-  Future<void> _requireOwner(DatabaseExecutor executor, String? userId) async {
-    if (userId == null || userId.isEmpty) return;
-    final rows = await executor.query(
-      'users',
-      columns: ['role'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (rows.isEmpty || rows.first['role'] != 'OWNER') {
-      throw Exception('Only the owner can do this.');
-    }
-  }
-
   Future<Map<String, Object?>> _movementRow(
     DatabaseExecutor executor,
     String movementId,
@@ -287,15 +278,10 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
   }) async {
     if (reason.trim().isEmpty) throw Exception('A reason is required.');
-    await requireFeature(_db, userId, feature: 'register');
-    final ownerRows = await _db.query(
-      'users',
-      columns: ['role'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
+    await requireAction(_db, userId, 'cash_void', askIsEnough: true);
+    final actor = await rightsUser(_db, userId);
+    // Who may void does it at once; who may ask leaves it pending.
+    final isOwner = actor != null && may(actor, 'cash_void') == Right.yes;
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
       await keepDrawer(txn, () async {
@@ -345,8 +331,13 @@ class SqfliteShiftRepository implements ShiftRepository {
     String movementId, {
     required String userId,
   }) async {
-    await _requireOwner(_db, userId);
     final row = await _movementRow(_db, movementId);
+    await requireDecision(
+      _db,
+      userId,
+      'cash_void',
+      requestedBy: row['void_requested_by'] as String?,
+    );
     if (row['void_status'] != 'PENDING') {
       throw Exception('This void request is no longer pending.');
     }
@@ -422,7 +413,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     String movementId, {
     required String userId,
   }) async {
-    await _requireOwner(_db, userId);
+    await requireDecision(_db, userId, 'cash_void');
     final row = await _movementRow(_db, movementId);
     if (row['void_status'] != 'PENDING') {
       throw Exception('This void request is no longer pending.');

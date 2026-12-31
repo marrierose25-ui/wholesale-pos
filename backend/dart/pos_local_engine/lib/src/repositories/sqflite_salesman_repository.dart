@@ -1,3 +1,4 @@
+import 'feature_gate.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:sqflite/sqflite.dart';
@@ -28,11 +29,11 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     JOIN salesman_customers c ON c.id = s.customer_id
     LEFT JOIN users u ON u.id = s.created_by''';
 
-  /// Null [rights] means owner only. True when the user is an owner.
-  Future<bool> _require(
+  /// The owner, or an active person with one of the ticks [rights].
+  Future<void> _require(
     DatabaseExecutor db,
     String userId,
-    Set<String>? rights,
+    Set<String> rights,
   ) async {
     final rows = await db.query(
       'users',
@@ -42,19 +43,23 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
       limit: 1,
     );
     if (rows.isEmpty) throw Exception('User not found.');
-    if (rows.first['role'] == 'OWNER') return true;
-    if (rights == null) throw Exception('Only the owner can do this.');
+    if (rows.first['role'] == 'OWNER') return;
     final held = User.decodePermissions(rows.first['permissions']);
     if (!held.any(rights.contains)) {
       throw Exception('This account does not have access to Salesman.');
     }
-    return false;
   }
 
   @override
   Future<SalesmanBook> book({required String userId}) =>
       _db.transaction((txn) async {
-        final owner = await _require(txn, userId, const {'salesman'});
+        await _require(txn, userId, const {'salesman'});
+        final user = (await rightsUser(txn, userId))!;
+        // Bought prices: the owner, or profit and the items right together.
+        final costs =
+            user.role == 'OWNER' ||
+            (user.permissions.contains('cost_profit') &&
+                user.permissions.contains('salesman_items:yes'));
         return SalesmanBook.fromRows({
           'items': await txn.query(
             'salesman_items',
@@ -78,7 +83,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
             'salesman_adjustments',
             orderBy: 'created_at DESC',
           ),
-          if (owner) 'costs': await txn.query('salesman_item_costs'),
+          if (costs) 'costs': await txn.query('salesman_item_costs'),
         });
       });
 
@@ -212,7 +217,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     }
     final itemId = id ?? const Uuid().v4();
     await _db.transaction((txn) async {
-      await _require(txn, userId, null);
+      await requireAction(txn, userId, 'salesman_items');
       final now = _now();
       final others = await txn.query(
         'salesman_items',
@@ -313,7 +318,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String reason,
     required String userId,
   }) => _db.transaction((txn) async {
-    await _require(txn, userId, null);
+    await requireAction(txn, userId, 'salesman_items');
     final why = reason.trim();
     if (deltaMilliunits == 0) throw Exception('Write the quantity.');
     if (why.isEmpty) throw Exception('Write the reason.');
@@ -387,7 +392,11 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
   }) async {
     final id = saleId ?? const Uuid().v4();
     await _db.transaction((txn) async {
-      await _require(txn, userId, saleId == null ? const {'salesman'} : null);
+      await requireAction(
+        txn,
+        userId,
+        saleId == null ? 'salesman_sell' : 'salesman_edit',
+      );
       if (quantityMilliunits <= 0) throw Exception('Write the quantity.');
       if (unitPriceMinorUnits < 0) {
         throw Exception('A price cannot be below zero.');
@@ -467,10 +476,13 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String step,
     required String action,
     required String verb,
+    String? right,
     Set<String>? rights,
     required void Function(SalesmanSale sale) check,
   }) => _db.transaction((txn) async {
-    await _require(txn, userId, rights);
+    right == null
+        ? await _require(txn, userId, rights!)
+        : await requireAction(txn, userId, right);
     final sale = await _sale(txn, saleId);
     _refuseClosed(sale);
     check(sale);
@@ -505,7 +517,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     step: 'released',
     action: 'SALESMAN_SALE_RELEASED',
     verb: 'Released',
-    rights: const {'salesman'},
+    right: 'salesman_sell',
     check: (s) {
       if (s.releasedAt != null) throw Exception('Already released.');
     },
@@ -528,7 +540,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
   @override
   Future<void> undoGive(String saleId, {required String userId}) =>
       _db.transaction((txn) async {
-        await _require(txn, userId, null);
+        await requireAction(txn, userId, 'give_undo');
         final sale = await _sale(txn, saleId);
         _refuseClosed(sale);
         if (sale.givenAt == null) {
@@ -606,7 +618,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String userId,
   }) => _db.transaction(
     (txn) => _shifts.keepDrawer(txn, () async {
-      await _require(txn, userId, null);
+      await requireAction(txn, userId, 'salesman_cancel');
       final sale = await _sale(txn, saleId);
       _refuseClosed(sale);
       if (sale.givenAt != null) {
@@ -660,7 +672,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String userId,
   }) => _db.transaction(
     (txn) => _shifts.keepDrawer(txn, () async {
-      await _require(txn, userId, null);
+      await requireAction(txn, userId, 'salesman_undo');
       final rows = await txn.query(
         'salesman_payments',
         where: 'id = ?',
@@ -720,7 +732,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String userId,
   }) => _db.transaction(
     (txn) => _shifts.keepDrawer(txn, () async {
-      await _require(txn, userId, null);
+      await requireAction(txn, userId, 'salesman_undo');
       final sale = await _sale(txn, saleId);
       _refuseClosed(sale);
       sale.checkReturn(quantityMilliunits, reason);
@@ -776,7 +788,10 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     String? bankName,
     required String userId,
   }) => _db.transaction((txn) async {
-    final owner = await _require(txn, userId, const {'salesman'});
+    await requireAction(txn, userId, 'salesman_paid', askIsEnough: true);
+    // Who may mark it paid pays at once; who may ask waits for a yes.
+    final owner =
+        may((await rightsUser(txn, userId))!, 'salesman_paid') == Right.yes;
     final sale = await _sale(txn, saleId);
     _refuseClosed(sale);
     if (cashMinor < 0 || bankMinor < 0 || cashMinor + bankMinor == 0) {
@@ -849,7 +864,19 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     String userId, {
     required bool approve,
   }) => _db.transaction((txn) async {
-    await _require(txn, userId, null);
+    final row = await txn.query(
+      'salesman_payments',
+      columns: ['created_by'],
+      where: 'id = ?',
+      whereArgs: [payment.id],
+      limit: 1,
+    );
+    await requireDecision(
+      txn,
+      userId,
+      'salesman_paid',
+      requestedBy: approve ? (row.firstOrNull?['created_by'] as String?) : null,
+    );
     final sale = await _sale(txn, payment.saleId);
     _refuseClosed(sale);
     final asked = sale.waitingPayments

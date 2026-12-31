@@ -28,21 +28,6 @@ class SqflitePickupRepository implements PickupRepository {
 
   SqflitePickupRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
-  Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
-    final rows = await txn.query(
-      'users',
-      columns: ['role', 'is_active'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (rows.isEmpty ||
-        rows.first['role'] != 'OWNER' ||
-        rows.first['is_active'] != 1) {
-      throw Exception('Only an active owner can do this.');
-    }
-  }
-
   /// The shop's one open drawer, whoever opened it, as for a sale.
   Future<Map<String, Object?>> _openShift(DatabaseExecutor txn) async {
     final rows = await txn.query(
@@ -766,7 +751,7 @@ class SqflitePickupRepository implements PickupRepository {
     required Map<String, int> quantitiesMilliunits,
     required String userId,
   }) async {
-    await requireFeature(_db, userId, feature: 'pickups');
+    await requireAction(_db, userId, 'pickup_give');
     await _db.transaction((txn) async {
       final sale = await txn.query(
         'sales',
@@ -875,8 +860,9 @@ class SqflitePickupRepository implements PickupRepository {
     String? bankName,
     required String userId,
     String? note,
+    bool swapping = false,
   }) async {
-    await requireFeature(txn, userId, feature: 'pickups');
+    if (!swapping) await requireAction(txn, userId, 'pickup_refund');
     final way = RefundWay(
       refundMethod,
       cashMinor: refundCashMinor,
@@ -1165,7 +1151,7 @@ class SqflitePickupRepository implements PickupRepository {
     required Sale newSale,
     required String userId,
   }) async {
-    await _requireOwner(_db, userId);
+    await requireAction(_db, userId, 'pickup_swap');
     if (!newSale.collectLater) {
       throw Exception('A swap replacement must be collect-later.');
     }
@@ -1193,6 +1179,8 @@ class SqflitePickupRepository implements PickupRepository {
           cancelMilliunits: cancelMilliunits,
           refundMethod: 'CASH',
           userId: userId,
+          // The swap right covers the cancel it is made of.
+          swapping: true,
           note: 'SWAP:${newSale.receiptNumber}',
         );
         await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
@@ -1237,7 +1225,7 @@ class SqflitePickupRepository implements PickupRepository {
     required String warehouseStoreId,
     required String userId,
   }) async {
-    await requireFeature(_db, userId, feature: 'pickups');
+    await requireAction(_db, userId, 'pickup_send');
     if (quantitiesMilliunits.isEmpty) {
       throw Exception('Enter a quantity to send.');
     }
@@ -1367,7 +1355,7 @@ class SqflitePickupRepository implements PickupRepository {
       throw Exception('Enter a quantity above zero.');
     }
     await _db.transaction((txn) async {
-      await requireOwner(txn, userId);
+      await requireAction(txn, userId, 'give_undo');
       final saleRows = await txn.query(
         'sales',
         columns: ['status', 'customer_name'],

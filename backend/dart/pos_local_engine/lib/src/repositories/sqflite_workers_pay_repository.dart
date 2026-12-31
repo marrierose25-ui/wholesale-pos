@@ -1,3 +1,4 @@
+import 'feature_gate.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -121,20 +122,7 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
     final movementId = const Uuid().v4();
     await _db.transaction((txn) async {
       await _shifts.keepDrawer(txn, () async {
-        // Owner only — the server core refuses anybody else (H2 keeps the
-        // pill visible for register-tick users, but paying is the owner's).
-        final users = await txn.query(
-          'users',
-          columns: ['role', 'is_active'],
-          where: 'id = ? AND deleted_at IS NULL',
-          whereArgs: [userId],
-          limit: 1,
-        );
-        if (users.isEmpty ||
-            users.first['is_active'] != 1 ||
-            users.first['role'] != 'OWNER') {
-          throw Exception('Only the owner can pay workers.');
-        }
+        await requireAction(txn, userId, 'pay_workers');
         if (amountMinor <= 0) {
           throw Exception('Amount must be positive.');
         }

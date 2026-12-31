@@ -554,10 +554,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         if (order.storeId != row['store_id'] as String) {
           throw Exception('The store cannot change after the faktur is created.');
         }
-        final owner = await _isOwner(txn, userId);
+        final actor = await rightsUser(txn, userId);
+        final owner = actor != null && may(actor, 'faktur_price') == Right.yes;
         // An unreleased faktur may be edited by the owner or a
         // cashier with 'bulk_orders'; once released, only the owner may edit.
-        if (row['released_at'] != null) await _requireOwner(txn, userId);
+        if (row['released_at'] != null) {
+          await requireAction(txn, userId, 'faktur_edit_released');
+        }
         final customerId = row['customer_id'] as String;
         final saved = await _hydrate(txn, row);
         final takes = saved.takes;
@@ -620,8 +623,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
             );
           }
           if (stored.cancelledMilliunits > line.cancelledMilliunits &&
-              !(await _isOwner(txn, userId))) {
-            throw Exception('Only the owner can reduce a cancellation.');
+              (actor == null || may(actor, 'faktur_cancel') != Right.yes)) {
+            throw Exception('You may not do this: Cancel a faktur.');
           }
           if (takenQty > 0 && line.deletedAt != null) {
             throw Exception('Cancel the line instead of deleting it.');
@@ -779,17 +782,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
     if (rows.isEmpty) return null;
     return Product.fromMap(Map<String, dynamic>.from(rows.first));
-  }
-
-  Future<bool> _isOwner(DatabaseExecutor txn, String userId) async {
-    final rows = await txn.query(
-      'users',
-      columns: ['role'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    return rows.isNotEmpty && rows.first['role'] == 'OWNER';
   }
 
   Future<String> _insertLine(
@@ -977,7 +969,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     final trimmed = name.trim();
     if (trimmed.isEmpty) throw Exception('Enter a city name.');
     return _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       final dup = await txn.query(
         'faktur_cities',
         columns: ['id'],
@@ -1028,7 +1020,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   @override
   Future<void> deleteCity(String cityId, {required String userId}) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       // A deleted customer keeps its place on the list, but nobody can move it.
       final used = await txn.rawQuery(
         'SELECT 1 FROM bulk_customers bc '
@@ -1058,7 +1050,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       final city = await txn.query(
         'faktur_cities',
         columns: ['id'],
@@ -1087,7 +1079,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       final id = await _liveBulkCustomerId(txn, customerId);
       if (id.isEmpty) throw Exception('Customer not found.');
       await txn.update(
@@ -1117,7 +1109,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       if (customerId == 'walk-in' || customerId == 'giveaway') {
         throw Exception(
           customerId == 'giveaway'
@@ -1200,7 +1192,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_customers');
       final id = await _liveBulkCustomerId(txn, customerId);
       if (id.isEmpty) return;
       if (await _customerHasOpenOrOwingFakturs(txn, customerId)) {
@@ -1340,11 +1332,11 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     String auditAction = '',
   }) async {
     await _db.transaction((txn) async {
-      if (column == 'released_at' && set) {
-        await requireFeature(txn, userId, feature: 'bulk_orders');
-      } else {
-        await _requireOwner(txn, userId);
-      }
+      await requireAction(
+        txn,
+        userId,
+        set ? 'faktur_release' : 'faktur_unrelease',
+      );
       final row = await _orderRow(txn, orderId);
       if (row['archived_at'] != null) throw Exception('This faktur is in history.');
       if (column == 'released_at' && !set && row['released_at'] != null) {
@@ -1394,7 +1386,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     return _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_paid');
       var order = await _hydrate(txn, await _orderRow(txn, orderId));
       if (order.restMovedAt != null || order.isCancelled) throw Exception('This faktur cannot be paid.');
       final amount = cashMinor + bankMinor;
@@ -1416,7 +1408,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   @override
   Future<void> undoPayment(String paymentId, {required String userId}) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_undo_paid');
       final rows = await txn.query('bulk_order_payments',
           where: "id = ? AND kind = 'PAYMENT'", whereArgs: [paymentId]);
       if (rows.isEmpty) throw Exception('This payment was not found.');
@@ -1517,7 +1509,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   @override
   Future<void> archive(String orderId, {required String userId}) async {
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'bulk_orders');
+      await requireAction(txn, userId, 'faktur_archive');
       final order = await _hydrate(txn, await _orderRow(txn, orderId));
       if (order.archivedAt != null) throw Exception('This faktur is in history.');
       if (order.step != BulkOrderStep.finished) throw Exception('Give everything or send it to ቀሪ እቃ first.');
@@ -1534,7 +1526,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   @override
   Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'faktur_rest_moved');
       final row = await _orderRow(txn, orderId);
       if (row['archived_at'] != null) throw Exception('This faktur is in history.');
       final before = await _hydrate(txn, row);
@@ -1609,7 +1601,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         throw Exception('Quantity exceeds what is left to take.');
       }
     } else {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'give_undo');
       final takenQty = BulkOrderMath.taken(line, order.takes);
       if (quantityMilliunits <= 0 || quantityMilliunits > takenQty) {
         throw Exception('Quantity exceeds what was taken.');
@@ -1780,9 +1772,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     await _db.transaction((txn) async {
       await _shifts.keepDrawer(txn, () async {
         if (quantitiesMilliunits == null) {
-          await _requireOwner(txn, userId);
-        } else {
-          await requireFeature(txn, userId, feature: 'bulk_orders', aliases: const ['pickups']);
+          await requireAction(txn, userId, 'faktur_cancel');
         }
         final order = await _hydrate(txn, await _orderRow(txn, orderId));
         final base = await _snapshot(txn, orderId);
@@ -1795,7 +1785,17 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         }
         if (quantitiesMilliunits != null && order.lines.any((l) =>
             (quantitiesMilliunits[l.id] ?? 0) > 0 && !BulkOrderMath.isLeftForPickup(l, order.takes))) {
-          await _requireOwner(txn, userId);
+          await requireAction(txn, userId, 'faktur_cancel');
+        } else if (quantitiesMilliunits != null) {
+          // Goods left for later: the bulk_orders tick still does, unless the
+          // person has their own answer for the refund.
+          final actor = await rightsUser(txn, userId);
+          if (actor != null &&
+              (!actor.can('bulk_orders') ||
+                  actor.permissions.contains('pickup_refund:ask') ||
+                  actor.permissions.contains('pickup_refund:no'))) {
+            await requireAction(txn, userId, 'pickup_refund');
+          }
         }
         final before = BulkOrderMath.reservedByProduct(order);
         final now = DateTime.now();

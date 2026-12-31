@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/users.dart';
 
 import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
@@ -88,7 +89,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     );
 
     return _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'purchase_add');
 
       // Validate every line BEFORE writing anything: positive qty,
       // non-negative price, existing active product. The same product may
@@ -306,9 +307,6 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       throw Exception('A purchase needs at least one line.');
     }
     return _db.transaction((txn) async {
-      // Exactly the permission createPurchase uses (H-c).
-      await requireFeature(txn, userId, feature: 'inventory');
-
       // H-a: stale-edit guard + H-c: a purchase still in the
       // pending-recovery state (never POSTED) cannot be edited.
       final headers = await txn.query(
@@ -433,6 +431,45 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
             ),
           ),
       ];
+
+      Map<String, int> quantityOf(Iterable<(String, int)> rows) {
+        final sum = <String, int>{};
+        for (final (productId, quantity) in rows) {
+          sum[productId] = (sum[productId] ?? 0) + quantity;
+        }
+        return sum;
+      }
+
+      int money(int quantity, int cost) => (quantity * cost + 500) ~/ 1000;
+      await requireActions(
+        txn,
+        userId,
+        rightsOfPurchaseEdit(
+          oldQuantity: quantityOf([
+            for (final r in oldRows) (r.productId, r.qtySmallest),
+          ]),
+          newQuantity: quantityOf([
+            for (final r in newRows) (r.input.productId, r.qtySmallest),
+          ]),
+          oldTotal: oldLineRows.fold(
+            0,
+            (sum, r) =>
+                sum +
+                money(
+                  (r['quantity_milliunits'] as num).toInt(),
+                  (r['unit_cost_minor_units'] as num).toInt(),
+                ),
+          ),
+          newTotal: lines.fold(
+            0,
+            (sum, l) =>
+                sum + money(l.quantityMilliunits, l.unitCostMinorUnits),
+          ),
+          changed:
+              newStoreId != oldStoreId ||
+              (notes != null && notes != (header['notes'] as String? ?? '')),
+        ),
+      );
 
       // Step 1: per product+store deltas in smallest-unit milliunits.
       final deltas = <String, int>{};
@@ -866,7 +903,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   }) async {
     final why = _voidReason(reason);
     await _db.transaction((txn) async {
-      await requireFeature(txn, userId, feature: 'inventory');
+      await requireAction(txn, userId, 'purchase_void', askIsEnough: true);
       final header = await _headerOf(txn, purchaseId);
       _requireNotVoided(header);
       if (header['void_status'] == 'PENDING') {
@@ -927,7 +964,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   }) async {
     final why = _voidReason(reason);
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireAction(txn, userId, 'purchase_void');
       final header = await _headerOf(txn, purchaseId);
       _requireNotVoided(header);
       await _applyVoid(txn, header, reason: why, userId: userId);
@@ -947,8 +984,13 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
       final header = await _waitingRequest(txn, requestId);
+      await requireDecision(
+        txn,
+        userId,
+        'purchase_void',
+        requestedBy: header['void_requested_by'] as String?,
+      );
       await _applyVoid(
         txn,
         header,
@@ -970,7 +1012,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      await _requireOwner(txn, userId);
+      await requireDecision(txn, userId, 'purchase_void');
       final header = await _waitingRequest(txn, requestId);
       final purchaseId = header['id'] as String;
       await txn.update(
@@ -1248,20 +1290,6 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   static void _requireNotVoided(Map<String, Object?> header) {
     if (header['status'] == 'VOIDED') {
       throw Exception('This purchase is already voided.');
-    }
-  }
-
-  static Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
-    final users = await txn.query(
-      'users',
-      columns: ['id'],
-      where:
-          "id = ? AND role = 'OWNER' AND is_active = 1 AND deleted_at IS NULL",
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (users.isEmpty) {
-      throw Exception('Only an active owner can void a purchase.');
     }
   }
 

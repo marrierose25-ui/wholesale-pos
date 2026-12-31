@@ -1,3 +1,5 @@
+import 'feature_gate.dart';
+import 'package:pos_core/users.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -22,6 +24,7 @@ class SqfliteProductRepository implements ProductRepository {
   @override
   Future<void> save(Product product) async {
     await _db.transaction((txn) async {
+      await _requireSave(txn, product, SyncOutbox.signedInUserId);
       await _ensureNameIsUnique(txn, product.name, excludeId: null);
       await ensureProductCategory(txn, product.category);
       await txn.insert('products', product.toMap());
@@ -30,11 +33,49 @@ class SqfliteProductRepository implements ProductRepository {
     });
   }
 
+  static Future<void> _requireSave(
+    DatabaseExecutor txn,
+    Product next,
+    String? userId,
+  ) async {
+    final row = await _row(txn, next.id);
+    final old = row == null ? null : Product.fromMap(row);
+    String prices(Product p) => [
+      p.sellingPriceMinorUnits,
+      p.discountPriceMinorUnits,
+      p.boughtPriceMinorUnits,
+      p.workersPriceMinorUnits,
+      for (final u in p.packUnits) u.priceMinorUnits,
+    ].join(',');
+    String names(Product p) => [
+      p.name,
+      p.code,
+      p.category,
+      p.unit,
+      for (final u in p.packUnits) '${u.unit} ${u.factorMilliunits}',
+    ].join('|');
+    await requireActions(
+      txn,
+      userId,
+      rightsOfProductSave(
+        isNew: old == null,
+        priced: old != null && prices(old) != prices(next),
+        named: old != null && names(old) != names(next),
+        activeChanged: old != null && old.isActive != next.isActive,
+      ),
+    );
+  }
+
   /// Updates name, default price and active flag. Used by the Saved Names
   /// screen for rename, price edits and deactivate/reactivate.
   @override
   Future<void> update(Product product, {String? actorUserId}) async {
     await _db.transaction((txn) async {
+      await _requireSave(
+        txn,
+        product,
+        actorUserId ?? SyncOutbox.signedInUserId,
+      );
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
       await ensureProductCategory(txn, product.category);
       final before = await _row(txn, product.id);
@@ -296,6 +337,7 @@ class SqfliteProductRepository implements ProductRepository {
 
   Future<void> _setActive(String id, bool active) =>
       _db.transaction((txn) async {
+        await requireAction(txn, SyncOutbox.signedInUserId, 'item_delete');
         final before = await _row(txn, id);
         await txn.update(
           'products',

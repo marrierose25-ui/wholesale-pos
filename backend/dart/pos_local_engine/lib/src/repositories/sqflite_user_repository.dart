@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart' as cryptography;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'feature_gate.dart';
 import '../sync/sync_outbox.dart';
 import '../util/isolate_runner.dart'
     if (dart.library.io) '../util/isolate_runner_native.dart';
@@ -566,6 +567,13 @@ class SqfliteUserRepository implements UserRepository {
     return null;
   }
 
+  /// Accounts are the owner's. Nobody signed in: the first owner of a new
+  /// device, and tests that predate the check.
+  Future<void> _requireSignedInOwner() async {
+    final actor = SyncOutbox.signedInUserId;
+    if (actor != null) await requireOwner(_db, actor);
+  }
+
   @override
   Future<void> createUser(
     String username,
@@ -573,6 +581,7 @@ class SqfliteUserRepository implements UserRepository {
     String role, {
     List<String> permissions = const [],
   }) async {
+    await _requireSignedInOwner();
     final name = _requirePhone(username);
     if (!UserRepository.roles.contains(role)) {
       throw Exception('Invalid role.');
@@ -805,6 +814,7 @@ class SqfliteUserRepository implements UserRepository {
     String userId,
     List<String> permissions,
   ) async {
+    await _requireSignedInOwner();
     final rows = await _db.query(
       'users',
       columns: ['username', 'role'],

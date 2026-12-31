@@ -1,3 +1,4 @@
+import 'feature_gate.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'dart:convert';
@@ -126,6 +127,7 @@ class SqfliteInventoryRepository
 
   @override
   Future<void> createStore(String name) async {
+    await requireAction(_db, SyncOutbox.signedInUserId, 'store_edit');
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
       throw Exception('A store name is required.');
@@ -146,6 +148,7 @@ class SqfliteInventoryRepository
 
   @override
   Future<void> renameStore(String id, String name) async {
+    await requireAction(_db, SyncOutbox.signedInUserId, 'store_edit');
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
       throw Exception('A store name is required.');
@@ -203,18 +206,7 @@ class SqfliteInventoryRepository
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      final actor = await txn.query(
-        'users',
-        columns: const ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (actor.isEmpty ||
-          actor.single['role'] != 'OWNER' ||
-          actor.single['is_active'] != 1) {
-        throw Exception('Only an active owner can classify a POS store.');
-      }
+      await requireAction(txn, userId, 'store_switches');
       final rows = await txn.query(
         'stores',
         columns: ['id'],
@@ -241,18 +233,7 @@ class SqfliteInventoryRepository
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      final actor = await txn.query(
-        'users',
-        columns: const ['role', 'is_active'],
-        where: 'id = ?',
-        whereArgs: [userId],
-        limit: 1,
-      );
-      if (actor.isEmpty ||
-          actor.single['role'] != 'OWNER' ||
-          actor.single['is_active'] != 1) {
-        throw Exception('Only an active owner can classify a POS store.');
-      }
+      await requireAction(txn, userId, 'store_switches');
       final rows = await txn.query(
         'stores',
         columns: ['id'],
@@ -293,6 +274,7 @@ class SqfliteInventoryRepository
 
   @override
   Future<void> deleteStore(String id) async {
+    await requireAction(_db, SyncOutbox.signedInUserId, 'store_edit');
     await _db.transaction((txn) async {
       final rows = await txn.query(
         'stores',
@@ -702,6 +684,7 @@ class SqfliteInventoryRepository
     required int onHandMilliunits,
     required int reorderMilliunits,
   }) async {
+    await requireAction(_db, SyncOutbox.signedInUserId, 'item_add');
     final name = product.name.trim();
     if (name.isEmpty) throw Exception('A product name is required.');
     if (product.unit.trim().isEmpty) {
@@ -847,6 +830,7 @@ class SqfliteInventoryRepository
     required Product product,
     required List<MultiStoreStock> storeStocks,
   }) async {
+    await requireAction(_db, SyncOutbox.signedInUserId, 'item_add');
     final name = product.name.trim();
     if (name.isEmpty) throw Exception('A product name is required.');
     if (product.unit.trim().isEmpty) {

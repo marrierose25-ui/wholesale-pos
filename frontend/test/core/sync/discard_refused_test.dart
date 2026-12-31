@@ -401,7 +401,7 @@ void main() {
     final entry = await refuse(SyncEntities.sale);
     await expectLater(
       discard(entry.id, userId: 'cashier'),
-      throwsA(predicate((e) => '$e'.contains('Only the owner'))),
+      throwsA(predicate((e) => '$e'.contains('You may not do this: Throw away a refused sale.'))),
     );
     expect(await db.query('sales'), hasLength(1));
   });

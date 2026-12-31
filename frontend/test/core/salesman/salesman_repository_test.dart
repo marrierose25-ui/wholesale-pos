@@ -265,7 +265,7 @@ void main() {
       ..sort((a, b) => b.method.compareTo(a.method));
     await expectLater(
       repo.approvePayment(cash, userId: 'seller'),
-      says('Only the owner'),
+      says('You may not do this: Say yes or no to requests.'),
     );
     await repo.approvePayment(cash, userId: 'owner');
     await repo.rejectPayment(bank, userId: 'owner');
@@ -323,7 +323,7 @@ void main() {
         userId: 'seller',
       ),
     ]) {
-      await expectLater(refused(), says('Only the owner'));
+      await expectLater(refused(), says('You may not do this'));
     }
     await repo.release(sale, userId: 'owner');
     await expectLater(repo.give(sale, userId: 'seller'), says('access'));
@@ -364,7 +364,7 @@ void main() {
     await pay(sale, cash: 600);
     await expectLater(
       repo.undoGive(sale, userId: 'store'),
-      says('Only the owner'),
+      says('You may not do this'),
     );
     await repo.undoGive(sale, userId: 'owner');
     var s = (await book()).sale(sale);
@@ -444,7 +444,7 @@ void main() {
     );
     await expectLater(
       repo.undoPayment(s.payments.single, userId: 'seller'),
-      says('Only the owner'),
+      says('You may not do this'),
     );
 
     // Paid 1,000, return 3: 300 back, nothing owed, 3 units back.
@@ -535,7 +535,7 @@ void main() {
         reason: 'x',
         userId: 'seller',
       ),
-      says('Only the owner'),
+      says('You may not do this'),
     );
     // Money back needs the way chosen.
     final given6 = await given();

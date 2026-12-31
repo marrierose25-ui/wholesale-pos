@@ -269,7 +269,7 @@ void main() {
       expect(rec.body!['action'], 'create_user');
       expect(rec.body!['username'], '0912345678');
       expect(rec.body!['role'], 'CASHIER');
-      expect(rec.body!['permissions'], ['pos', 'history']);
+      expect(rec.body!['permissions'], ['pos', 'history', 'rights:2']);
     });
 
     test('setUserPermissions sends the set_user_permissions action', () async {
@@ -278,7 +278,7 @@ void main() {
       await repo.setUserPermissions('u9', ['pos', 'reports']);
       expect(rec.body!['action'], 'set_user_permissions');
       expect(rec.body!['target_user_id'], 'u9');
-      expect(rec.body!['permissions'], ['pos', 'reports']);
+      expect(rec.body!['permissions'], ['pos', 'reports', 'rights:2']);
     });
 
     test('setUserPhone posts the canonical phone to set_user_phone', () async {
