@@ -158,6 +158,8 @@ void main() {
     b.grants.currentUserId = 'seller-1';
 
     // The owner takes two rights away; the phone does not know yet.
+    // The signed-in person is one value for the whole app.
+    SyncOutbox.signedInUserId = 'owner-1';
     final users = SqfliteUserRepository(a.db);
     final seller = (await a.db.query('users', where: "id = 'seller-1'")).single;
     await users.setUserPermissions('seller-1', [
@@ -168,6 +170,7 @@ void main() {
     ]);
     await a.sync();
 
+    SyncOutbox.signedInUserId = 'seller-1';
     // It sells 2 below the price, then makes that sale smaller.
     final store =
         (await b.db.query('stores', where: "name = 'Main'")).single['id']
@@ -253,6 +256,7 @@ void main() {
       final row = (await device.db.query('sales', where: "id = 'cheap'")).single;
       expect(row['total_minor_units'], 80000);
     }
+    SyncOutbox.signedInUserId = null;
   },
       skip: info == null ? 'needs two_devices/run.sh' : false,
       timeout: const Timeout(Duration(minutes: 2)));
