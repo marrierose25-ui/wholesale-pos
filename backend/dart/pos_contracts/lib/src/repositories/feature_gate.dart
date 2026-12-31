@@ -8,6 +8,8 @@
 // `frontend/lib/core/auth/features.dart` (features_test.dart checks it): a key
 // missing here is silently dropped when the owner saves a worker's rights.
 
+import 'package:pos_core/users.dart';
+
 /// All grantable feature keys, in the order the navigation renders them.
 ///
 /// Settings is deliberately absent: it is always visible so every account can
@@ -49,15 +51,24 @@ bool isValidFeatureKey(String key) => kFeatureOrder.contains(key);
 /// owner-only today, so every real key is grantable.
 bool isGrantableFeatureKey(String key) => isValidFeatureKey(key);
 
-/// Keeps only grantable keys, drops duplicates, and preserves registry
-/// ordering so a stored list reads consistently everywhere.
+/// Keeps the grantable ticks in registry order, then one valid `key:value` per
+/// action in table order, then `rights:2`. Unknown ticks are dropped; an
+/// unknown or unallowed `key:value` is refused.
 List<String> normalizeFeatureKeys(Iterable<String> keys) {
-  final seen = <String>{};
+  final ticks = <String>{};
+  final entries = <String, String>{};
   for (final key in keys) {
-    if (isGrantableFeatureKey(key)) seen.add(key);
+    if (key.contains(':')) {
+      if (!isValidRightEntry(key)) throw Exception('Unknown right: $key.');
+      entries.putIfAbsent(key.split(':').first, () => key);
+    } else if (isGrantableFeatureKey(key)) {
+      ticks.add(key);
+    }
   }
   return [
     for (final key in kFeatureOrder)
-      if (seen.contains(key)) key,
+      if (ticks.contains(key)) key,
+    for (final rule in kRightRules) ?entries[rule.key],
+    ?entries['rights'],
   ];
 }

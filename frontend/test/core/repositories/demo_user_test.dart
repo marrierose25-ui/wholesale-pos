@@ -181,7 +181,7 @@ void main() {
 
     final updated = await repository.getById(demo.id);
     expect(updated, isNotNull);
-    expect(updated!.permissions, const ['pos']);
+    expect(updated!.permissions, const ['pos', 'rights:2']);
     expect(updated.can('pos'), isTrue);
     expect(updated.can('reports'), isFalse);
     // Editing permissions never clears the protected flag.

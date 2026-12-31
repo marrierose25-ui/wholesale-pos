@@ -315,7 +315,7 @@ void main() {
 
       final users = await repository.getAllUsers();
       final staff = users.firstWhere((u) => u.username == '0988888888');
-      expect(staff.permissions, ['pos', 'reports']);
+      expect(staff.permissions, ['pos', 'reports', 'rights:2']);
       expect(staff.can('pos'), isTrue);
       expect(staff.can('reports'), isTrue);
       expect(staff.can('users'), isFalse);
@@ -351,15 +351,15 @@ void main() {
         'reports',
       ]);
       var after = await repository.getById(staff.id);
-      expect(after!.permissions, ['pos', 'register', 'reports']);
+      expect(after!.permissions, ['pos', 'register', 'reports', 'rights:2']);
 
       await repository.setUserPermissions(staff.id, ['pos']);
       after = await repository.getById(staff.id);
-      expect(after!.permissions, ['pos']);
+      expect(after!.permissions, ['pos', 'rights:2']);
 
       await repository.setUserPermissions(staff.id, kFeatureOrder);
       after = await repository.getById(staff.id);
-      expect(after!.permissions, kFeatureOrder);
+      expect(after!.permissions, [...kFeatureOrder, 'rights:2']);
 
       // Owner rows bypass ticks — editing their permissions is rejected.
       await expectLater(
@@ -380,7 +380,7 @@ void main() {
     final staff = (await repository.getAllUsers()).firstWhere(
       (user) => user.username == '0988888888',
     );
-    expect(staff.permissions, ['pos']);
+    expect(staff.permissions, ['pos', 'rights:2']);
   });
 
   test('Accounts are identified by a canonical phone number', () async {

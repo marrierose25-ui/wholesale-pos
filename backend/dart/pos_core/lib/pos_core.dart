@@ -33,6 +33,7 @@ export 'src/modules/sales/domain/entities/sale_pickup.dart';
 export 'src/modules/sales/domain/entities/sale_revision.dart';
 export 'src/modules/sales/domain/entities/void_request.dart';
 export 'src/modules/users/domain/entities/user.dart';
+export 'src/modules/users/domain/rights.dart';
 export 'src/modules/warehouse/domain/entities/picklist.dart';
 export 'src/modules/warehouse/domain/entities/picklist_customer.dart';
 export 'src/modules/warehouse/domain/entities/picklist_item.dart';

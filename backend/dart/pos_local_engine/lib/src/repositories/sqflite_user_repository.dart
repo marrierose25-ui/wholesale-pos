@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:pos_core/users.dart' show kRightsMarker;
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as cryptography;
 import 'package:sqflite/sqflite.dart';
@@ -582,7 +583,7 @@ class SqfliteUserRepository implements UserRepository {
     // validated subset it was given (unknown keys dropped, registry order).
     final perms = role == 'OWNER'
         ? kOwnerPermissions
-        : normalizeFeatureKeys(permissions);
+        : normalizeFeatureKeys([...permissions, kRightsMarker]);
 
     final salt = _generateSalt();
     final hash = await _hashPassword(password, salt);
@@ -815,7 +816,7 @@ class SqfliteUserRepository implements UserRepository {
     if (rows.first['role'] == 'OWNER') {
       throw Exception('Owner accounts bypass feature permissions.');
     }
-    final normalized = normalizeFeatureKeys(permissions);
+    final normalized = normalizeFeatureKeys([...permissions, kRightsMarker]);
     await _db.transaction((txn) async {
       await txn.update(
         'users',
