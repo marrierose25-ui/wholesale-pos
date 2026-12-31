@@ -472,4 +472,28 @@ void main() {
       await db.close();
     }
   });
+
+  test('a version 3 backup without the requests table still restores', () async {
+    final data = buildBackup()..remove('action_requests');
+    data['version'] = 3;
+    final path = await writeBackup(data);
+    final db = await LocalDatabase.openAt(dbPath);
+    try {
+      await seedOwner(db);
+      await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
+      expect(await db.query('action_requests'), isEmpty);
+      // A version 4 backup without it is still refused.
+      data['version'] = 4;
+      await expectLater(
+        DataImporter.importFromJson(
+          db,
+          await writeBackup(data),
+          requestingUserId: 'owner-1',
+        ),
+        throwsA(isA<Exception>()),
+      );
+    } finally {
+      await db.close();
+    }
+  });
 }
