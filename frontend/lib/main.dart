@@ -937,6 +937,7 @@ class _MainLayoutState extends State<MainLayout> {
   /// shown. Show them now instead of when the page is next opened.
   void _onSyncStatusChanged() {
     if ((_syncStatus?.value.applied ?? 0) <= 0) return;
+    _shell.currentState?.reloadUser().ignore();
     _shell.currentState?.refreshCurrent();
   }
 

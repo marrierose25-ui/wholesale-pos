@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -358,6 +359,23 @@ class MainScaffold extends StatefulWidget {
 class MainScaffoldState extends State<MainScaffold> {
   int _selectedIndex = 0;
 
+  /// The signed-in person's row as last pulled; null until a pull changed it.
+  User? _pulled;
+
+  /// Pages and buttons follow a change of rights without signing out.
+  Future<void> reloadUser() async {
+    final now = await widget.backend.users.getById(widget.currentUser.id);
+    final old = _pulled ?? widget.currentUser;
+    if (!mounted || now == null) return;
+    if (now.role == old.role && listEquals(now.permissions, old.permissions)) {
+      return;
+    }
+    setState(() {
+      _pulled = now;
+      _selectedIndex = 0;
+    });
+  }
+
   /// Feature key at each nav position, rebuilt every frame from the account's
   /// ticks. Lets tab-change / sale-complete handlers resolve the current screen
   /// without hard-coded indexes (the visible set differs per account).
@@ -518,7 +536,7 @@ class MainScaffoldState extends State<MainScaffold> {
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend;
-    final user = widget.currentUser;
+    final user = _pulled ?? widget.currentUser;
 
 
     VoidCallback? openTab(String key) {

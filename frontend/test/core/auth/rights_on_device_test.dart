@@ -2,9 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_core/pos_core.dart';
-import 'package:pos_core/users.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
-import 'package:pos_local_engine/src/repositories/feature_gate.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

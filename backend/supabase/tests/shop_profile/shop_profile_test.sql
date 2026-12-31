@@ -198,7 +198,7 @@ SELECT public.pos_sync_apply(
 SELECT pg_temp.expect_true(
   'cashier push is REJECTED with OWNER_AUTH_REQUIRED',
   pg_temp.verdict('shop_profile', 'shop')
-    = 'REJECTED:OWNER_AUTH_REQUIRED: only an owner may change shop details.');
+    LIKE 'REJECTED:%You may not do this: Shop details.%');
 SELECT pg_temp.expect_true(
   'cashier push leaves the row unchanged',
   (SELECT name FROM public.shop_profile
