@@ -270,7 +270,13 @@ void main() {
     SyncOutbox.signedInUserId = 'owner-1';
     final kept = ((stockBefore as int) - 2000, (cashBefore as int) + 80000);
     expect(await counted(), kept);
-    await _sendAgain(b, 'sale', 'cheap');
+    // Not _sendAgain: the refused edit stays waiting on the phone.
+    await b.db.update(
+      'sync_outbox',
+      {'synced_at': null, 'status': 'pending', 'next_attempt_at': null},
+      where: "entity_type = 'sale' AND entity_id = 'cheap'",
+    );
+    await b.service.syncNow(forcePull: true);
     await a.sync();
     expect(await counted(), kept);
     SyncOutbox.signedInUserId = null;
@@ -423,8 +429,9 @@ void main() {
     );
     final users = SqfliteUserRepository(a.db);
     final start = (await users.getById('seller-1'))!.permissions;
+    // An earlier test left some of these on "no".
     await users.setUserPermissions('seller-1', {
-      ...start,
+      ...start.where((p) => !p.contains(':')),
       'history',
       'pickups',
       'inventory',
