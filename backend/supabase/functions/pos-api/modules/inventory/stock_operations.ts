@@ -135,7 +135,13 @@ export async function postStockAdjustment(db: any, ctx: Ctx, body: any) {
       error: "Product is not stocked in the selected store.",
     }, 409);
   }
-  const opId = crypto.randomUUID();
+  const opId = ctx.operationId ?? crypto.randomUUID();
+  if (ctx.operationId) {
+    const before = await db.from("stock_operations").select("*")
+      .eq("customer_id", ctx.customerId).eq("id", opId).maybeSingle();
+    if (before.error) throw new Error(before.error.message);
+    if (before.data) return json({ ok: true, operation: before.data });
+  }
   const now = nowIso();
   const failed = await post(db, ctx, opId, {
     stock_operation: {

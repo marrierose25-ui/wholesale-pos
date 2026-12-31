@@ -112,6 +112,8 @@ const ENTITY_ALIAS: Record<string, string> = {
   cash_movements: "cash_movement",
   cash_void: "cash_void",
   void_requests: "void_request",
+  action_request: "action_request",
+  action_requests: "action_request",
   sale: "sale",
   sale_edit: "sale_edit",
   sale_revisions: "sale_edit",

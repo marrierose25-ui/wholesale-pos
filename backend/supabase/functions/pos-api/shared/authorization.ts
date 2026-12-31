@@ -35,6 +35,7 @@ const FEATURE_KEYS = new Set([
 /// All a grant-made session may call: the six void decisions, the three reads
 /// that check whether they still apply, and asking for the row once more.
 const VOID_RELEASE_ACTIONS = new Set([
+  "decide_request",
   "void_sale",
   "approve_void",
   "reject_void",

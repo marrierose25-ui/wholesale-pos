@@ -912,6 +912,287 @@ REVOKE ALL ON FUNCTION public.pos_item_price(uuid,text,bigint), public.pos_pack_
 GRANT EXECUTE ON FUNCTION public.pos_item_price(uuid,text,bigint), public.pos_pack_part(text,boolean),
   public.pos_sync_require(uuid,text,text,text,jsonb), public.pos_note_without_right(uuid,text,text,text) TO service_role;
 
+-- Item 5: a request waits until someone says yes.
+CREATE TABLE public.action_requests (
+  id text NOT NULL,
+  customer_id uuid NOT NULL REFERENCES public.customers(id),
+  action text NOT NULL CHECK (action IN ('sale_lower','sale_return','pickup_refund','stock_lower','purchase_lower')),
+  target_type text NOT NULL CHECK (target_type IN ('sale','product','purchase')),
+  target_id text NOT NULL,
+  wanted jsonb NOT NULL,
+  base text NOT NULL,
+  line text NOT NULL,
+  asked_by text NOT NULL,
+  asked_at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING','APPROVING','APPROVED','REJECTED','TAKEN_BACK')),
+  decided_by text,
+  decided_at timestamptz,
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  received_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (customer_id, id)
+);
+CREATE UNIQUE INDEX action_requests_one_open ON public.action_requests
+  (customer_id, action, target_type, target_id) WHERE status IN ('PENDING','APPROVING');
+CREATE INDEX action_requests_pull ON public.action_requests (customer_id, received_at);
+ALTER TABLE public.action_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.action_requests FROM anon, authenticated;
+GRANT ALL ON public.action_requests TO service_role;
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.action_requests
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+
+CREATE FUNCTION public.pos_unit_name(p_customer uuid, p_product text, p_index integer) RETURNS text
+LANGUAGE sql STABLE SET search_path TO '' AS $$
+  SELECT COALESCE(CASE WHEN p_index <= 0 THEN unit
+    ELSE COALESCE(NULLIF(pack_units_json, ''), '[]')::jsonb->(p_index - 1)->>'unit' END, '')
+  FROM public.pos_products WHERE customer_id = p_customer AND id = p_product
+$$;
+
+-- What the thing is now (base), the line people decide on, and whether it can
+-- still be asked about.
+CREATE FUNCTION public.pos_ask_describe(p_customer uuid, p_action text, p_target text, p_wanted jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $$
+DECLARE
+  money constant text := 'FM999,999,999,990.00';
+  s record; p record; v_base text; v_line text; v_parts text; v_less bigint; v_type text;
+BEGIN
+  IF p_action IN ('sale_lower','sale_return','pickup_refund') THEN
+    v_type := 'sale';
+    SELECT * INTO s FROM public.sales WHERE customer_id = p_customer AND id = p_target;
+    IF NOT FOUND OR s.status = 'VOIDED' THEN RAISE EXCEPTION 'This sale is not there any more.'; END IF;
+  END IF;
+  IF p_action IN ('sale_lower','sale_return') THEN
+    v_base := s.edit_count::text;
+    WITH old AS (
+      SELECT x.product_id, x.pos, min(x.product_name_snapshot) AS name, sum(x.billing_quantity_milliunits) AS qty,
+             sum(x.line_total_minor_units) AS total
+      FROM (SELECT si.*, greatest(COALESCE(array_length(f, 1) - array_position(f,
+              COALESCE(NULLIF(si.unit_factor_milliunits, 0), 1000)), 0), 0) AS pos
+            FROM public.sale_items si, LATERAL public.pos_product_unit_factors(p_customer, si.product_id) f
+            WHERE si.customer_id = p_customer AND si.sale_id = p_target) x
+      GROUP BY 1, 2
+    ), new AS (
+      SELECT l->>'product_id' AS product_id, COALESCE((l->>'unit_index')::int, 0) AS pos,
+             sum((l->>'quantity_milliunits')::bigint) AS qty,
+             sum(((l->>'quantity_milliunits')::bigint * (l->>'unit_price_minor_units')::bigint + 500) / 1000) AS total
+      FROM jsonb_array_elements(p_wanted->'lines') l GROUP BY 1, 2
+    )
+    SELECT string_agg(CASE WHEN p_action = 'sale_return'
+             THEN format('return %s %s of %s', trim_scale((o.qty - COALESCE(n.qty, 0)) / 1000.0),
+                    public.pos_unit_name(p_customer, o.product_id, o.pos), o.name)
+             ELSE format('%s to %s %s of %s', trim_scale(o.qty / 1000.0), trim_scale(COALESCE(n.qty, 0) / 1000.0),
+                    public.pos_unit_name(p_customer, o.product_id, o.pos), o.name) END, ', ' ORDER BY o.name)
+             FILTER (WHERE COALESCE(n.qty, 0) < o.qty),
+           sum(o.total - COALESCE(n.total, 0))
+    INTO v_parts, v_less FROM old o LEFT JOIN new n USING (product_id, pos);
+    IF v_parts IS NULL THEN RAISE EXCEPTION 'This takes nothing off the sale.'; END IF;
+    v_line := format('Sale %s: %s, %s Br %s', s.receipt_number, v_parts, to_char(v_less / 100.0, money),
+      CASE WHEN p_action = 'sale_lower' THEN 'less' ELSE 'back' || CASE p_wanted->'refund'->>'method'
+        WHEN 'CASH' THEN ' in cash' WHEN 'BANK' THEN ' by bank' WHEN 'LOAN' THEN ' off the loan' ELSE '' END END);
+  ELSIF p_action = 'pickup_refund' THEN
+    SELECT jsonb_object_agg(si.id, si.billing_quantity_milliunits - COALESCE((SELECT sum(sp.quantity_milliunits)
+             FROM public.sale_pickups sp WHERE sp.customer_id = p_customer AND sp.sale_item_id = si.id), 0)
+             ORDER BY si.id)::text
+    INTO v_base FROM public.sale_items si WHERE si.customer_id = p_customer AND si.sale_id = p_target;
+    SELECT string_agg(format('%s %s of %s', trim_scale((l->>'quantity_milliunits')::bigint / 1000.0),
+             public.pos_unit_name(p_customer, x.product_id, x.pos), x.product_name_snapshot), ', '),
+           sum(x.line_total_minor_units * (l->>'quantity_milliunits')::bigint / NULLIF(x.billing_quantity_milliunits, 0))
+    INTO v_parts, v_less
+    FROM jsonb_array_elements(p_wanted->'lines') l
+    JOIN (SELECT si.*, greatest(COALESCE(array_length(f, 1) - array_position(f,
+              COALESCE(NULLIF(si.unit_factor_milliunits, 0), 1000)), 0), 0) AS pos
+          FROM public.sale_items si, LATERAL public.pos_product_unit_factors(p_customer, si.product_id) f
+          WHERE si.customer_id = p_customer AND si.sale_id = p_target) x ON x.id = l->>'sale_item_id';
+    IF v_parts IS NULL THEN RAISE EXCEPTION 'Nothing of this waits.'; END IF;
+    v_line := format('Sale %s: refund %s that wait, %s Br', s.receipt_number, v_parts, to_char(v_less / 100.0, money));
+  ELSIF p_action = 'stock_lower' THEN
+    v_type := 'product';
+    IF COALESCE((p_wanted->>'delta_milliunits')::bigint, 0) >= 0 THEN
+      RAISE EXCEPTION 'This does not lower the stock.';
+    END IF;
+    SELECT pr.name, pr.unit, pr.pack_units_json, st.name AS store, si.on_hand_milliunits AS on_hand INTO p
+    FROM public.pos_products pr
+    JOIN public.store_inventory si ON si.customer_id = p_customer AND si.product_id = pr.id
+      AND si.store_id = p_wanted->>'store_id' AND si.deleted_at IS NULL
+    JOIN public.stores st ON st.customer_id = p_customer AND st.id = si.store_id
+    WHERE pr.customer_id = p_customer AND pr.id = p_target AND p_wanted->>'product_id' = p_target;
+    IF NOT FOUND THEN RAISE EXCEPTION 'This item is not in that store.'; END IF;
+    v_base := COALESCE(p.pack_units_json, '');
+    -- Stock is counted in the smallest unit; say it in that unit.
+    v_parts := COALESCE(NULLIF((COALESCE(NULLIF(p.pack_units_json, ''), '[]')::jsonb->-1)->>'unit', ''), p.unit);
+    v_line := format('%s: %s %s of %s less, %s to %s.%s', p.store,
+      trim_scale(-(p_wanted->>'delta_milliunits')::bigint / 1000.0), v_parts, p.name,
+      trim_scale(p.on_hand / 1000.0),
+      trim_scale((p.on_hand + (p_wanted->>'delta_milliunits')::bigint) / 1000.0),
+      COALESCE(' Reason: ' || NULLIF(left(btrim(p_wanted->>'reason'), 200), ''), ''));
+  ELSIF p_action = 'purchase_lower' THEN
+    v_type := 'purchase';
+    SELECT * INTO p FROM public.direct_purchases WHERE customer_id = p_customer AND id = p_target;
+    IF NOT FOUND OR p.status = 'VOIDED' OR p_wanted->>'purchase_id' IS DISTINCT FROM p_target THEN
+      RAISE EXCEPTION 'This purchase is not there any more.';
+    END IF;
+    v_base := p.edit_count::text;
+    WITH old AS (
+      SELECT product_id, unit, min(product_name) AS name, sum(quantity_milliunits) AS qty
+      FROM public.direct_purchase_lines WHERE customer_id = p_customer AND purchase_id = p_target GROUP BY 1, 2
+    ), new AS (
+      SELECT l->>'product_id' AS product_id, l->>'unit' AS unit, sum((l->>'quantity_milliunits')::bigint) AS qty
+      FROM jsonb_array_elements(p_wanted->'lines') l GROUP BY 1, 2
+    )
+    SELECT string_agg(format('%s to %s %s of %s', trim_scale(o.qty / 1000.0),
+             trim_scale(COALESCE(n.qty, 0) / 1000.0), o.unit, o.name), ', ' ORDER BY o.name)
+    INTO v_parts FROM old o LEFT JOIN new n USING (product_id, unit) WHERE COALESCE(n.qty, 0) < o.qty;
+    IF v_parts IS NULL THEN RAISE EXCEPTION 'This takes nothing off the purchase.'; END IF;
+    v_line := format('Purchase of %s: %s', to_char(p.purchased_at AT TIME ZONE 'Africa/Addis_Ababa', 'FMDD Mon'), v_parts);
+  ELSE
+    RAISE EXCEPTION 'This cannot be asked for.';
+  END IF;
+  RETURN jsonb_build_object('type', v_type, 'base', v_base, 'line', v_line);
+END $$;
+
+CREATE FUNCTION public.pos_ask_note(p_customer uuid, p_actor text, p_id text, p_event text) RETURNS void
+LANGUAGE plpgsql SET search_path TO '' AS $$
+DECLARE r record;
+BEGIN
+  SELECT a.line, u.username INTO r FROM public.action_requests a
+  LEFT JOIN public.pos_users u ON u.customer_id = a.customer_id AND u.id = a.asked_by
+  WHERE a.customer_id = p_customer AND a.id = p_id;
+  PERFORM public.pos_audit_write(p_customer, p_actor, p_event, format('%s (asked by %s)', r.line, r.username));
+END $$;
+
+CREATE FUNCTION public.pos_ask_add(p_customer uuid, p_actor text, p_row jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE d jsonb; v_id text := p_row->>'id'; v_action text := p_row->>'action';
+BEGIN
+  IF COALESCE(v_id, '') = '' OR public.pos_may(p_customer, p_actor, v_action) NOT IN ('ask','yes') THEN
+    RAISE EXCEPTION 'You may not ask for this.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.action_requests WHERE customer_id = p_customer AND id = v_id) THEN
+    RETURN;
+  END IF;
+  d := public.pos_ask_describe(p_customer, v_action, p_row->>'target_id', p_row->'wanted');
+  BEGIN
+    INSERT INTO public.action_requests (id, customer_id, action, target_type, target_id, wanted, base, line, asked_by, asked_at)
+    VALUES (v_id, p_customer, v_action, d->>'type', p_row->>'target_id', p_row->'wanted', d->>'base', d->>'line',
+      p_actor, COALESCE(public.pos_clamp_business_time(p_row->>'asked_at'), now()));
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'There is a request for this already. Wait for the answer or take it back.';
+  END;
+  PERFORM public.pos_ask_note(p_customer, p_actor, v_id, 'REQUEST_MADE');
+END $$;
+
+CREATE FUNCTION public.pos_ask_take(p_customer uuid, p_actor text, p_id text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE r public.action_requests; d jsonb;
+BEGIN
+  SELECT * INTO r FROM public.action_requests WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Request not found.'; END IF;
+  IF public.pos_may(p_customer, p_actor, 'approve_requests') <> 'yes'
+     OR public.pos_may(p_customer, p_actor, r.action) <> 'yes' THEN
+    RAISE EXCEPTION 'You may not answer this request.';
+  END IF;
+  IF r.asked_by = p_actor AND NOT EXISTS (SELECT 1 FROM public.pos_users
+       WHERE customer_id = p_customer AND id = p_actor AND role = 'OWNER') THEN
+    RAISE EXCEPTION 'Someone else has to say yes to your own request.';
+  END IF;
+  IF NOT (r.status = 'PENDING' OR (r.status = 'APPROVING' AND r.updated_at < now() - interval '3 minutes')) THEN
+    RAISE EXCEPTION 'This request was answered already.';
+  END IF;
+  d := public.pos_ask_describe(p_customer, r.action, r.target_id, r.wanted);
+  IF d->>'base' IS DISTINCT FROM r.base THEN
+    RAISE EXCEPTION 'This changed after the request. Ask for a new one.';
+  END IF;
+  UPDATE public.action_requests SET status = 'APPROVING', updated_at = now()
+  WHERE customer_id = p_customer AND id = p_id;
+  RETURN jsonb_build_object('action', r.action, 'wanted', r.wanted, 'asked_by', r.asked_by);
+END $$;
+
+CREATE FUNCTION public.pos_ask_finish(p_customer uuid, p_actor text, p_id text, p_ok boolean, p_note text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+BEGIN
+  UPDATE public.action_requests SET
+    status = CASE WHEN p_ok THEN 'APPROVED' ELSE 'PENDING' END,
+    decided_by = CASE WHEN p_ok THEN p_actor END, decided_at = CASE WHEN p_ok THEN now() END,
+    note = CASE WHEN p_ok THEN note ELSE left(p_note, 500) END, updated_at = now()
+  WHERE customer_id = p_customer AND id = p_id AND status IN ('PENDING','APPROVING');
+  IF FOUND AND p_ok THEN PERFORM public.pos_ask_note(p_customer, p_actor, p_id, 'REQUEST_APPROVED'); END IF;
+END $$;
+
+CREATE FUNCTION public.pos_ask_refuse(p_customer uuid, p_actor text, p_id text, p_note text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE r public.action_requests;
+BEGIN
+  SELECT * INTO r FROM public.action_requests WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Request not found.'; END IF;
+  IF public.pos_may(p_customer, p_actor, 'approve_requests') <> 'yes'
+     OR public.pos_may(p_customer, p_actor, r.action) <> 'yes' THEN
+    RAISE EXCEPTION 'You may not answer this request.';
+  END IF;
+  IF r.status <> 'PENDING' THEN RAISE EXCEPTION 'This request was answered already.'; END IF;
+  UPDATE public.action_requests SET status = 'REJECTED', decided_by = p_actor, decided_at = now(),
+    note = left(btrim(p_note), 500), updated_at = now() WHERE customer_id = p_customer AND id = p_id;
+  PERFORM public.pos_ask_note(p_customer, p_actor, p_id, 'REQUEST_REFUSED');
+END $$;
+
+CREATE FUNCTION public.pos_ask_take_back(p_customer uuid, p_actor text, p_id text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+BEGIN
+  UPDATE public.action_requests SET status = 'TAKEN_BACK', updated_at = now()
+  WHERE customer_id = p_customer AND id = p_id AND asked_by = p_actor AND status = 'PENDING';
+  IF FOUND THEN PERFORM public.pos_ask_note(p_customer, p_actor, p_id, 'REQUEST_TAKEN_BACK'); END IF;
+END $$;
+
+-- What a phone or PC sends. A request the server can not take is kept as
+-- refused, with the reason, so that the asker's device hears of it.
+CREATE FUNCTION public.pos_ask_sync(p_customer uuid, p_actor text, p_row jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path TO '' AS $$
+DECLARE v_why text;
+BEGIN
+  BEGIN
+    PERFORM public.pos_ask_add(p_customer, p_actor, p_row);
+  EXCEPTION WHEN raise_exception THEN
+    v_why := SQLERRM;
+    INSERT INTO public.action_requests (id, customer_id, action, target_type, target_id, wanted, base, line,
+      asked_by, asked_at, status, decided_at, note)
+    VALUES (p_row->>'id', p_customer, p_row->>'action', p_row->>'target_type', p_row->>'target_id', p_row->'wanted',
+      '', COALESCE(left(p_row->>'line', 500), ''), p_actor,
+      COALESCE(public.pos_clamp_business_time(p_row->>'asked_at'), now()), 'REJECTED', now(), v_why)
+    ON CONFLICT DO NOTHING;
+  END;
+  IF p_row->>'status' = 'TAKEN_BACK' THEN
+    PERFORM public.pos_ask_take_back(p_customer, p_actor, p_row->>'id');
+  END IF;
+END $$;
+
+DO $do$
+DECLARE
+  f constant text := 'public.pos_sync_apply_inventory_base(uuid,integer,text)';
+  n text;
+BEGIN
+  PERFORM public.pos_patch_function('public.pos_request_claim(uuid,text,text)',
+    $old$(created_at < now() - interval '1 day'$old$,
+    $new$((created_at < now() - interval '1 day' AND request_key NOT LIKE 'ask:%')$new$);
+  PERFORM public.pos_patch_function(f, $old$WHEN 'workers_pay_entry'   THEN 11$old$,
+    $new$WHEN 'workers_pay_entry'   THEN 11
+        WHEN 'action_request'      THEN 11$new$);
+  PERFORM public.pos_patch_function(f, $old$ELSIF rec.entity_type = 'void_request' THEN$old$,
+    $new$ELSIF rec.entity_type = 'action_request' THEN
+        PERFORM public.pos_ask_sync(p_customer, v_actor_id, rec.payload->'action_request');
+
+      ELSIF rec.entity_type = 'void_request' THEN$new$);
+  PERFORM public.pos_patch_function(f, $old$'sale', 'sale_edit', 'shift', 'cash_movement', 'void_request') THEN$old$,
+    $new$'sale', 'sale_edit', 'shift', 'cash_movement', 'void_request', 'action_request') THEN$new$);
+  FOREACH n IN ARRAY ARRAY['pos_unit_name(uuid,text,integer)','pos_ask_describe(uuid,text,text,jsonb)',
+    'pos_ask_note(uuid,text,text,text)','pos_ask_add(uuid,text,jsonb)','pos_ask_take(uuid,text,text)',
+    'pos_ask_finish(uuid,text,text,boolean,text)','pos_ask_refuse(uuid,text,text,text)',
+    'pos_ask_take_back(uuid,text,text)','pos_ask_sync(uuid,text,jsonb)'] LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon, authenticated', n);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO service_role', n);
+  END LOOP;
+END $do$;
+
 DROP FUNCTION public.pos_patch_function(text,text,text);
 
 REVOKE ALL ON FUNCTION public.pos_right_rules() FROM PUBLIC, anon, authenticated;

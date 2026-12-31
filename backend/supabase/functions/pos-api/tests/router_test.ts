@@ -1151,6 +1151,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_salesman_sale",
   "undo_salesman_payment",
   "return_salesman_sale",
+  "ask_request",
+  "take_back_request",
+  "list_requests",
 ];
 
 Deno.test(
@@ -1158,7 +1161,13 @@ Deno.test(
   () => {
     // Password change is intentionally the sole self-service exception: any
     // authenticated active user may change their own credentials.
-    const selfService = new Set(["change_password"]);
+    // The requests are gated by their SQL: whose, and which right.
+    const selfService = new Set([
+      "change_password",
+      "ask_request",
+      "take_back_request",
+      "list_requests",
+    ]);
     const unclassified = Object.keys(ACTIONS).filter((action) =>
       !OWNER_ONLY.has(action) &&
       !Object.hasOwn(ACTION_FEATURES, action) &&
@@ -1432,4 +1441,54 @@ Deno.test("a press sent again after a lost answer runs once", async () => {
   assertEquals(runs, 1);
   answer = { busy: true };
   assertEquals((await press()).status, 425);
+});
+
+// A yes runs the normal action once; the second approver gets the same answer.
+Deno.test("decide_request carries a request out once", async () => {
+  let answer: unknown = null;
+  let claimed = false;
+  const seen: string[] = [];
+  const ok = (data: unknown) => () => data;
+  const db = createMockDb({
+    ...baseSeed(),
+    action_requests: [{ id: "r1", customer_id: CID, asked_by: "d" }],
+  }, {
+    pos_request_claim: () => {
+      const data = claimed ? answer : null;
+      claimed = true;
+      return data;
+    },
+    pos_request_done: (p: Row) => {
+      answer = p.p_answer;
+      return null;
+    },
+    pos_ask_take: ok({
+      action: "pickup_refund",
+      wanted: {
+        sale_id: "s1",
+        refund_method: "CASH",
+        lines: [{ sale_item_id: "i1", quantity_milliunits: 1000 }],
+      },
+    }),
+    pos_ask_finish: (p: Row) => {
+      seen.push(`finish ${p.p_ok}`);
+      return null;
+    },
+    pos_cancel_pickup_remainder: () => {
+      seen.push("refund");
+      return { refund_minor: 500 };
+    },
+  });
+  const token = await tokenFor(OWNER_ID, CID, "OWNER", 0);
+  for (let i = 0; i < 2; i++) {
+    const r = await call(db, "decide_request", { id: "r1", yes: true }, {
+      token,
+    });
+    assertEquals(
+      [r.status, r.json?.refund_minor],
+      [200, 500],
+      JSON.stringify(r.json),
+    );
+  }
+  assertEquals(seen, ["refund", "finish true", "finish true"]);
 });

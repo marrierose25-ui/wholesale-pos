@@ -77,6 +77,7 @@ import * as shopProfile from "./modules/settings/shop_profile_actions.ts";
 import * as backup from "./modules/settings/backup.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
+import * as requests from "./modules/requests/request_actions.ts";
 import * as salesman from "./modules/salesman/salesman_actions.ts";
 
 type Handler = (db: any, ctx: Ctx, body: any) => Promise<Response>;
@@ -214,6 +215,11 @@ export const ACTIONS: Record<string, Handler> = {
   register_days: register.registerDays,
   get_workers_pay: register.getWorkersPay,
   pay_workers: register.payWorkers,
+
+  // Requests that wait for a yes. `decide_request` is in handleRequest.
+  ask_request: requests.askRequest,
+  take_back_request: requests.takeBackRequest,
+  list_requests: requests.listRequests,
 
   // Users
   me: users.me,
@@ -432,7 +438,22 @@ export async function handleRequest(
       deviceId: str(body.device_id) || null,
     };
 
-    const handler = ACTIONS[action];
+    const handler = action === "decide_request"
+      ? (db: any, ctx: Ctx, body: any) =>
+        requests.decideRequest(db, ctx, body, async (name, asCtx, wanted) => {
+          // The same page and right checks as a press of this person.
+          const gate = await checkAuthorization(
+            db,
+            { ...session!, voidsOnly: false },
+            name,
+          );
+          if (gate.error) {
+            return json({ ok: false, error: gate.error }, gate.status ?? 403);
+          }
+          return await refusedRight(db, asCtx, name, wanted) ??
+            await ACTIONS[name](db, asCtx, wanted);
+        })
+      : ACTIONS[action];
     if (!handler) {
       return json({ ok: false, error: `Unknown action: ${action}` }, 400);
     }
