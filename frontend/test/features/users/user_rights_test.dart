@@ -1,7 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:wholesale_pos_app/app_shell.dart';
+import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
 import 'package:wholesale_pos_app/features/users/user_rights_view.dart';
+
+import '../../support/rights_people.dart';
 
 User person(String name, List<String> permissions) => User(
   id: name,
@@ -59,6 +70,7 @@ void main() {
     matching: find.text(label),
   );
 
+  final dawitPerson = person('dawit', ['pos', 'customers:yes', 'rights:2']);
   final dawit = person('Dawit', ['pos', 'history', 'sale_return:ask', 'rights:2']);
 
   testWidgets('a line: one change, a dot, save; back again is no change', (
@@ -133,6 +145,180 @@ void main() {
     for (final s in tester.widgetList<Switch>(find.byType(Switch))) {
       expect(s.onChanged, isNull);
     }
+  });
+
+  int picked(WidgetTester tester, String key) => tester
+      .widget<AppSegmented>(
+        find.descendant(
+          of: find.byKey(ValueKey('line_$key')),
+          matching: find.byType(AppSegmented),
+        ),
+      )
+      .selectedIndex;
+
+  testWidgets('opened again after saving: Yes, and no dot', (tester) async {
+    saved = [];
+    await open(tester, dawit);
+    await press(tester, find.byKey(const ValueKey('open_history')));
+    final ask = picked(tester, 'sale_return');
+    await press(tester, choice('sale_return', 'Yes'));
+    await press(tester, find.text('Save'));
+
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, person('Dawit', saved));
+    await press(tester, find.byKey(const ValueKey('open_history')));
+    expect(picked(tester, 'sale_return'), isNot(ask));
+    expect(may(person('Dawit', saved), 'sale_return'), Right.yes);
+    expect(find.byKey(const ValueKey('dot_sale_return')), findsNothing);
+    expect(find.text('Save'), findsNothing);
+  });
+
+  Future<Database> shop(WidgetTester tester, List<User> people) async {
+    final db = (await tester.runAsync(() async {
+      final db = await LocalDatabase.openInMemory();
+      final now = DateTime.now().toIso8601String();
+      for (final u in [
+        User(
+          id: 'owner',
+          username: 'owner',
+          passwordHash: '',
+          salt: '',
+          role: 'OWNER',
+          permissions: const [],
+        ),
+        ...people,
+      ]) {
+        await db.insert('users', {
+          'id': u.id,
+          'username': u.username,
+          'password_hash': 'x',
+          'salt': 'y',
+          'role': u.role,
+          'permissions': jsonEncode(u.permissions),
+          'is_active': 1,
+          'created_at': now,
+        });
+      }
+      return db;
+    }))!;
+    addTearDown(db.close);
+    return db;
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 12; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  for (final width in [400.0, 1400.0]) {
+    testWidgets('Customers off takes Customers out of the menu, at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final db = await shop(tester, [dawitPerson]);
+      final backend = NativeBackend(
+        db: db,
+        deviceId: 'device-1',
+        users: SqfliteUserRepository(db),
+      );
+
+      for (final (rights, shown) in [
+        ('customers:yes', true),
+        ('customers:no', false),
+      ]) {
+        SyncOutbox.signedInUserId = 'dawit';
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MainScaffold(
+              backend: backend,
+              currentUser: person('dawit', ['pos', rights, 'rights:2']),
+              onLogout: () {},
+              isDarkMode: false,
+              onToggleTheme: () {},
+            ),
+          ),
+        );
+        await settle(tester);
+        if (width < 900) {
+          final more = find.text('More');
+          if (more.evaluate().isNotEmpty) {
+            await tester.tap(more.first);
+            await settle(tester);
+          }
+        }
+        expect(
+          find.text('Customers'),
+          shown ? findsWidgets : findsNothing,
+          reason: rights,
+        );
+      }
+      SyncOutbox.signedInUserId = null;
+    });
+  }
+
+  testWidgets('Sami sees the Users page and can press nothing', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = await shop(tester, [sami, abel]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: UserManagementScreen(
+          userRepository: SqfliteUserRepository(db),
+          currentUser: sami,
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('user_card_abel')));
+    await settle(tester);
+    expect(find.text('What Abel can do'), findsOneWidget);
+    for (final s in tester.widgetList<Switch>(find.byType(Switch))) {
+      expect(s.onChanged, isNull);
+    }
+    for (final menu in tester.widgetList<MoreMenu>(find.byType(MoreMenu))) {
+      expect(menu.items, isEmpty);
+    }
+    expect(find.text('Add user'), findsNothing);
+    expect(find.text('Save'), findsNothing);
+    // No word for a kind of person, in the list or on the page.
+    for (final kind in [
+      'Cashier',
+      'CASHIER',
+      'Manager',
+      'Co-owner',
+      'Store keeper',
+    ]) {
+      expect(find.textContaining(kind), findsNothing, reason: kind);
+    }
+  });
+
+  testWidgets('Add user asks for no list of ticks', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = await shop(tester, []);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: UserManagementScreen(
+          userRepository: SqfliteUserRepository(db),
+          currentUser: User(id: 'owner', username: 'owner', passwordHash: '', salt: '', role: 'OWNER'),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Add user'));
+    await settle(tester);
+    expect(find.text('Phone number'), findsWidgets);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(Switch), findsNothing);
   });
 
   for (final width in [400.0, 1400.0]) {
