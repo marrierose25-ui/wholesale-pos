@@ -316,7 +316,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('Add user'));
     await settle(tester);
-    expect(find.text('Phone number'), findsWidgets);
+    expect(find.text('Phone Number'), findsOneWidget);
     expect(find.byType(Checkbox), findsNothing);
     expect(find.byType(Switch), findsNothing);
   });
