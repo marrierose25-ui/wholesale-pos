@@ -50,7 +50,7 @@ class SqfliteCreditRepository implements CreditRepository {
     }
     final phone = isBerari ? null : _blankToNull(customer.phone);
     // Only [deleteCustomer] deletes.
-    if (customer.deletedAt != null) {
+    if (!isBerari && customer.deletedAt != null) {
       throw Exception('A customer can not be removed this way.');
     }
     await _db.transaction((txn) async {

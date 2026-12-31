@@ -156,7 +156,7 @@ void main() {
       workersPay.payWorkers(amountMinor: 1500, userId: 'cashier'),
       throwsA(
         predicate(
-          (e) => e.toString().contains('Only the owner can pay workers.'),
+          (e) => e.toString().contains('You may not do this: Pay the workers.'),
         ),
       ),
     );
