@@ -639,4 +639,71 @@ void main() {
       );
     },
   );
+
+  // --- Warehouse ----------------------------------------------------------
+
+  forEveryone(
+    'Warehouse',
+    () async {
+      await cityCustomer();
+      await faktur('order');
+      await bulk.take(
+        lineId: 'line-order',
+        quantityMilliunits: 5000,
+        userId: 'owner',
+      );
+      await lists.createPicklist(
+        Picklist(
+          id: 'pick',
+          customerName: 'Abdi',
+          status: Picklist.statusPending,
+          createdBy: 'owner',
+          createdAt: now,
+          updatedAt: now,
+        ),
+        [
+          PicklistItem(
+            id: 'entry',
+            picklistId: 'pick',
+            productName: 'Sugar',
+            requestedQty: 5,
+            takenQty: 2,
+            updatedAt: now,
+          ),
+        ],
+      );
+    },
+    (page, user) async {
+      Future<void> open() => page.show(
+        WarehouseScreen(
+          repository: lists,
+          bulkOrders: bulk,
+          currentUser: user,
+        ),
+      );
+      final undo = user.mayDo('give_undo');
+      final delete = user.mayDo('list_delete');
+
+      await open();
+      if (await page.tap(find.text('Abdi'))) {
+        page.offers('Delete entry', delete);
+        page.offers('Delete list', delete);
+        page.offers('Undo give', undo);
+        page.offers('Undo all gives', undo);
+      } else {
+        // Only Musa, Sami, Kim and the owner work in the warehouse.
+        expect(user.id, isIn(['abel', 'dawit', 'hana']));
+      }
+
+      await open();
+      if (await page.tap(find.textContaining('Faktur'))) {
+        await page.tap(find.text('Jigjiga'));
+        expect(await page.tap(find.text('Almaz')), isTrue, reason: user.id);
+        page.offers('Undo give', undo);
+        page.offers('Undo all gives', undo);
+      } else {
+        expect(user.id, isIn(['abel', 'dawit', 'hana']));
+      }
+    },
+  );
 }
