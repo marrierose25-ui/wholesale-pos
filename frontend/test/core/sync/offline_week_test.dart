@@ -27,7 +27,7 @@ void main() {
 Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   const owner = 'owner-1';
   const seller = 'seller-1'; // pos, bulk_orders, bulk_orders_take, purchased
-  const helper = 'helper-1'; // pickups, warehouse
+  const helper = 'helper-1'; // pickups, warehouse, bulk_orders_take
   int br(int birr) => birr * 100;
 
   final inventory = SqfliteInventoryRepository(db);
@@ -50,7 +50,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
       'CASHIER',
       '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist","salesman"]',
     ),
-    (helper, 'abel', 'CASHIER', '["pickups","warehouse"]'),
+    (helper, 'abel', 'CASHIER', '["pickups","warehouse","bulk_orders_take"]'),
   ]) {
     await db.insert('users', {
       'id': id,

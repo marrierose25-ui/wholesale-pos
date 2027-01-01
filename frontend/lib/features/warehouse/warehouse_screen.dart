@@ -175,7 +175,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool get _isOwner => widget.currentUser.role == 'OWNER';
   bool get _canCreate => widget.currentUser.can(FeatureDef.warehouse);
   bool get _canFill => widget.currentUser.can(FeatureDef.warehouseFill);
-  bool get _canTake => _isOwner || _canFill || _canCreate;
+  bool get _canTake => _isOwner || _canFill;
   bool get _canSeeMoney => _canCreate || _canFill;
   bool get _hasPickups => widget.pickupRepository != null && widget.currentUser.can('pickups');
   /// ቀሪ እቃ is the last choice, after Orders, Faktur and Salesman.
@@ -220,6 +220,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   /// Re-runs the queue fetch. Called by the shell on tab-select and after a
   /// give returns.
   Future<void> refresh({bool silent = false}) async {
+    unawaited(_countPickups());
     if (!_hasOrders) {
       // A user with only 'pickups' sees ቀሪ እቃ and must not load picklists.
       if (mounted) {
@@ -275,6 +276,24 @@ class WarehouseScreenState extends State<WarehouseScreen>
         _loading = false;
         _error = friendlyError(e);
       });
+    }
+  }
+
+  /// The ቀሪ እቃ number before its tab is opened: what [pickups_ui.PickupsScreen]
+  /// counts once it is. An open tab reports its own.
+  Future<void> _countPickups() async {
+    if (!_hasPickups || _showPickups) return;
+    try {
+      final sales = await widget.pickupRepository!.listWaiting();
+      final fakturs = await widget.bulkOrders?.list() ?? const <BulkOrder>[];
+      if (!mounted) return;
+      setState(() {
+        _pickupCount = sales.length +
+            fakturs.where((o) => !o.isCancelled && o.hasPickupLeft).length;
+      });
+    } catch (_) {
+      // No number rather than a wrong one.
+      if (mounted) setState(() => _pickupCount = null);
     }
   }
 
@@ -506,6 +525,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           repository: widget.salesman!,
           sale: sale,
           userId: widget.currentUser.id,
+          canGive: _canBulkTake,
         ),
       ),
     );
@@ -788,7 +808,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
                   _open.length,
                   _bulkGive.length,
                   if (widget.salesman != null) _salesmanGive.length,
-                  if (_hasPickups) _showPickups ? _pickupCount : null,
+                  if (_hasPickups) _pickupCount,
                 ],
                 selectedIndex: _tab,
                 onSelect: (i) {

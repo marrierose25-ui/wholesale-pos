@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -677,6 +678,9 @@ class BestDayBars extends StatelessWidget {
   final double height;
   final String emptyText;
 
+  /// Wide enough for a day's amount to be read on a phone.
+  static const double _minSlot = 46;
+
   const BestDayBars({
     super.key,
     required this.bars,
@@ -700,15 +704,17 @@ class BestDayBars extends StatelessWidget {
       final abs = bars[i].valueMinor.abs();
       if (abs > maxAbs) maxAbs = abs;
     }
-    final max = bars[best].valueMinor;
-    final labelEvery = bars.length <= 10
-        ? 1
-        : bars.length <= 20
-        ? 3
-        : 5;
     return SizedBox(
       height: height + 40,
-      child: Row(
+      // Every day keeps its amount: a long period scrolls sideways, newest
+      // first in view, rather than shrinking the figures to nothing.
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          reverse: true,
+          child: SizedBox(
+            width: math.max(box.maxWidth, bars.length * _minSlot),
+            child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           for (var i = 0; i < bars.length; i++)
@@ -721,20 +727,23 @@ class BestDayBars extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      if (i == best)
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            '${max < 0 ? '−' : ''}${formatMoney(max.abs())}',
-                            style: TextStyle(
-                              color: max < 0
-                                  ? AppDesign.danger
-                                  : AppDesign.amountGreen,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${bars[i].valueMinor < 0 ? '−' : ''}${formatMoney(bars[i].valueMinor.abs())}',
+                          style: TextStyle(
+                            color: bars[i].valueMinor < 0
+                                ? AppDesign.danger
+                                : i == best
+                                ? AppDesign.amountGreen
+                                : AppDesign.textMuted,
+                            fontSize: 11,
+                            fontWeight: i == best
+                                ? FontWeight.w700
+                                : FontWeight.w500,
                           ),
                         ),
+                      ),
                       const SizedBox(height: 4),
                       Container(
                         constraints: const BoxConstraints(maxWidth: 72),
@@ -757,18 +766,16 @@ class BestDayBars extends StatelessWidget {
                       const SizedBox(height: 6),
                       SizedBox(
                         height: 14,
-                        child: i % labelEvery == 0 || i == best
-                            ? FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '${bars[i].day.day}/${bars[i].day.month}',
-                                  style: TextStyle(
-                                    color: AppDesign.textMuted,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              )
-                            : null,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '${bars[i].day.day}/${bars[i].day.month}',
+                            style: TextStyle(
+                              color: AppDesign.textMuted,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -776,6 +783,9 @@ class BestDayBars extends StatelessWidget {
               ),
             ),
         ],
+      ),
+          ),
+        ),
       ),
     );
   }

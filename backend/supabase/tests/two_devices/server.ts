@@ -60,7 +60,7 @@ await must(
         "picklist",
         "salesman",
       ]],
-      ["helper-1", "abel", "CASHIER", ["pickups", "warehouse"]],
+      ["helper-1", "abel", "CASHIER", ["pickups", "warehouse", "bulk_orders_take"]],
     ].map(([id, username, role, permissions]) => ({
       id,
       username,

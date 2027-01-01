@@ -508,7 +508,7 @@ void main() {
   for (final (key, what, call) in <(String, String, Future<Object?> Function())>[
     ('warehouse', 'make a list', () => shop.lists.createPicklist(list(), [item()])),
     (
-      'warehouse',
+      'warehouse_fill',
       'give from a list',
       () => shop.lists.updateItemQuantities('pl', [
         item(list: 'pl', id: 'pl-i', taken: 1),

@@ -1066,10 +1066,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (order.balance <= 0) {
       return const StatusChip('Paid', tone: StatusTone.blue);
     }
-    if (paid > 0) {
-      return const StatusChip('Part paid', tone: StatusTone.amber);
-    }
-    return const StatusChip('Not paid', tone: StatusTone.amber);
+    // In history what is left is only a note.
+    final tone = order.archivedAt == null ? StatusTone.amber : StatusTone.grey;
+    return StatusChip(paid > 0 ? 'Part paid' : 'Not paid', tone: tone);
   }
 
   Widget _body() {
@@ -1869,16 +1868,16 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   /// "Mark paid" and "Release": in the steps card on a computer, at the
-  /// bottom of the page on a phone. A faktur in history can still be paid.
+  /// bottom of the page on a phone. Money left on a faktur in history is a
+  /// note, so nothing is paid there.
   List<Widget> _payAndRelease(BulkOrder order) => [
     if (order.isOpen) ...[
-      if (order.balance > 0 && _may('faktur_paid'))
+      if (order.balance > 0 && order.archivedAt == null && _may('faktur_paid'))
         BusyButton(
           key: const Key('bulk_step_paid'),
           label: 'Mark paid',
           style: BusyButtonStyle.outline,
-          // In history nothing is edited; its store or customer may be gone.
-          onPressed: _dirty && order.archivedAt == null ? null : _markPaid,
+          onPressed: _dirty ? null : _markPaid,
         ),
       if (!order.isReleased &&
           order.archivedAt == null &&

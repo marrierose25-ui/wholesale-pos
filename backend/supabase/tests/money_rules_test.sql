@@ -486,26 +486,30 @@ BEGIN
   INSERT INTO public.bulk_order_takes(customer_id,id,order_id,line_id,kind,quantity_milliunits,created_by,created_at)
     VALUES(t,'e-web-take','e-b','e-line-b','TAKE',100000,'e-owner',now());
   PERFORM public.pos_bulk_order_archive(t,'e-owner','e-b');
-  -- A faktur in history can still be paid, in parts, but not past its rest.
-  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2000,0,false,'e-web-part');
+  -- Money left on a faktur in history is only a note: nothing is paid on it.
   BEGIN
-    PERFORM public.pos_faktur_pay(t,'e-owner','e-b',5001,0,false,'e-web-over');
-    RAISE EXCEPTION 'overpaid';
+    PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2000,0,false,'e-web-part');
+    RAISE EXCEPTION 'paid in history';
   EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM NOT LIKE '%balance%' THEN RAISE; END IF;
+    IF SQLERRM NOT LIKE '%only a note%' THEN RAISE; END IF;
   END;
-  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',50,4950,true,'e-web-pay');
-  IF (public.pos_bulk_order_totals(t,'e-b')->>'balance')::bigint <> 0
-    THEN RAISE EXCEPTION 'faktur in history not settled'; END IF;
+  IF (public.pos_report_bulk_orders(t, now() - interval '1 day', now() + interval '1 day')->>'unpaid_balance_minor_units')::bigint
+     <> (SELECT COALESCE(SUM((f.totals->>'balance')::bigint),0) FROM public.pos_bulk_orders_full f
+           WHERE f.customer_id=t AND f.body->>'archived_at' IS NULL AND f.checked_at >= now() - interval '1 day')
+    THEN RAISE EXCEPTION 'history money counted as owed'; END IF;
   IF (SELECT array_agg(a.action||split_part(a.details,'for Customer',2) ORDER BY a.action,a.details)
       FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.action LIKE 'FAKTUR%') IS DISTINCT FROM ARRAY[
-      'FAKTUR_ARCHIVED to history.','FAKTUR_PAYMENT.','FAKTUR_PAYMENT.','FAKTUR_REST_MOVED: 70 Br.',
+      'FAKTUR_ARCHIVED to history.','FAKTUR_REST_MOVED: 70 Br.',
       'FAKTUR_REST_UNDONE: 70 Br.','FAKTUR_REST_UNDONE: 70 Br.']
-    OR NOT EXISTS(SELECT 1 FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.user_id='e-owner'
-      AND a.details LIKE 'Paid 50 Br on faktur F-%')
   THEN RAISE EXCEPTION 'C9 web lines wrong: %', (SELECT jsonb_agg(a.action||'|'||a.details) FROM public.pos_audit_logs a WHERE a.customer_id=t); END IF;
   IF public.pos_format_br(-123456705) <> '-1,234,567.05 Br' OR public.pos_format_br(50) <> '0.50 Br' THEN
     RAISE EXCEPTION 'C9 money text wrong'; END IF;
+  BEGIN
+    UPDATE public.bulk_orders SET discount_on = NOT discount_on WHERE customer_id=t AND id='e-b';
+    RAISE EXCEPTION 'discount switched on a faktur in history';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%prices stay%' THEN RAISE; END IF;
+  END;
 
   SELECT m.payload INTO payload FROM public.sync_mirror m
     WHERE m.customer_id=t AND m.entity_type='bulk_order' AND m.entity_id='e-c';
@@ -1213,7 +1217,7 @@ BEGIN
     ('owner-1', t, 'owner', 'OWNER', '', '', true, '[]'),
     ('seller-1', t, 'sara', 'CASHIER', '', '', true,
      '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist","salesman"]'),
-    ('helper-1', t, 'abel', 'CASHIER', '', '', true, '["pickups","warehouse"]');
+    ('helper-1', t, 'abel', 'CASHIER', '', '', true, '["pickups","warehouse","bulk_orders_take"]');
   SELECT jsonb_object_agg(id, public.pos_actor_grant_hash(gen_random_uuid()::text))
     INTO g FROM public.pos_users WHERE customer_id = t;
   INSERT INTO public.actor_grants

@@ -154,6 +154,8 @@ VALUES
   ('pu-cash', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pucash', 'CASHIER', 's', 'h-pu-cash', true,
    '["pos"]'::jsonb),
   ('pu-wh', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'puwh', 'CASHIER', 's', 'h-pu-wh', true,
+   '["warehouse","warehouse_fill"]'::jsonb),
+  ('pu-lists', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pulists', 'CASHIER', 's', 'h-pu-lists', true,
    '["warehouse"]'::jsonb);
 
 CREATE TEMP TABLE IF NOT EXISTS pu_grants (label text PRIMARY KEY, token text NOT NULL);
@@ -164,6 +166,8 @@ INSERT INTO pu_grants (label, token)
 SELECT 'cash', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'fp-pu1', 3600)->>'grant');
 INSERT INTO pu_grants (label, token)
 SELECT 'wh', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-wh', 'fp-pu1', 3600)->>'grant');
+INSERT INTO pu_grants (label, token)
+SELECT 'lists', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-lists', 'fp-pu1', 3600)->>'grant');
 
 CREATE OR REPLACE FUNCTION pg_temp.grant(p_label text) RETURNS text
 LANGUAGE sql AS $$ SELECT token FROM pu_grants WHERE label = p_label $$;
@@ -243,6 +247,14 @@ SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'p
 SELECT pg_temp.apply();
 SELECT pg_temp.expect_true('4.3d pos-only actor cannot tick taken quantities',
   pg_temp.verdict('picklist_item', 'pu-pi-1') LIKE 'REJECTED:%',
+  pg_temp.verdict('picklist_item', 'pu-pi-1'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+  pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', 1, now() + interval '90 seconds'),
+  pg_temp.grant('lists'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3d2 Make lists alone cannot give',
+  pg_temp.verdict('picklist_item', 'pu-pi-1') LIKE 'REJECTED:%Give from orders%',
   pg_temp.verdict('picklist_item', 'pu-pi-1'));
 
 SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',

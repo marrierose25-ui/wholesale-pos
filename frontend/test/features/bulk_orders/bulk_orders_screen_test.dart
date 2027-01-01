@@ -219,6 +219,42 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
+  testWidgets('the discount switch is saved on a faktur whose total stays', (
+    tester,
+  ) async {
+    final repo = _FakeBulk()
+      ..customers = [
+        BulkCustomer(
+          customer: PosCustomer(id: 'c-1', name: 'Almaz', createdAt: _now),
+        ),
+      ]
+      ..orders = [_order(lines: [])]
+      ..detail = _order(lines: []);
+    await _pump(
+      tester,
+      BulkOrdersScreen(repository: repo, currentUser: _user()),
+    );
+    await tester.tap(find.byKey(const ValueKey('faktur_city_none')));
+    await tester.pumpAndSettle();
+    // The customer's own menu, not the page's.
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is MoreMenu &&
+            w.items.any((i) => i.label == 'Turn discount on'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn discount on'));
+    await tester.pumpAndSettle();
+    // The fakturs follow once "Discount is on" has closed by itself.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    expect(repo.saved?.discountOn, isTrue);
+    expect(find.text('Change prices on filled fakturs too?'), findsNothing);
+  });
+
   testWidgets('city cards show owner city action only for the owner', (
     tester,
   ) async {

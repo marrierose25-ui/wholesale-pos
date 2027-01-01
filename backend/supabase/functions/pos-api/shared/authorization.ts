@@ -196,7 +196,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_picklists: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   get_picklist_items: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   create_picklist: ["warehouse"],
-  update_picklist_items: ["warehouse"],
+  update_picklist_items: ["warehouse_fill"],
   // Correcting or removing a line is a warehouse-floor action: both ticks may
   // do it (the owner asked fill workers to fix a wrong entry without waiting
   // for the shop). Creating a list and its customer directory stay shop-only.
@@ -243,7 +243,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Salesman: the book carries bought prices for an owner only (SQL).
   salesman_book: ["salesman"],
   salesman_to_give: ["warehouse", "warehouse_fill", "bulk_orders_take"],
-  give_salesman_sale: ["warehouse", "warehouse_fill", "bulk_orders_take"],
+  give_salesman_sale: ["bulk_orders_take"],
 };
 
 async function checkAuthorization(

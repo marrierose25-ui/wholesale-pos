@@ -87,11 +87,18 @@ For big orders that are paid over time.
 4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
    print. Nothing has to be paid, and the Register does not change. A faktur
    counts in **Sales history** and the totals from the moment it is saved.
-5. **Save to history** when all is given or waits in **ቀሪ እቃ**. If the
-   customer still owes, open the faktur from the history and press **Mark paid**,
-   for all of the rest or a part, as often as needed.
+5. **Save to history** when all is given or waits in **ቀሪ እቃ**. Money still
+   left on it is then only a note: there is no **Mark paid** and it is not
+   counted as owed. So note what was paid before saving to history.
 6. A payment typed wrong: the owner presses the arrow next to it on the faktur,
-   also in history, and it is owed again. The Register does not change.
+   also in history. The Register does not change. In history it cannot be
+   noted again.
+
+Turning a customer's **discount** on or off also offers new prices for their
+fakturs already filled: the old and new totals are shown first. A faktur whose
+total stays the same takes the new setting without asking, for items added
+later. Fakturs with money or goods on them, in history or cancelled keep their
+prices, and so does a price you typed.
 
 In every faktur **⋮ > History**, the **ቀሪ እቃ** button shows the same cards as
 Warehouse's ቀሪ እቃ history: one for each day goods were given or refunded.
@@ -186,7 +193,7 @@ then shows which.
 - **Reports** shows sales, purchases, inventory, profit, expenses, faktur and
   ቀሪ እቃ for any period, against the one before it. Bought prices and profit are
   only for the owner and people with the **Costs & profit** tick. What a faktur
-  still owes is not in Reports: see and pay it on the faktur, also in history.
+  still owes is not in Reports: see it on the faktur.
 - **Dashboard** is the short version for today.
 
 ## Salesman

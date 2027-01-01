@@ -15,7 +15,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
   final SqfliteShiftRepository _shifts;
   SqfliteSalesmanRepository(this._db) : _shifts = SqfliteShiftRepository(_db);
 
-  static const _giveRights = {
+  static const _seeToGiveRights = {
     'warehouse',
     'warehouse_fill',
     'bulk_orders_take',
@@ -89,7 +89,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
 
   @override
   Future<List<SalesmanSale>> toGive({required String userId}) async {
-    await _require(_db, userId, _giveRights);
+    await _require(_db, userId, _seeToGiveRights);
     final rows = await _db.rawQuery(
       '$_saleSql WHERE s.released_at IS NOT NULL AND s.given_at IS NULL '
       'AND s.cancelled_at IS NULL ORDER BY s.released_at',
@@ -476,13 +476,10 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     required String step,
     required String action,
     required String verb,
-    String? right,
-    Set<String>? rights,
+    required String right,
     required void Function(SalesmanSale sale) check,
   }) => _db.transaction((txn) async {
-    right == null
-        ? await _require(txn, userId, rights!)
-        : await requireAction(txn, userId, right);
+    await requireAction(txn, userId, right);
     final sale = await _sale(txn, saleId);
     _refuseClosed(sale);
     check(sale);
@@ -530,7 +527,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
     step: 'given',
     action: 'SALESMAN_SALE_GIVEN',
     verb: 'Gave',
-    rights: _giveRights,
+    right: 'bulk_orders_take',
     check: (s) {
       if (s.releasedAt == null) throw Exception('This sale is not released.');
       if (s.givenAt != null) throw Exception('The goods are already given.');

@@ -39,7 +39,7 @@ void main() {
     repo = SqfliteSalesmanRepository(db);
     await addUser('owner', 'OWNER', '[]');
     await addUser('seller', 'CASHIER', '["salesman"]');
-    await addUser('store', 'CASHIER', '["warehouse"]');
+    await addUser('store', 'CASHIER', '["warehouse","bulk_orders_take"]');
     await addUser('other', 'CASHIER', '["pos"]');
     await db.insert('shifts', {
       'id': 'shift',
@@ -326,7 +326,7 @@ void main() {
       await expectLater(refused(), says('You may not do this'));
     }
     await repo.release(sale, userId: 'owner');
-    await expectLater(repo.give(sale, userId: 'seller'), says('access'));
+    await expectLater(repo.give(sale, userId: 'seller'), says('You may not do this'));
     await expectLater(book('other'), says('access'));
     await expectLater(book('store'), says('access'));
 

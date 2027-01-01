@@ -118,7 +118,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     String? userId,
   }) async {
     await _db.transaction((txn) async {
-      await requireAction(txn, userId ?? SyncOutbox.signedInUserId, 'warehouse');
+      await requireAction(txn, userId ?? SyncOutbox.signedInUserId, 'warehouse_fill');
       final headerRows = await txn.query(
         'picklists',
         columns: ['status', 'deleted_at'],

@@ -284,7 +284,7 @@ void main() {
     final report = await bulkOrders.report(
       // check() stamps "now", so use a range that includes the test clock.
       from: DateTime(2026, 1, 1),
-      to: DateTime(2027, 1, 1),
+      to: DateTime(DateTime.now().year + 1),
     );
     expect(report.itemsTotalMinorUnits, 5000);
     expect(report.rows.single.workersTotalMinorUnits, 500);

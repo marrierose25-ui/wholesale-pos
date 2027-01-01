@@ -1,3 +1,4 @@
+import 'package:wholesale_pos_app/core/utils/date_formatter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -6,6 +7,9 @@ import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
+
+/// The screens open last month by the real clock.
+final _lm = DateTime(DateTime.now().year, DateTime.now().month - 1);
 
 // Pickups desk: the waiting-orders list with its customer
 // cards, the per-line Bought/Collected/At warehouse/Waiting-here table with
@@ -141,7 +145,7 @@ WaitingPickupOrder _order({int loanMinorUnits = 0, int loanAvailableMinorUnits =
   customerName: 'Abebe Kebede',
   customerId: 'cust-1',
   customerPhone: '0911-223344',
-  saleDate: DateTime(2026, 11, 10),
+  saleDate: DateTime(_lm.year, _lm.month, 10),
   waitingItemCount: 1,
   loanMinorUnits: loanMinorUnits,
   loanAvailableMinorUnits: loanAvailableMinorUnits,
@@ -165,7 +169,7 @@ WaitingPickupOrder _doneOrder() => WaitingPickupOrder(
   customerName: 'Selam Trading',
   customerId: 'cust-2',
   customerPhone: '0911-556677',
-  saleDate: DateTime(2026, 11, 12),
+  saleDate: DateTime(_lm.year, _lm.month, 12),
   waitingItemCount: 0,
   lines: const [
     WaitingPickupLine(
@@ -517,7 +521,7 @@ void main() {
           refundMinorUnits: 0,
           createdBy: 'u1',
           actorName: 'owner',
-          createdAt: DateTime(2026, 11, 13),
+          createdAt: DateTime(_lm.year, _lm.month, 13),
         ),
       ];
     await _pump(
@@ -536,7 +540,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last month'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('12 Nov').first);
+      await tester.tap(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 12))).first);
       await tester.pumpAndSettle();
 
     // The Done card: customer + phone, receipt on the right, collected line.
@@ -567,7 +571,7 @@ void main() {
       saleId: 'sale-3',
       receiptNumber: 'R-3',
       customerName: 'Refunded Only',
-      saleDate: DateTime(2026, 11, 12),
+      saleDate: DateTime(_lm.year, _lm.month, 12),
       waitingItemCount: 0,
       lines: const [
         WaitingPickupLine(
@@ -589,8 +593,8 @@ void main() {
           saleId: 'sale-1',
           receiptNumber: 'R-1',
           customerName: 'Abebe Kebede',
-          saleDate: DateTime(2026, 11, 10),
-          createdAt: DateTime(2026, 11, 12, 10, 30),
+          saleDate: DateTime(_lm.year, _lm.month, 10),
+          createdAt: DateTime(_lm.year, _lm.month, 12, 10, 30),
           createdBy: 'u2',
           actorName: 'Dawit',
           refundMinorUnits: 500,
@@ -621,7 +625,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Last month'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('12 Nov').first);
+    await tester.tap(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 12))).first);
     await tester.pumpAndSettle();
 
     // The refund is its own entry with a Refunded chip and how it was paid.
@@ -683,7 +687,7 @@ void main() {
           customerPhone: '0911-223344',
           saleStoreId: 'wh-2',
           saleFromWarehouseStore: true,
-          saleDate: DateTime(2026, 11, 10),
+          saleDate: DateTime(_lm.year, _lm.month, 10),
           waitingItemCount: 1,
           lines: const [
             WaitingPickupLine(

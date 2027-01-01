@@ -20,7 +20,7 @@ BEGIN
       active, permissions, is_demo)
     VALUES (u, t, u, CASE WHEN u = 'owner' THEN 'OWNER' ELSE 'CASHIER' END, '', '', true,
       CASE u WHEN 'seller' THEN '["salesman"]' WHEN 'training' THEN '["salesman"]'
-        WHEN 'store' THEN '["warehouse"]' ELSE '["pos"]' END::jsonb, u = 'training');
+        WHEN 'store' THEN '["warehouse","bulk_orders_take"]' ELSE '["pos"]' END::jsonb, u = 'training');
     INSERT INTO public.actor_grants
       (grant_hash, customer_id, user_id, device_fingerprint, expires_at)
     SELECT public.pos_actor_grant_hash(t || u || d), t, u, d, now() + interval '1 hour'
@@ -103,6 +103,10 @@ BEGIN
     '{"id":"s2","item_id":"sosi","customer_name":" omer ","quantity_milliunits":50000,"price_minor_units":100000}');
   PERFORM pg_temp.eq('not released', pg_temp.web(t, 'store', 'give_salesman_sale', '{"id":"s2"}'), 'This sale is not released.');
   PERFORM pg_temp.web(t, 'owner', 'release_salesman_sale', '{"id":"s2"}');
+  UPDATE public.pos_users SET permissions = '["warehouse"]' WHERE customer_id = t AND id = 'store';
+  PERFORM pg_temp.eq('Make lists alone cannot give', pg_temp.web(t, 'store', 'give_salesman_sale', '{"id":"s2"}'),
+    'Not authorized: bulk_orders_take permission required.');
+  UPDATE public.pos_users SET permissions = '["warehouse","bulk_orders_take"]' WHERE customer_id = t AND id = 'store';
   PERFORM pg_temp.eq('give', pg_temp.web(t, 'store', 'give_salesman_sale', '{"id":"s2"}'), 's2');
   PERFORM pg_temp.eq('cancel after give', pg_temp.web(t, 'owner', 'cancel_salesman_sale', '{"id":"s2"}'), 'The goods are already given.');
   PERFORM pg_temp.eq('pay', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p1","cash_minor_units":2000000}'), 's2');
