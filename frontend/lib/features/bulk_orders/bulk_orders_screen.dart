@@ -1044,7 +1044,9 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
     await showResult(
       context,
       ok: failed.isEmpty,
-      title: 'Prices changed on ${plural(done, 'faktur')}',
+      title: done == 0
+          ? 'Filled fakturs not changed'
+          : 'Prices changed on ${plural(done, 'faktur')}',
       detail: failed.join('\n'),
     );
   }
@@ -1057,7 +1059,8 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
       final matches = await widget.posInventory?.searchProducts(
         storeId: order.storeId,
         query: line.productNameSnapshot,
-        limit: 10,
+        // The name also matches longer names, sorted before or after it.
+        limit: 200,
       );
       for (final m in matches ?? const <PosInventoryProductMatch>[]) {
         if (m.product.id == line.productId) products[line.productId] = m.product;
