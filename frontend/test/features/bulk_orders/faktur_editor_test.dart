@@ -538,15 +538,14 @@ void main() {
   });
 
   for (final width in [390.0, 1200.0]) {
-    testWidgets('a faktur in history still takes a payment at $width', (
+    testWidgets('a faktur in history takes no payment at $width', (
       tester,
     ) async {
       final order = _order(archivedAt: _now);
-      final repo = _FakeBulk()..orders = [order];
       await _pump(
         tester,
         BulkOrderEditorScreen(
-          repository: repo,
+          repository: _FakeBulk()..orders = [order],
           currentUser: _owner,
           creditRepository: FakeCreditRepository(),
           posInventory: FakePosInventoryRepository(),
@@ -556,19 +555,7 @@ void main() {
       );
       expect(find.text('Save to history'), findsNothing);
       expect(find.byKey(const Key('bulk_step_release')), findsNothing);
-      final markPaid = find.byKey(const Key('bulk_step_paid'));
-      expect(tester.widget<BusyButton>(markPaid).onPressed, isNotNull);
-      await tester.ensureVisible(find.byKey(const Key('bulk_step_paid')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('bulk_step_paid')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.enterText(find.byKey(const Key('bulk_pay_cash')), '100');
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const Key('bulk_pay_save')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(repo.paid, (cash: 10000, bank: 0, name: null, full: false));
-      await tester.pump(const Duration(seconds: 3));
+      expect(find.byKey(const Key('bulk_step_paid')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

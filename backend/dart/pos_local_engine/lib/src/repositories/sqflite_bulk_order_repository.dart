@@ -561,6 +561,12 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         if (row['released_at'] != null) {
           await requireAction(txn, userId, 'faktur_edit_released');
         }
+        if ((row['discount_on'] == 1) != order.discountOn &&
+            (await _hydrate(txn, row)).keepsPrices) {
+          throw Exception(
+            'This faktur has money or goods on it, so its prices stay.',
+          );
+        }
         final customerId = row['customer_id'] as String;
         final saved = await _hydrate(txn, row);
         final takes = saved.takes;
@@ -839,22 +845,11 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     final product = productRows.isEmpty
         ? null
         : Product.fromMap(Map<String, dynamic>.from(productRows.first));
-    final biggest = product?.unitFactorMilliunitsAt(0) ?? unitFactor;
-    if (discount && (product?.discountPriceMinorUnits ?? 0) > 0) {
-      return CostMath.scaleByRatio(product!.discountPriceMinorUnits!, unitFactor, biggest);
-    }
-    if (product == null) return 0;
-    for (var i = 0; i < product.unitOptionCount; i++) {
-      if (product.unitLabelAt(i) == unitLabel ||
-          product.unitFactorMilliunitsAt(i) == unitFactor) {
-        return product.priceForUnitIndex(i);
-      }
-    }
-    if (unitFactor == biggest) return product.sellingPriceMinorUnits;
-    return CostMath.scaleByRatio(
-      product.sellingPriceMinorUnits,
-      unitFactor,
-      biggest,
+    return BulkOrderMath.autoPrice(
+      product,
+      unitLabel: unitLabel,
+      unitFactor: unitFactor,
+      discount: discount,
     );
   }
 
@@ -1389,6 +1384,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       await requireAction(txn, userId, 'faktur_paid');
       var order = await _hydrate(txn, await _orderRow(txn, orderId));
       if (order.restMovedAt != null || order.isCancelled) throw Exception('This faktur cannot be paid.');
+      if (order.archivedAt != null) {
+        throw Exception('This faktur is in history: money left on it is only a note.');
+      }
       final amount = cashMinor + bankMinor;
       if (cashMinor < 0 || bankMinor < 0 || amount <= 0 || amount > order.balance ||
           (full && amount != order.balance)) throw Exception('Enter an amount within this faktur’s balance.');
@@ -1938,7 +1936,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       final totals = order.totals;
       itemsTotal += totals.itemsTotal;
       workersPaid += totals.workersPaid;
-      unpaid += totals.balance;
+      // Money left on a faktur in history is a note, not money owed.
+      if (order.archivedAt == null) unpaid += totals.balance;
       reportRows.add(
         BulkOrderReportRow(
           order: order,

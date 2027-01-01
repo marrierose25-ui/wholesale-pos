@@ -716,6 +716,7 @@ Future<bool> confirmAction(
   final result = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      scrollable: true,
       backgroundColor: AppDesign.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppDesign.cardRadius),

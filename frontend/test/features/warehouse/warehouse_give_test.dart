@@ -506,6 +506,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the ቀሪ እቃ count shows before its tab is opened', (tester) async {
+    await _pump(
+      tester,
+      WarehouseScreen(
+        repository: _FakePicklistRepo(picklists: const [], items: const []),
+        currentUser: _owner(),
+        pickupRepository: _Pickups(),
+      ),
+    );
+
+    expect(find.text('3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   Future<void> tapText(WidgetTester tester, String text) async {
     await tester.tap(find.text(text).last);
     await tester.pumpAndSettle();
@@ -582,4 +596,22 @@ void main() {
     expect(repo.items.map((i) => i.takenQty), [0, 0]);
     expect(find.text('Waiting'), findsOneWidget);
   });
+}
+
+class _Pickups implements PickupRepository {
+  @override
+  Future<List<WaitingPickupOrder>> listWaiting() async => [
+    for (var i = 0; i < 3; i++)
+      WaitingPickupOrder(
+        saleId: 's$i',
+        receiptNumber: 'R$i',
+        customerName: 'Abdi',
+        saleDate: DateTime(2027),
+        waitingItemCount: 1,
+        lines: const [],
+      ),
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

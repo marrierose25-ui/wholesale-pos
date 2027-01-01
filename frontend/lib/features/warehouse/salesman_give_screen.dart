@@ -38,12 +38,14 @@ class SalesmanGiveScreen extends StatelessWidget {
   final SalesmanRepository repository;
   final SalesmanSale sale;
   final String userId;
+  final bool canGive;
 
   const SalesmanGiveScreen({
     super.key,
     required this.repository,
     required this.sale,
     required this.userId,
+    required this.canGive,
   });
 
   String get _qty => formatQty(sale.quantityMilliunits, sale.unit);
@@ -111,7 +113,7 @@ class SalesmanGiveScreen extends StatelessWidget {
           key: const ValueKey('salesman_give'),
           label: 'Give $_qty',
           big: true,
-          onPressed: () => _give(context),
+          onPressed: canGive ? () => _give(context) : null,
         ),
       ],
     ),

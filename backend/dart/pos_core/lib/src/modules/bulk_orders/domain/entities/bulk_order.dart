@@ -76,6 +76,47 @@ class BulkOrder {
     this.payments = const [],
   });
 
+  /// The same faktur with the discount switched; saving it reprices the lines
+  /// still at their automatic price.
+  BulkOrder withDiscount(bool on) => BulkOrder(
+    discountOn: on,
+    id: id,
+    orderNo: orderNo,
+    customerId: customerId,
+    storeId: storeId,
+    status: status,
+    note: note,
+    createdBy: createdBy,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    checkedAt: checkedAt,
+    checkedBy: checkedBy,
+    paidStepAt: paidStepAt,
+    paidStepBy: paidStepBy,
+    releasedAt: releasedAt,
+    releasedBy: releasedBy,
+    cancelledAt: cancelledAt,
+    cancelledBy: cancelledBy,
+    frontBalance: frontBalance,
+    archivedAt: archivedAt,
+    archivedBy: archivedBy,
+    restMovedAt: restMovedAt,
+    restMovedBy: restMovedBy,
+    customerName: customerName,
+    lines: lines,
+    takes: takes,
+    payments: payments,
+  );
+
+  /// Money or goods have moved, or it is closed: its prices stay as agreed.
+  bool get keepsPrices =>
+      isCancelled ||
+      isPaidStep ||
+      archivedAt != null ||
+      restMovedAt != null ||
+      takes.isNotEmpty ||
+      payments.isNotEmpty;
+
   bool get isOpen => status == 'OPEN';
   bool get isChecked => checkedAt != null;
   bool get isReleased => releasedAt != null;

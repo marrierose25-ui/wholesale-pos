@@ -1107,7 +1107,7 @@ class _BusyShop {
   }
 
   Future<Object?> _payFaktur(_Till t) async {
-    final o = await _faktur(t, (o) => !o.isCancelled && o.balance > 0);
+    final o = await _faktur(t, (o) => !o.isCancelled && o.archivedAt == null && o.balance > 0);
     if (o == null) return null;
     final full = chance(40);
     final sum = full ? o.balance : 1 + n(o.balance);

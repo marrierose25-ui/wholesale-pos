@@ -1,4 +1,5 @@
 import '../../../shared/cost_math.dart';
+import '../../catalog/domain/entities/product.dart';
 import 'entities/bulk_order.dart';
 
 /// Derived bulk-order totals. Nothing here is stored — every figure is
@@ -38,6 +39,64 @@ class BulkOrderTotals {
 /// minor units per billed unit, and every product goes through BigInt
 /// ([CostMath]) with round-half-up — the same rule the SQL mirrors.
 abstract final class BulkOrderMath {
+  /// The price a line gets when nobody types one: the item's discount price
+  /// for a discounted faktur, else its selling price for the unit.
+  static int autoPrice(
+    Product? product, {
+    required String? unitLabel,
+    required int unitFactor,
+    required bool discount,
+  }) {
+    final biggest = product?.unitFactorMilliunitsAt(0) ?? unitFactor;
+    if (discount && (product?.discountPriceMinorUnits ?? 0) > 0) {
+      return CostMath.scaleByRatio(
+        product!.discountPriceMinorUnits!,
+        unitFactor,
+        biggest,
+      );
+    }
+    if (product == null) return 0;
+    for (var i = 0; i < product.unitOptionCount; i++) {
+      if (product.unitLabelAt(i) == unitLabel ||
+          product.unitFactorMilliunitsAt(i) == unitFactor) {
+        return product.priceForUnitIndex(i);
+      }
+    }
+    if (unitFactor == biggest) return product.sellingPriceMinorUnits;
+    return CostMath.scaleByRatio(
+      product.sellingPriceMinorUnits,
+      unitFactor,
+      biggest,
+    );
+  }
+
+  /// What switching the discount would do to [order]'s total: the lines still
+  /// at their automatic price move, a typed price stays. Null when an item is
+  /// not in [products], so nothing is changed unseen.
+  static int? totalWithDiscount(
+    BulkOrder order,
+    bool on,
+    Map<String, Product> products,
+  ) {
+    var total = order.grandTotal;
+    for (final line in order.lines) {
+      if (line.isDeleted) continue;
+      final product = products[line.productId];
+      if (product == null) return null;
+      int price(bool discount) => autoPrice(
+        product,
+        unitLabel: line.unitLabel,
+        unitFactor: line.unitFactorMilliunits,
+        discount: discount,
+      );
+      if (line.unitPriceMinorUnits != price(order.discountOn)) continue;
+      total +=
+          CostMath.scaleByRatio(activeQty(line), price(on), 1000) -
+          lineItemsTotal(line);
+    }
+    return total;
+  }
+
   /// Live (not cancelled) billed quantity of a line.
   static int activeQty(BulkOrderLine line) =>
       line.quantityMilliunits - line.cancelledMilliunits;

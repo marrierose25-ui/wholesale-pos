@@ -947,9 +947,123 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
       failTitle: 'Discount not changed',
     );
     if (saved == true && mounted) {
+      await _repriceFakturs(b, on);
       widget.onChanged?.call();
-      await _load();
+      if (mounted) await _load();
     }
+  }
+
+  /// Offers the new prices to the fakturs already filled. Nothing changes
+  /// before the old and new totals are shown and agreed to; a faktur with
+  /// money or goods on it, a typed price and an item without a discount price
+  /// stay as they are.
+  Future<void> _repriceFakturs(BulkCustomer b, bool on) async {
+    final user = widget.currentUser;
+    final changes = <(BulkOrder, int)>[];
+    final left = <String>[];
+    try {
+      final mine = (await widget.repository.list()).where(
+        (o) => o.customerId == b.customer.id && o.discountOn != on,
+      );
+      for (final header in mine) {
+        if (header.isCancelled || header.archivedAt != null) continue;
+        final order = await widget.repository.get(header.id);
+        final label = order.numberLabel;
+        if (order.keepsPrices) {
+          left.add('$label: it has money or goods on it');
+        } else if (!user.can('bulk_orders') || !user.mayDo('faktur_price')) {
+          left.add('$label: you may not change its prices');
+        } else if (order.isReleased && !user.mayDo('faktur_edit_released')) {
+          left.add('$label: it is released');
+        } else {
+          final total = BulkOrderMath.totalWithDiscount(
+            order,
+            on,
+            await _productsOf(order),
+          );
+          if (total == null) {
+            left.add('$label: its items could not be read');
+          } else if (total != order.grandTotal) {
+            changes.add((order, total));
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        await showResult(
+          context,
+          ok: false,
+          title: 'Filled fakturs not changed',
+          detail: friendlyError(e),
+        );
+      }
+      return;
+    }
+    if (!mounted || (changes.isEmpty && left.isEmpty)) return;
+    final staying = left.isEmpty ? '' : 'Left as they are:\n${left.join('\n')}';
+    if (changes.isEmpty) {
+      await showResult(
+        context,
+        ok: true,
+        title: 'Filled fakturs not changed',
+        detail: staying,
+      );
+      return;
+    }
+    final agreed = await confirmAction(
+      context,
+      title: 'Change prices on filled fakturs too?',
+      message: [
+        for (final (order, total) in changes)
+          '${order.numberLabel}: ${formatMoney(order.grandTotal)} → ${formatMoney(total)}',
+        if (staying.isNotEmpty) '\n$staying',
+      ].join('\n'),
+      confirmLabel: 'Change prices',
+    );
+    if (!agreed || !mounted) return;
+    var done = 0;
+    final failed = <String>[];
+    for (final (seen, _) in changes) {
+      try {
+        // Read again: someone may have changed it while the question was up.
+        final order = await widget.repository.get(seen.id);
+        if (order.updatedAt != seen.updatedAt || order.keepsPrices) {
+          failed.add('${seen.numberLabel}: it changed meanwhile');
+          continue;
+        }
+        await widget.repository.save(
+          order: order.withDiscount(on),
+          userId: user.id,
+        );
+        done++;
+      } catch (e) {
+        failed.add('${seen.numberLabel}: ${friendlyError(e)}');
+      }
+    }
+    if (!mounted) return;
+    await showResult(
+      context,
+      ok: failed.isEmpty,
+      title: 'Prices changed on ${plural(done, 'faktur')}',
+      detail: failed.join('\n'),
+    );
+  }
+
+  /// The items of [order], as the editor reads them.
+  Future<Map<String, Product>> _productsOf(BulkOrder order) async {
+    final products = <String, Product>{};
+    for (final line in order.lines) {
+      if (line.isDeleted) continue;
+      final matches = await widget.posInventory?.searchProducts(
+        storeId: order.storeId,
+        query: line.productNameSnapshot,
+        limit: 10,
+      );
+      for (final m in matches ?? const <PosInventoryProductMatch>[]) {
+        if (m.product.id == line.productId) products[line.productId] = m.product;
+      }
+    }
+    return products;
   }
 
   Future<void> _moveCustomer(BulkCustomer b) async {
