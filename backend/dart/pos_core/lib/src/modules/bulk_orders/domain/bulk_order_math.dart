@@ -115,6 +115,14 @@ abstract final class BulkOrderMath {
     1000,
   );
 
+  /// What the workers' pay ledger still needs for [line] when [recorded] is in
+  /// it already: added only once the faktur is finished, taken off whenever
+  /// the line is worth less. Exact however a line is given or refunded.
+  static int workersPayDue(BulkOrder order, BulkOrderLine line, int recorded) {
+    final due = (line.isDeleted ? 0 : lineWorkersTotal(line)) - recorded;
+    return due > 0 && fulfilment(order) != 'TAKEN' ? 0 : due;
+  }
+
   /// Stock value of the live quantity at the CHECK-time cost snapshot;
   /// null when the line has no cost.
   static int? lineCost(BulkOrderLine line) {

@@ -682,6 +682,31 @@ void main() {
       expect(find.text('Item name is required.'), findsOneWidget);
     });
 
+    testWidgets("step 1 requires the workers' price, 0 is enough", (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository();
+      await openWizard(tester, repo);
+      await _fillStep1(tester);
+      Future<void> next(String workersPrice) async {
+        await tester.enterText(find.byType(TextField).at(5), workersPrice);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+      }
+
+      await next('');
+      expect(
+        find.text("Workers' price is required. Type 0 if there is none."),
+        findsOneWidget,
+      );
+      expect(find.text('Previous'), findsNothing);
+      await next('0');
+      expect(find.text('Previous'), findsOneWidget);
+    });
+
     testWidgets('step 2 reached after valid step 1; Previous returns', (
       tester,
     ) async {
@@ -1008,13 +1033,14 @@ void main() {
   });
 }
 
-/// Fills wizard step 1: name, unit, bought + selling price.
+/// Fills wizard step 1: name, unit, bought + selling + workers' price.
 Future<void> _fillStep1(WidgetTester tester) async {
   var fields = find.byType(TextField);
   await tester.enterText(fields.at(0), 'Berbere');
   await tester.enterText(fields.at(1), 'Kilograms');
   await tester.enterText(fields.at(2), '80');
   await tester.enterText(fields.at(3), '120');
+  await tester.enterText(fields.at(5), '0');
   await tester.pumpAndSettle();
 }
 

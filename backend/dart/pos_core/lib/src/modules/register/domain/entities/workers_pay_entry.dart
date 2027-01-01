@@ -8,8 +8,10 @@
 ///
 /// Entry ids are DETERMINISTIC so a device row and its server copy are the
 /// same row: PURCHASE `wp:purchase:<purchaseId>`, PURCHASE_EDIT
-/// `wp:pedit:<revisionId>`, BULK_LOAD `wp:load:<takeId>`, BULK_RETURN
-/// `wp:return:<takeId>`, PAYOUT `wp:pay:<cashMovementId>`, PAYOUT_VOID
+/// `wp:pedit:<revisionId>`, BULK_LOAD and BULK_RETURN
+/// `wp:faktur:<lineId>:<n>` (the full workers' price when the faktur is
+/// finished, and what a refund before taking deducts; rows from before that
+/// rule are `wp:load:<takeId>` and `wp:return:<takeId>`), PAYOUT `wp:pay:<cashMovementId>`, PAYOUT_VOID
 /// `wp:payvoid:<cashMovementId>`.
 class WorkersPayEntry {
   final String id;

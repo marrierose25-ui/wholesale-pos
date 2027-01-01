@@ -440,10 +440,8 @@ void main() {
       await frames(80);
       final order = await bulk.get('ten');
       expect(BulkOrderMath.taken(order.lines.single, order.takes), 4000);
-      final pay = await db.rawQuery(
-        "SELECT SUM(amount_minor_units) AS s FROM workers_pay_entries",
-      );
-      expect(pay.single['s'], 400);
+      // The workers' price waits until the faktur is finished.
+      expect(await db.query('workers_pay_entries'), isEmpty);
 
       // In history there is nothing to press.
       await tester.pumpWidget(

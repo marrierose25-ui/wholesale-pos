@@ -1171,7 +1171,7 @@ BEGIN
         FROM public.store_inventory WHERE customer_id = t);
     END IF;
     IF (SELECT SUM(amount_minor_units) FROM public.workers_pay_entries
-        WHERE customer_id = t) <> 60000 THEN
+        WHERE customer_id = t) <> 108000 THEN
       RAISE EXCEPTION 'I3: workers pay %', (SELECT SUM(amount_minor_units)
         FROM public.workers_pay_entries WHERE customer_id = t);
     END IF;

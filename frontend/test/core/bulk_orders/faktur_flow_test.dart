@@ -262,7 +262,7 @@ void main() {
     expect(await onHand('sugar'), stockStart - 40000);
   });
 
-  test('4. release without payment, take 20 moves no stock, BULK_LOAD written',
+  test('4. release without payment, take 20 of 30 moves no stock and pays no worker yet',
       () async {
     await bulk.save(order: order(), userId: 'owner-1');
     final before = await onHand('sugar');
@@ -274,11 +274,7 @@ void main() {
       userId: 'worker-1',
     );
     expect(await onHand('sugar'), before);
-    final load = await db.query(
-      'workers_pay_entries',
-      where: "kind = 'BULK_LOAD'",
-    );
-    expect(load, hasLength(1));
+    expect(await db.query('workers_pay_entries'), isEmpty);
     final take = (await db.query('bulk_order_takes')).single;
     expect(take['stock_operation_id'], isNull);
     expect(take['kind'], 'TAKE');

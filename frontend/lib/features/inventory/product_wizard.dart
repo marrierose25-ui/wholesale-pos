@@ -510,8 +510,7 @@ class _ProductWizardState extends State<ProductWizard> {
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return false;
     }
-    if (_workersController.text.trim().isNotEmpty &&
-        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
+    if (MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
       return false;
     }
     return _packRowsError == null;
@@ -580,9 +579,8 @@ class _ProductWizardState extends State<ProductWizard> {
         return 'Discount cannot be above the selling price.';
       }
     }
-    if (_workersController.text.trim().isNotEmpty &&
-        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
-      return "Workers' price must be a non-negative amount.";
+    if (MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
+      return "Workers' price is required. Type 0 if there is none.";
     }
     return _packRowsError ?? 'Check the highlighted fields.';
   }
@@ -790,7 +788,7 @@ class _ProductWizardState extends State<ProductWizard> {
               : existing.boughtPriceMinorUnits,
           workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _workersController.text,
-          ) ?? 0,
+          )!,
           imageData: existing.imageData,
           imageId: existing.imageId,
           isActive: _isActive,
@@ -826,7 +824,7 @@ class _ProductWizardState extends State<ProductWizard> {
             : 0,
         workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _workersController.text,
-        ) ?? 0,
+        )!,
         imageData: _images.firstWhere(
           (image) => image != null,
           orElse: () => null,
@@ -1193,7 +1191,7 @@ class _ProductWizardState extends State<ProductWizard> {
         _priceField('Bought Price *', _boughtController, 'Bought price'),
       _priceField('Selling Price *', _sellingController, 'Selling price'),
       _priceField('Discount', _discountController, 'Discount price'),
-      _priceField("Workers' Price", _workersController, "Workers' price"),
+      _priceField("Workers' Price *", _workersController, "Workers' price"),
     ];
     final preview = _scaledPreview();
     return Container(

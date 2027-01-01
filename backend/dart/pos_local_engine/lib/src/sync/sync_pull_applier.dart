@@ -2298,6 +2298,21 @@ class SyncPullApplier {
         );
       case SyncEntities.bulkOrderTake:
         // Another device had given these goods already.
+        // The workers' price recorded with it goes too. The cloud may have
+        // that row from the other device, so ask for the ledger again.
+        await txn.rawDelete(
+          "DELETE FROM workers_pay_entries WHERE id LIKE 'wp:faktur:%' "
+          'AND EXISTS (SELECT 1 FROM bulk_order_takes t '
+          'JOIN bulk_order_lines l ON l.order_id = t.order_id '
+          'WHERE t.id = ? AND t.created_at = workers_pay_entries.created_at '
+          'AND l.id = workers_pay_entries.source_id)',
+          [id],
+        );
+        await txn.delete(
+          'settings',
+          where: 'key = ?',
+          whereArgs: [CloudSyncPuller.cursorKeyFor('workers_pay_entries')],
+        );
         await _deleteFromLedger(txn, 'bulk_order_takes', id);
         await txn.delete(
           'workers_pay_entries',

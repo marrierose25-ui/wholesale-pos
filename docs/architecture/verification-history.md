@@ -3,6 +3,17 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
+## Workers' price recorded when a faktur is finished — 2027-01-01
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --no-pub --fatal-infos` in `frontend/` | no issues |
+| Flutter suite | `flutter test --no-pub` in `frontend/` | 2,155 passed, 6 skipped, 1 failed: it still expected pay at each Give; changed to the new rule, its file then passed |
+| Dart packages | `dart test` | pos_core 97, pos_contracts 1 passed |
+| Edge Functions | `deno fmt --check`, `deno check`, `deno test` | clean, 332 passed, 0 failed |
+| Server database | `run_sql_suites.sh` | 49 of 49 passed |
+| Not run here | whole shop runs, Windows and Android (CI runs them), `graphify update` (not installed) | |
+
 ## Part 2, the rest (Settings on the web, backup progress, missing tests) — 2026-12-31
 
 | Check | Command | Result |

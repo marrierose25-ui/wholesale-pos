@@ -124,7 +124,7 @@ void main() {
         ],
       );
 
-  /// A released bulk order line, 60.00 workers' price per Karton.
+  /// A released faktur of 4 Karton, 60.00 workers' price per Karton.
   Future<void> seedBulkOrder() async {
     final now = DateTime.now().toIso8601String();
     await db.insert('bulk_orders', {
@@ -149,7 +149,7 @@ void main() {
       'product_name_snapshot': 'Sugar',
       'unit_label': 'Karton',
       'unit_factor_milliunits': 1000,
-      'quantity_milliunits': 10000,
+      'quantity_milliunits': 4000,
       'list_price_minor_units': 10000,
       'unit_price_minor_units': 10000,
       'workers_price_minor_units': 6000,
@@ -179,7 +179,7 @@ void main() {
     );
     expect(outbox, hasLength(1));
 
-    // 2. Bulk take of 4 carton @ 60/carton -> balance 740.00.
+    // 2. All 4 carton of the faktur are given @ 60/carton -> balance 740.00.
     await seedBulkOrder();
     await bulkOrders.take(
       lineId: 'bol-1',
@@ -192,9 +192,8 @@ void main() {
       where: "kind = 'BULK_LOAD'",
     );
     expect(ledger.single['amount_minor_units'], 24000);
-    expect(ledger.single['source_id'], isNotNull);
-    final takeId = ledger.single['source_id'];
-    expect(ledger.single['id'], 'wp:load:$takeId');
+    expect(ledger.single['source_id'], 'bol-1');
+    expect(ledger.single['id'], 'wp:faktur:bol-1:0');
 
     // 3. Edit the purchase to 8 -> (8-10) x 50 = -100.00, balance 640.00.
     final edited = await purchases.editPurchase(

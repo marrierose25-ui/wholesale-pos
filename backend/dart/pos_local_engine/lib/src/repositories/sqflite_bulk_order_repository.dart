@@ -726,6 +726,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           'BULK_ORDER_EDITED',
           'Edited faktur ${_orderSentence(editedInfo)}.',
         );
+        await _recordWorkersPay(txn, order.id, userId, now.toIso8601String());
         await _applyReserveDelta(txn, orderId: order.id, before: before, userId: userId);
       });
     });
@@ -1482,6 +1483,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       for (final takeId in takeIds) {
         await _enqueueTake(txn, takeId);
       }
+      await _recordWorkersPay(txn, orderId, userId, iso);
       final info = await _labelInfo(txn, orderId);
       await _posting.audit(
         txn,
@@ -1613,7 +1615,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     if (smallestQty <= 0) throw Exception('Quantity must be positive.');
 
     // Takes and returns move NO stock — stock left at create through
-    // the reserve operation. Only record the handover and workers' pay.
+    // the reserve operation. Only record the handover.
     await txn.insert('bulk_order_takes', {
       'id': takeId,
       'order_id': order.id,
@@ -1636,38 +1638,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         : '${MoneyUtils.milliunitsToString(quantityMilliunits)} '
               '${line.unitLabel ?? ''}'
                   .trim();
-    // A readable workers' pay note instead of a raw order id.
-    final fakturLabel = order.orderNo != null
-        ? 'F-${order.orderNo!.toString().padLeft(5, '0')}'
-        : 'F-${(order.id.length <= 6 ? order.id : order.id.substring(0, 6)).toUpperCase()}';
-    // One BULK_LOAD / BULK_RETURN entry per take, deterministic id, in
-    // the same transaction. Amount = the workers' price of the taken
-    // quantity (round half up); negative on a return.
-    final workersAmount = CostMath.scaleByRatio(
-      quantityMilliunits,
-      line.workersPriceMinorUnits,
-      1000,
-    );
-    if (workersAmount != 0) {
-      final payEntry = {
-        'id': isReturn ? 'wp:return:$takeId' : 'wp:load:$takeId',
-        'kind': isReturn ? 'BULK_RETURN' : 'BULK_LOAD',
-        'source_id': takeId,
-        'amount_minor_units': isReturn ? -workersAmount : workersAmount,
-        'note':
-            '${isReturn ? 'Return ' : ''}$fakturLabel · '
-            '${line.productNameSnapshot} $takeQty',
-        'created_by': userId,
-        'created_at': iso,
-      };
-      await txn.insert('workers_pay_entries', payEntry);
-      await SyncOutbox.upsert(
-        txn,
-        entityType: SyncEntities.workersPayEntry,
-        entityId: payEntry['id'] as String,
-        payload: {'workers_pay_entry': payEntry},
-      );
-    }
     await _posting.audit(
       txn,
       userId,
@@ -1677,6 +1647,68 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       '${_orderSentence(takeInfo)}.',
     );
     await _enqueueTake(txn, takeId);
+    await _recordWorkersPay(txn, order.id, userId, iso);
+  }
+
+  /// Brings the workers' pay ledger to what the faktur's lines are worth: the
+  /// full workers' price once the faktur is finished, less what is refunded
+  /// before it is taken. Rows of the old rule (one per Give) count as
+  /// recorded. Mirrors the server's `pos_faktur_workers_pay`; queued after the
+  /// change itself, so the cloud can answer a row it did not write with zero.
+  Future<void> _recordWorkersPay(
+    DatabaseExecutor txn,
+    String orderId,
+    String userId,
+    String iso,
+  ) async {
+    final order = await _hydrate(txn, await _orderRow(txn, orderId));
+    final lineOf = {
+      for (final l in order.lines) l.id: l.id,
+      for (final t in order.takes) t.id: t.lineId,
+    };
+    final recorded = <String, int>{};
+    final ids = <String>{};
+    for (final row in await txn.rawQuery(
+      'SELECT id, source_id, amount_minor_units FROM workers_pay_entries '
+      "WHERE kind IN ('BULK_LOAD', 'BULK_RETURN') AND source_id IN "
+      '(SELECT id FROM bulk_order_lines WHERE order_id = ? '
+      'UNION ALL SELECT id FROM bulk_order_takes WHERE order_id = ?)',
+      [orderId, orderId],
+    )) {
+      final line = lineOf[row['source_id']]!;
+      recorded[line] = (recorded[line] ?? 0) + _int(row['amount_minor_units']);
+      ids.add(row['id'] as String);
+    }
+    for (final line in order.lines) {
+      final due = BulkOrderMath.workersPayDue(
+        order,
+        line,
+        recorded[line.id] ?? 0,
+      );
+      if (due == 0) continue;
+      var n = 0;
+      while (ids.contains('wp:faktur:${line.id}:$n')) {
+        n++;
+      }
+      final entry = {
+        'id': 'wp:faktur:${line.id}:$n',
+        'kind': due > 0 ? 'BULK_LOAD' : 'BULK_RETURN',
+        'source_id': line.id,
+        'amount_minor_units': due,
+        'note':
+            '${due > 0 ? '' : 'Refund '}${order.numberLabel} · '
+            '${line.productNameSnapshot}',
+        'created_by': userId,
+        'created_at': iso,
+      };
+      await txn.insert('workers_pay_entries', entry);
+      await SyncOutbox.upsert(
+        txn,
+        entityType: SyncEntities.workersPayEntry,
+        entityId: entry['id'] as String,
+        payload: {'workers_pay_entry': entry},
+      );
+    }
   }
 
   Future<String> _storeName(DatabaseExecutor txn, String storeId) async {
@@ -1874,6 +1906,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           await txn.insert('bulk_order_cancels', row);
           await _enqueueCancel(txn, row['id'] as String);
         }
+        await _recordWorkersPay(txn, orderId, userId, iso);
         final after = await _hydrate(txn, await _orderRow(txn, orderId));
         final value = order.grandTotal - after.grandTotal;
         final paid = order.totals.paid;
