@@ -528,7 +528,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         permissions: _ownerAccess ? const [] : kDefaultStaffPermissions,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));
@@ -670,7 +670,7 @@ class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
         actingUserId: widget.actingUserId,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));
@@ -786,7 +786,7 @@ class _EditPhoneDialogState extends State<_EditPhoneDialog> {
         actingUserId: widget.actingUserId,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));

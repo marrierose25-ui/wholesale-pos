@@ -200,7 +200,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                           name: name.text.trim(),
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -256,7 +256,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                           name: name.text.trim(),
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -889,7 +889,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           cityId: cityId,
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -1101,7 +1101,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           cityId: target!,
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(

@@ -79,4 +79,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Cancel during a slow save leaves the page under the window', (
+    tester,
+  ) async {
+    final saving = Completer<void>();
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Shop'))));
+    showDialog<bool>(
+      context: tester.element(find.text('Shop')),
+      builder: (ctx) => KitDialog(
+        title: 'New city',
+        body: const [],
+        actions: [
+          BusyButton(
+            label: 'Cancel',
+            onPressed: () async => Navigator.of(ctx).pop(false),
+          ),
+          BusyButton(
+            label: 'Save',
+            onPressed: () async {
+              await saving.future;
+              if (ctx.mounted) closeOnce(ctx, true);
+            },
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    saving.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('New city'), findsNothing);
+    expect(find.text('Shop'), findsOneWidget);
+  });
 }

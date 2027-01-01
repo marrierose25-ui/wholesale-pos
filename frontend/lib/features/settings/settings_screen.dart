@@ -649,7 +649,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
         newPassword: next,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));
