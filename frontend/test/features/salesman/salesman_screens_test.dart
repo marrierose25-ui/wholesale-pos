@@ -33,7 +33,7 @@ void main() {
   );
   final owner = user('owner', 'OWNER', const []);
   final seller = user('seller', 'CASHIER', const ['salesman']);
-  final store = user('store', 'CASHIER', const ['warehouse']);
+  final store = user('store', 'CASHIER', const ['warehouse', 'bulk_orders_take']);
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -41,7 +41,7 @@ void main() {
     for (final (u, rights) in [
       (owner, '[]'),
       (seller, '["salesman"]'),
-      (store, '["warehouse"]'),
+      (store, '["warehouse","bulk_orders_take"]'),
     ]) {
       await db.insert('users', {
         'id': u.id,

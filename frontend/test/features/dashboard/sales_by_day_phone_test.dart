@@ -1,3 +1,4 @@
+import 'package:wholesale_pos_app/core/utils/date_formatter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -90,7 +91,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day, 12);
+    // Both days must fall in this month, also on the 1st.
+    final today = DateTime(now.year, now.month, now.day == 1 ? 2 : now.day, 12);
     final yesterday = today.subtract(const Duration(days: 1));
 
     await tester.runAsync(() async {
@@ -119,18 +121,18 @@ void main() {
       // and the summary line counts only completed sales (the voided one is
       // listed but adds no money).
       expect(
-        find.textContaining('${today.day} Dec'),
+        find.textContaining(formatDayMonthShort(today)),
         findsOneWidget,
       );
       expect(
-        find.textContaining('${yesterday.day} Dec'),
+        find.textContaining(formatDayMonthShort(yesterday)),
         findsOneWidget,
       );
 
       // Phone redesign (Dec 2026): the amount stands alone on the right.
       expect(find.textContaining('2 sales'), findsOneWidget);
       expect(find.text('100'), findsWidgets);
-      await tester.tap(find.textContaining('${yesterday.day} Dec').first);
+      await tester.tap(find.textContaining(formatDayMonthShort(yesterday)).first);
       await tester.pumpAndSettle();
       expect(find.textContaining('2 sales'), findsWidgets);
       expect(find.textContaining('Sugar-y2'), findsOneWidget);

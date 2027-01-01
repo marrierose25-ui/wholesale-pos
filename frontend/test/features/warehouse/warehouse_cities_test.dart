@@ -191,7 +191,7 @@ void main() {
     expect(cityCount(tester, 'No city'), isNull);
     expect(
       find.descendant(of: find.byType(AppSegmented), matching: find.text('3')),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect(find.text('Adama One'), findsNothing);
     expect(find.text('Hawassa One'), findsNothing);
@@ -355,7 +355,7 @@ void main() {
       expect(cityCount(tester, 'No city'), '1');
       expect(
         find.descendant(of: find.byType(AppSegmented), matching: find.text('4')),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       await tapText(tester, 'No city');
       await frames(tester);

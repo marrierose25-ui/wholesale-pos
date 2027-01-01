@@ -1,3 +1,4 @@
+import 'package:wholesale_pos_app/core/utils/date_formatter.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,9 @@ import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
+
+/// The screens open last month by the real clock.
+final _lm = DateTime(DateTime.now().year, DateTime.now().month - 1);
 
 // Layout and behaviour guard for the Warehouse flow: the
 // To give list with history-style cards, the Give quantity sheet starting at
@@ -100,8 +104,8 @@ Picklist _picklist({
   customerName: customer,
   status: status,
   createdBy: 'u1',
-  createdAt: created ?? DateTime(2026, 11, 6),
-  updatedAt: created ?? DateTime(2026, 11, 6),
+  createdAt: created ?? DateTime(_lm.year, _lm.month, 6),
+  updatedAt: created ?? DateTime(_lm.year, _lm.month, 6),
 );
 
 PicklistItem _item({
@@ -120,7 +124,7 @@ PicklistItem _item({
   unit: unit,
   unitPriceMinorUnits: price,
   lineTotalMinorUnits: price * requested,
-  updatedAt: DateTime(2026, 11, 6),
+  updatedAt: DateTime(_lm.year, _lm.month, 6),
 );
 
 User _user() => User(
@@ -339,7 +343,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Last month'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('6 Nov').first);
+      await tester.tap(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 6))).first);
     await tester.pumpAndSettle();
     expect(find.textContaining('227.50'), findsWidgets);
     await tester.tap(find.text('Aymen'));
@@ -378,7 +382,7 @@ void main() {
           id: 'p3',
           customer: 'Qoder',
           status: Picklist.statusCompleted,
-          created: DateTime(2026, 11, 5),
+          created: DateTime(_lm.year, _lm.month, 5),
         ),
       ],
       items: [
@@ -398,9 +402,9 @@ void main() {
       await tester.pumpAndSettle();
 
     // Day headers group the cards; tapping a customer card opens the list.
-      expect(find.textContaining('6 Nov'), findsOneWidget);
-      expect(find.textContaining('5 Nov'), findsOneWidget);
-      await tester.tap(find.textContaining('6 Nov'));
+      expect(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 6))), findsOneWidget);
+      expect(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 5))), findsOneWidget);
+      await tester.tap(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 6))));
       await tester.pumpAndSettle();
     expect(find.text('Aymen'), findsOneWidget);
     expect(find.text('Semir'), findsOneWidget);
@@ -438,10 +442,10 @@ void main() {
       await tester.pumpAndSettle();
 
     // The customer card carries the list total.
-      expect(find.textContaining('6 Nov'), findsOneWidget);
+      expect(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 6))), findsOneWidget);
     // The source totals requested lines: 45.50 × (50 + 30).
       expect(find.textContaining('3,640 Br'), findsWidgets);
-      await tester.tap(find.textContaining('6 Nov'));
+      await tester.tap(find.textContaining(formatDayMonthShort(DateTime(_lm.year, _lm.month, 6))));
       await tester.pumpAndSettle();
 
     await tester.tap(find.text('Aymen'));

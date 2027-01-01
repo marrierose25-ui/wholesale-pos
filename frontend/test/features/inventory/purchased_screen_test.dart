@@ -359,12 +359,16 @@ void main() {
 
   testWidgets('search filters purchases by product name', (tester) async {
     bigScreen(tester);
+    // Both days must fall in this month, also on the 1st.
+    final newer = _testToday.day == 1
+        ? DateTime(_testToday.year, _testToday.month, 2)
+        : _testToday;
     final h = _Harness()
       ..directPurchases.items.addAll([
-        _directPurchase(id: 'dp1', purchasedAt: _testToday),
+        _directPurchase(id: 'dp1', purchasedAt: newer),
         _directPurchase(
           id: 'dp2',
-          purchasedAt: _testYesterday,
+          purchasedAt: DateTime(newer.year, newer.month, newer.day - 1),
           productName: 'Sugar',
         ),
       ]);
