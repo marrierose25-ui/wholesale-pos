@@ -148,6 +148,7 @@ tick. Writes are not, and costs stay hidden without `cost_profit`.
 | `history`, `register_history` | `list_credit_customers`, `list_bulk_orders`, `get_bulk_order` |
 | `purchased` | `list_stores` ("New purchase" shows only with `inventory`) |
 | `bulk_orders`, `bulk_orders_take` | `list_credit_customers`, `list_sellable_stores`, `search_pos_products` |
+| `bulk_orders` | `list_products` (the discount switch prices filled fakturs by it) |
 | `bulk_orders_take` | `list_picklists`, `get_picklist_items`, `get_customers` (the Warehouse page) |
 | `pickups` | `list_bulk_customers`, `list_faktur_cities`, `list_sellable_stores` |
 | `warehouse`, `warehouse_fill` | `list_bulk_orders`, `get_bulk_order`, `list_bulk_customers`, `list_faktur_cities`, `list_credit_customers`, `list_sellable_stores`, `get_customers` |

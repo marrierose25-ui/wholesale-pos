@@ -275,7 +275,19 @@ class SyncPullApplier {
   /// reported, which is the one a single-table pull page can contain.
   SyncOrphanStop? _orphanStop;
 
-  SyncPullApplier(this.db);
+  /// Each person's password here when the page was asked for: see
+  /// [passwordsNow].
+  final Map<String, Object?>? passwordsBefore;
+
+  SyncPullApplier(this.db, {this.passwordsBefore});
+
+  static Future<Map<String, Object?>> passwordsNow(Database db) async => {
+    for (final row in await db.query(
+      'users',
+      columns: const ['id', 'password_hash'],
+    ))
+      row['id'] as String: row['password_hash'],
+  };
 
   /// Marker written into `users.password_hash` when the credential lives in the
   /// cloud pair instead. It is not a valid PBKDF2 string, so it can never match
@@ -831,6 +843,18 @@ class SyncPullApplier {
     Map<String, dynamic> row,
     Map<String, Object?> credential,
   ) async {
+    // Changed on this device while the page was on its way: the page may still
+    // carry the old password.
+    final before = passwordsBefore;
+    if (before != null && before.containsKey(id)) {
+      final now = await txn.query(
+        'users',
+        columns: const ['password_hash'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (now.single['password_hash'] != before[id]) credential = const {};
+    }
     final isDemo = row['is_demo'] == true;
     final role = _str(row['role']);
     final name = _str(row['username']);
@@ -5251,6 +5275,7 @@ class CloudSyncPuller {
     if (cloud is SyncBatchPullBackend) {
       final batch = cloud as SyncBatchPullBackend;
       while (tables.isNotEmpty) {
+        final passwords = await SyncPullApplier.passwordsNow(db);
         final answer = await batch.pullMany({
           for (final table in tables) table: await _readCursor(table),
         }, limit: pageSize);
@@ -5259,6 +5284,7 @@ class CloudSyncPuller {
             table,
             pageSize,
             first: page,
+            passwords: passwords,
           );
           total = total + report;
           if (!complete) return total;
@@ -5309,18 +5335,26 @@ class CloudSyncPuller {
   /// pages left when the per-run ceiling was reached — or that it stopped at
   /// an orphan row, which the walk treats as done for this cycle so later
   /// tables still pull; the orphan is retried on the next run.
-  /// [first] is a page already fetched from the stored cursor.
+  /// [first] is a page already fetched from the stored cursor, and [passwords]
+  /// what [SyncPullApplier.passwordsNow] said before that.
   Future<(SyncApplyReport, bool)> _pullTable(
     String table,
     int pageSize, {
     SyncPullResult? first,
+    Map<String, Object?>? passwords,
   }) async {
-    final applier = SyncPullApplier(db);
     var cursor = await _readCursor(table);
     var applied = SyncApplyReport.empty;
 
     for (var page = 0; page < maxPagesPerRun; page++) {
-      final result = page == 0 && first != null
+      final fetched = page == 0 && first != null;
+      final applier = SyncPullApplier(
+        db,
+        passwordsBefore: fetched || table != 'users'
+            ? passwords
+            : await SyncPullApplier.passwordsNow(db),
+      );
+      final result = fetched
           ? first
           : await backend.pull(
               cursor: cursor,

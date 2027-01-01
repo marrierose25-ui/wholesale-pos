@@ -440,6 +440,21 @@ void main() {
       expect(await opens('second-password'), isTrue);
     });
 
+    test('a page asked for before a password change keeps the new one', () async {
+      final page = pageOf('users', [cloudUser(role: 'OWNER')]);
+      await SyncPullApplier(db).apply(pageOf('users', [cloudUser()]));
+      final before = await SyncPullApplier.passwordsNow(db);
+      await db.update('users', {
+        'password_hash': 'changed-here',
+        'cloud_pw_hash': null,
+      });
+      await SyncPullApplier(db, passwordsBefore: before).apply(page);
+      final user = (await db.query('users')).single;
+      expect(user['password_hash'], 'changed-here');
+      expect(user['cloud_pw_hash'], isNull);
+      expect(user['role'], 'OWNER', reason: 'the rest of the row is taken');
+    });
+
     test('merges the web demo credential onto this till\'s demo login', () async {
       // Every install seeds its own `demo` row; the browser seeds one too. Two
       // rows would mean the owner's browser password cannot open the demo here.

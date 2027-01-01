@@ -690,8 +690,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     if (existing != null) return;
     if (!mounted) return;
     _grantPromptShown = true;
-    _lastGrantPromptAt = DateTime.now();
     await _showGrantRenewalDialog(service, user);
+    _lastGrantPromptAt = DateTime.now();
     if (mounted) _grantPromptShown = false;
   }
 

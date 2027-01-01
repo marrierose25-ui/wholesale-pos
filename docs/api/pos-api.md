@@ -18,7 +18,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | POST | POS / PURCHASED | The whole catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
+| `list_products` | POST | POS / PURCHASED / BULK_ORDERS | The whole catalogue; rows for those without `purchased` omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
 | `save_product` | POST | INVENTORY | Upsert product |
 | `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |

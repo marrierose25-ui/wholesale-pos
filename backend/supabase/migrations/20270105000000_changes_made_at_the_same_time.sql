@@ -94,7 +94,7 @@ DECLARE
   v_give  jsonb := p_payload->'give';
   v_old   public.picklist_items%ROWTYPE;
   v_qty   bigint := (v_give->>'qty')::bigint;
-  v_undone bigint := COALESCE((v_give->>'undone')::bigint, 0);
+  v_undone bigint := GREATEST(COALESCE((v_give->>'undone')::bigint, 0), 0);
   v_asked bigint := COALESCE((v_new->>'requested_qty')::bigint, 0);
   v_up    int;  -- what one of the message, and of the row, is in the finer scale
   v_row_up int;
@@ -120,15 +120,38 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.pos_add_give(uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
 
+-- Who may give is asked about what the line will say, not about what the
+-- message says it has. A plain line stays one, whatever the message calls it.
+SELECT public.pos_patch_function(
+  'public.pos_sync_require(uuid,text,text,text,jsonb)',
+  $old$    d := p_payload->'picklist_item';
+$old$,
+  $new$    d := CASE WHEN p_payload ? 'give'
+      THEN public.pos_add_give(p_customer, p_id, p_payload)
+      ELSE p_payload->'picklist_item' END;
+$new$);
+SELECT public.pos_patch_function(
+  'public.pos_sync_require(uuid,text,text,text,jsonb)',
+  $old$       AND COALESCE(o.pickup_milliunits, 0) = 0
+       AND COALESCE((d->>'pickup_milliunits')::bigint, 0) = 0
+$old$,
+  $new$       AND COALESCE(CASE WHEN o.id IS NULL THEN (d->>'pickup_milliunits')::bigint
+         ELSE o.pickup_milliunits END, 0) = 0
+$new$);
+
 DO $do$
 DECLARE f text := 'public.pos_sync_apply_inventory_base(uuid,integer,text)';
 BEGIN
   PERFORM public.pos_patch_function(f,
-    $old$        -- Goods of a ቀሪ እቃ sale whose giving was refused are not given here$old$,
-    $new$        IF rec.payload ? 'give' THEN
+    $old$          RAISE EXCEPTION 'Picklist item payload is missing.';
+        END IF;
+$old$,
+    $new$          RAISE EXCEPTION 'Picklist item payload is missing.';
+        END IF;
+        IF rec.payload ? 'give' THEN
           pi := public.pos_add_give(p_customer, rec.entity_id, rec.payload);
         END IF;
-        -- Goods of a ቀሪ እቃ sale whose giving was refused are not given here$new$);
+$new$);
   PERFORM public.pos_patch_function(f,
     $old$           OR public.picklist_items.updated_at < EXCLUDED.updated_at;
 $old$,

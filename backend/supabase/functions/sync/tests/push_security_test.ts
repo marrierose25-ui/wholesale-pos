@@ -463,10 +463,11 @@ Deno.test("push: a request taken back after it was sent is applied again", async
 
 Deno.test("push: a change from a phone whose clock is ahead counts from now", async () => {
   const db = seededDb();
-  const sent = async (updated_at: string) => {
+  const sent = async (updated_at: string, sentAt?: string) => {
     await handleSyncRequest(
       post({
         action: "push",
+        sentAt,
         license: await makeLicense(),
         entries: [{
           entryId: "e1",
@@ -486,8 +487,14 @@ Deno.test("push: a change from a phone whose clock is ahead counts from now", as
     if (await sent(fine) !== fine) throw new Error("a good time was changed");
   }
   const kept = Date.parse(await sent(at(120)));
-  if (Math.abs(kept - Date.now()) > 60_000) {
+  if (!(Math.abs(kept - Date.now()) <= 60_000)) {
     throw new Error("a time two hours ahead was kept");
+  }
+  // Made half an hour ago by a clock two hours ahead: sent again later it is
+  // still half an hour old, and does not win from what came in between.
+  const made = Date.parse(await sent(at(90), at(120)));
+  if (!(Math.abs(made - Date.parse(at(-30))) <= 60_000)) {
+    throw new Error("the time it was really made was lost");
   }
 });
 

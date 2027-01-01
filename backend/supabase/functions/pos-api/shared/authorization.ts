@@ -87,7 +87,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   dashboard_summary: ["dashboard"],
   revenue_trend: ["dashboard"],
   // POS / products
-  list_products: ["pos", "purchased"],
+  // Fakturs too: the discount switch prices filled ones by it.
+  list_products: ["pos", "purchased", "bulk_orders"],
   save_product: ["inventory"],
   update_product: ["inventory"],
   next_receipt_number: ["pos"],

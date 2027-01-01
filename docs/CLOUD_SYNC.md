@@ -51,8 +51,10 @@ the line "No internet. Numbers may be old or missing." stands over it.
   `functions/_shared/pull_pages.ts`. Change it and deploy both.
 - **Clock.** The device compares its clock with every answer. More than an hour
   off shows a red line on every page; selling goes on. A change whose
-  `updated_at` is more than ten minutes ahead counts from the time it arrived,
-  or nobody else could change that row until the real time catches up.
+  `updated_at` is more than ten minutes ahead counts from when it was really
+  made (`sentAt` says how far the clock is off; an older app sends none, and its
+  change counts from the time it arrived), or nobody else could change that row
+  until the real time catches up.
 - Suppliers, purchase orders, the audit log and receipt counters stay on their
   own device.
 
@@ -125,8 +127,8 @@ A give and an owner's undo of it travel with the line as
 `give: {id, qty, undone}`, and the server adds `qty` to what it has. The ids it
 counted stay in `picklist_items.give_ids`, so one sent twice counts once. Later
 goods get an `UNDO_PICKUP` row too. A row without `give` (an older app) sends
-only the new `taken_qty`: a lower one without a higher `undone_qty` never takes
-a give back. On a ቀሪ እቃ list such a row comes from goods taken off the
+only the new `taken_qty`: on a plain list that is the new total, also
+when it is lower. On a ቀሪ እቃ list such a row comes from goods taken off the
 sale: what was given stays, and the server takes the goods off its own list.
 
 - Selling takes stock off in the sale's own transaction, only from a store with

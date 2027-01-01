@@ -88,3 +88,21 @@ Deno.test("sales keep all their lines, and the next page follows", async () => {
     assertEquals([s.items.length, s.payments.length], [3, 1]);
   }
 });
+
+Deno.test("fakturs: one who only sells there reads the discount price, not the cost", async () => {
+  let columns = "";
+  const db = createMockDb({ pos_products: [] });
+  const from = db.from.bind(db);
+  db.from = (table: string) => {
+    const q = from(table);
+    const select = q.select.bind(q);
+    q.select = (...a: any[]) => {
+      columns = a[0];
+      return select(...a);
+    };
+    return q;
+  };
+  await listProducts(db, { ...ctx, role: "CASHIER", canSeeCosts: false }, {});
+  assertEquals(columns.includes("discount_price_minor_units"), true);
+  assertEquals(columns.includes("purchase_price"), false);
+});

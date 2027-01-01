@@ -6,7 +6,6 @@ import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
-import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/sync/actor_grant_service.dart';
 import 'package:wholesale_pos_app/core/sync/actor_grant_store.dart';
 
@@ -192,7 +191,6 @@ void main() {
       passwordHash: '',
       salt: '',
       role: 'CASHIER',
-      createdAt: DateTime(2026),
     );
     Future<bool> change() => service.changePassword(
       actingUserId: 'a',
@@ -243,6 +241,7 @@ void main() {
                 403,
               );
             }
+            if (body['current_password'] != cloud) return answer(false);
             cloud = body['new_password'] as String;
             lost = staysLost;
             throw http.ClientException('cut off');
@@ -251,7 +250,10 @@ void main() {
         }
       }),
     );
-    Future<bool> change(String to) => service.changePassword(
+    Future<bool> change(
+      String to, {
+      String current = 'old-password',
+    }) => service.changePassword(
       actingUserId: 'a',
       target: User(
         id: 'a',
@@ -259,9 +261,8 @@ void main() {
         passwordHash: '',
         salt: '',
         role: 'CASHIER',
-        createdAt: DateTime(2026),
       ),
-      currentPassword: 'old-password',
+      currentPassword: current,
       newPassword: to,
     );
     await store.save('a', grant: 'grant-old-password');
@@ -272,7 +273,45 @@ void main() {
     expect(await store.grantFor('a'), 'grant-new-password');
     // Only the first answer is lost; the same request again is refused.
     staysLost = false;
-    expect(await change('third-password'), isTrue);
+    expect(
+      await change('third-password', current: 'new-password'),
+      isTrue,
+    );
     expect(await store.grantFor('a'), 'grant-third-password');
+  });
+
+  test('a reset whose answer was lost keeps no sign-in of that person', () async {
+    final service = ActorGrantService(
+      store: store,
+      apiUrl: 'https://example.test/pos-api',
+      licenseProvider: () async => 'license',
+      client: MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        if (body['action'] == 'reset_password') {
+          throw http.ClientException('cut off');
+        }
+        return http.Response(
+          jsonEncode({'ok': true, 'token': 'short', 'grant': 'grant-new'}),
+          200,
+        );
+      }),
+    );
+    await store.save('a', grant: 'grant-a');
+    expect(
+      await service.changePassword(
+        actingUserId: 'a',
+        target: User(
+          id: 'b',
+          username: '0922222222',
+          passwordHash: '',
+          salt: '',
+          role: 'CASHIER',
+        ),
+        newPassword: 'new-password',
+      ),
+      isTrue,
+    );
+    expect(await store.grantFor('b'), isNull);
+    expect(await store.grantFor('a'), 'grant-a');
   });
 }

@@ -102,6 +102,25 @@ BEGIN
     'give', '{"id":"g3","qty":-1,"undone":1}'::jsonb)) = 'APPLIED', 'g3';
   ASSERT (SELECT taken_qty = 7500 AND undone_qty = 1000 FROM public.picklist_items
     WHERE customer_id = t AND id = 'I'), 'undo takes off one';
+  -- One who may not give sends what the list already says, and a give beside it.
+  INSERT INTO public.pos_users
+    (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('see', t, 'see', 'CASHIER', '', '', true, '["warehouse","warehouse_fill:no","rights:2"]');
+  faktur := '{"picklist_item":{"picklist_id":"L","product_name":"Rice","requested_qty":10000,"taken_qty":7500,"undone_qty":1000,"qty_scale":1000}}';
+  FOR n IN 1..3 LOOP
+    BEGIN
+      PERFORM public.pos_sync_require(t, 'see', 'picklist_item', 'I', CASE n
+        WHEN 1 THEN faktur || '{"give":{"id":"x","qty":1000,"undone":0}}'
+        WHEN 2 THEN faktur || '{"give":{"id":"x","qty":1000,"undone":-1000}}'
+        ELSE jsonb_set(faktur, '{picklist_item,pickup_milliunits}', '1') || '{"give":{"id":"x","qty":1000,"undone":0}}' END);
+      ASSERT false, 'gave without the right to';
+    EXCEPTION WHEN raise_exception OR insufficient_privilege THEN
+      ASSERT SQLERRM LIKE 'You may not do this%', SQLERRM;
+    END;
+  END LOOP;
+  PERFORM public.pos_sync_require(t, 'see', 'picklist_item', 'I', faktur || '{"give":{"id":"g2","qty":1500,"undone":0}}');
+  PERFORM public.pos_sync_require(t, 'see', 'picklist_item', 'I', faktur || '{"give":{"id":"x","qty":-1000,"undone":1000}}');
+  PERFORM public.pos_sync_require(t, 'own', 'picklist_item', 'I', faktur || '{"give":{"id":"x","qty":1000,"undone":0}}');
 
   -- ቀሪ እቃ: two phones that both saw nothing given hand over 3 and 4 of 10.
   PERFORM public.pos_create_sale(t, 'own', 'd1', 'sh', 'R1',

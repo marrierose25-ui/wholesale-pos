@@ -311,8 +311,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   // ------------------------------------------------------------ totals --
+  /// When the save that got no answer was made. It may have arrived: under the
+  /// same time the server takes it again, and does not blame someone else.
+  DateTime? _unanswered;
+
   BulkOrder _draftOrder() {
-    final now = DateTime.now();
+    final now = _unanswered ?? DateTime.now();
     final base = _order;
     return BulkOrder(
       id: base?.id ?? _newId,
@@ -485,6 +489,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       return;
     }
     final order = _draftOrder();
+    _unanswered = order.updatedAt;
     final isNew = _order == null;
     // Prices are fixed on create; the below-cost confirm only applies
     // when the owner changes a price on an existing faktur.
@@ -546,6 +551,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       );
       return;
     }
+    _unanswered = null;
     if (!mounted) return;
     if (isNew) {
       try {
@@ -632,6 +638,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       await _loadCustomerOrders(fresh.customerId);
       await _hydrateLines(fresh);
       if (!mounted) return;
+      _unanswered = null;
       setState(() => _order = fresh);
     } catch (e) {
       if (!mounted) return;

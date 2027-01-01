@@ -426,6 +426,7 @@ void main() {
     await tester.tap(find.byKey(const Key('bulk_save')));
     await tester.pump();
     expect(repo.saved!.id, first.id);
+    expect(repo.saved!.updatedAt, first.updatedAt);
     expect(
       [for (final l in repo.saved!.lines) l.id],
       [for (final l in first.lines) l.id],

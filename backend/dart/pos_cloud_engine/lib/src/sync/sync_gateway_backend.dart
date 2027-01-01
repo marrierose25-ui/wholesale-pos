@@ -191,6 +191,8 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     final body = jsonEncode({
       'action': 'push',
       'license': license.trim(),
+      // Lets the server tell how far this device's clock is ahead.
+      'sentAt': DateTime.now().toUtc().toIso8601String(),
       'entries': wireEntries,
     });
 
@@ -300,7 +302,10 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
       }
     }
     for (final grant in refusedGrants) {
-      await _onGrantRefused?.call(grant);
+      // Forgetting it must not lose the answer for the rows that were sent.
+      try {
+        await _onGrantRefused?.call(grant);
+      } catch (_) {}
     }
     return SyncPushOutcome(
       acked: acked,
