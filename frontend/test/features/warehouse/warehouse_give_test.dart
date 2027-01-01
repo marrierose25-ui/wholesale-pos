@@ -600,7 +600,7 @@ void main() {
 
 class _Pickups implements PickupRepository {
   @override
-  Future<List<WaitingPickupOrder>> listWaiting() async => [
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) async => [
     for (var i = 0; i < 3; i++)
       WaitingPickupOrder(
         saleId: 's$i',
