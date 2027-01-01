@@ -88,12 +88,14 @@ class ActorGrantService {
         'Sign out and sign in again with internet, then change the password.',
       );
     }
+    var allowed = false;
     try {
       final api = CloudApiClient(url: apiUrl, client: client);
       final session = await api.call('password_session', {
         'license': license,
         'grant': grant,
       });
+      allowed = true;
       api.token = session['token'] as String;
       if (currentPassword != null) {
         await api.call('change_password', {
@@ -109,10 +111,22 @@ class ActorGrantService {
       }
     } on CloudApiException catch (e) {
       // Without a status no answer came; the change itself may have arrived.
+      // It ended the session (403) and the grant (401), so asking again is
+      // refused. A sign-in with the new password says whether it arrived.
+      if ((e.statusCode == null ||
+              e.statusCode == 403 ||
+              (e.statusCode == 401 && !allowed)) &&
+          await acquire(
+            user: target,
+            username: target.username,
+            password: newPassword,
+          )) {
+        return true;
+      }
       if (e.statusCode == null) {
         throw Exception(
           'Changing a password needs internet, and the server did not answer. '
-          'Try again. If that fails, sign in with the new password.',
+          'Try again with the same new password.',
         );
       }
       if (e.statusCode == 404) {

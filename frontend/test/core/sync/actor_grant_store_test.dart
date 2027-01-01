@@ -213,4 +213,66 @@ void main() {
     expect(sent[1]['auth'], 'Bearer short');
     expect(await store.grantFor('a'), 'grant-new');
   });
+
+  test('a password change whose answer was lost is settled', () async {
+    var cloud = 'old-password';
+    var lost = false;
+    var staysLost = true;
+    final service = ActorGrantService(
+      store: store,
+      apiUrl: 'https://example.test/pos-api',
+      licenseProvider: () async => 'license',
+      client: MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        http.Response answer(bool ok) => http.Response(
+          jsonEncode(
+            ok
+                ? {'ok': true, 'token': 'for-$cloud', 'grant': 'grant-$cloud'}
+                : {'ok': false, 'error': 'Invalid credentials.'},
+          ),
+          ok ? 200 : 401,
+        );
+        if (lost) throw http.ClientException('no internet');
+        switch (body['action']) {
+          case 'password_session':
+            return answer(body['grant'] == 'grant-$cloud');
+          case 'change_password':
+            if (req.headers['authorization'] != 'Bearer for-$cloud') {
+              return http.Response(
+                jsonEncode({'ok': false, 'error': 'Session no longer valid.'}),
+                403,
+              );
+            }
+            cloud = body['new_password'] as String;
+            lost = staysLost;
+            throw http.ClientException('cut off');
+          default:
+            return answer(body['password'] == cloud);
+        }
+      }),
+    );
+    Future<bool> change(String to) => service.changePassword(
+      actingUserId: 'a',
+      target: User(
+        id: 'a',
+        username: '0911111111',
+        passwordHash: '',
+        salt: '',
+        role: 'CASHIER',
+        createdAt: DateTime(2026),
+      ),
+      currentPassword: 'old-password',
+      newPassword: to,
+    );
+    await store.save('a', grant: 'grant-old-password');
+    await expectLater(change('new-password'), throwsException);
+    lost = false;
+    await expectLater(change('another-one'), throwsException);
+    expect(await change('new-password'), isTrue);
+    expect(await store.grantFor('a'), 'grant-new-password');
+    // Only the first answer is lost; the same request again is refused.
+    staysLost = false;
+    expect(await change('third-password'), isTrue);
+    expect(await store.grantFor('a'), 'grant-third-password');
+  });
 }

@@ -175,7 +175,7 @@ check runs inside the RPC as well as at the gateway.
 | `release_bulk_order` | POST | bulk_orders | Release for taking |
 | `unrelease_bulk_order`, `untake_bulk_order_line` | POST | OWNER_ONLY | Undo release or return goods |
 | `take_bulk_order_line` | POST | bulk_orders_take | Record goods handed over |
-| `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ |
+| `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ: all the chosen items, or none when one is refused |
 | `archive_bulk_order` | POST | bulk_orders | Save a finished faktur to history, paid or not |
 | `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur that is not in history, up to its rest; the drawer does not move |

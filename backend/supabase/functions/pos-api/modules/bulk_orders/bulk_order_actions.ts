@@ -283,9 +283,9 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
-// "Customer takes the rest later" writes one LATER take row
-// per chosen live line with its untaken quantity. take_core owns the released
-// and permission gates, inserts the row and writes no stock or workers' pay.
+// "Customer takes the rest later" writes one LATER take row per chosen live
+// line with its untaken quantity, all or none. take_core owns the released and
+// permission gates, inserts the row and writes no stock or workers' pay.
 export async function leaveBulkOrderForPickup(
   db: any,
   ctx: Ctx,
@@ -314,7 +314,7 @@ export async function leaveBulkOrderForPickup(
   const lines: any[] = Array.isArray(order.lines) ? order.lines : [];
   const takes: any[] = Array.isArray(order.takes) ? order.takes : [];
   const now = new Date().toISOString();
-  var written = 0;
+  const later: any[] = [];
   for (const line of lines) {
     if (line.deleted_at) continue;
     if (chosen && !chosen.has(str(line.id))) continue;
@@ -329,27 +329,25 @@ export async function leaveBulkOrderForPickup(
     }
     const untaken = active - taken;
     if (untaken <= 0) continue;
-    const { error } = await db.rpc("pos_bulk_order_take_core", {
-      p_customer: ctx.customerId,
-      p_actor: ctx.userId,
-      p_payload: {
-        bulk_order_take: {
-          id: crypto.randomUUID(),
-          order_id: orderId,
-          line_id: line.id,
-          kind: "LATER",
-          quantity_milliunits: untaken,
-          created_by: ctx.userId,
-          created_at: now,
-        },
-      },
+    later.push({
+      id: crypto.randomUUID(),
+      order_id: orderId,
+      line_id: line.id,
+      kind: "LATER",
+      quantity_milliunits: untaken,
+      created_by: ctx.userId,
+      created_at: now,
     });
-    if (error) return rpcFailure(error.message);
-    written++;
   }
-  if (written === 0) {
+  if (later.length === 0) {
     return json({ ok: false, error: "Nothing is left to give." }, 400);
   }
+  const { error } = await db.rpc("pos_bulk_order_take_all", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_takes: later,
+  });
+  if (error) return rpcFailure(error.message);
   return json({ ok: true });
 }
 

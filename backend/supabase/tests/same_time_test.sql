@@ -129,8 +129,29 @@ BEGIN
   ASSERT (SELECT taken_qty FROM public.picklist_items WHERE customer_id = t AND id = 'LI') = 7
     AND public.pos_pickup_used(t, 'sl') = 7000, 'the list says what was handed over';
 
+  -- The second phone, that heard only of its own 4, takes 2 off the sale.
+  ASSERT pg_temp.push(t, hash[2], 'd2', 'sale_pickup', 'kc',
+    jsonb_build_object('sale_pickup', jsonb_build_object('sale_id', 's1', 'sale_item_id', 'sl',
+      'kind', 'CANCEL', 'quantity_milliunits', 2000, 'created_at', now()))) = 'APPLIED', 'take off';
+  ASSERT pg_temp.push(t, hash[2], 'd2', 'picklist_item', 'LI', jsonb_build_object(
+    'picklist_item', jsonb_build_object('picklist_id', 'LL', 'product_name', 'Rice',
+      'requested_qty', 8, 'taken_qty', 4, 'undone_qty', 0, 'qty_scale', 1, 'sale_item_id', 'sl',
+      'pickup_milliunits', 8000, 'pickup_store_id', 'st', 'updated_at', now() + interval '1 minute'))) = 'APPLIED', 'smaller list';
+  ASSERT (SELECT (taken_qty * 1000 / qty_scale, requested_qty * 1000 / qty_scale, pickup_milliunits) = (7000, 8000, 8000)
+    FROM public.picklist_items WHERE customer_id = t AND id = 'LI'), '7 of 8 are given';
+
   -- A faktur two browsers opened together.
   INSERT INTO public.pos_customers(id, customer_id, name) VALUES ('cu', t, 'Abebe');
+
+  -- Deleted on one phone, changed later on another that did not know.
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'pos_customer', 'gone',
+    '{"customer":{"name":"Gone","updated_at":"2027-01-01T01:00:00Z"}}') = 'APPLIED', 'new customer';
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'pos_customer', 'gone',
+    '{"customer":{"name":"Gone","updated_at":"2027-01-01T02:00:00Z","deleted_at":"2027-01-01T02:00:00Z"}}') = 'APPLIED', 'deleted';
+  ASSERT pg_temp.push(t, hash[2], 'd2', 'pos_customer', 'gone',
+    '{"customer":{"name":"Gone","phone":"0911","updated_at":"2027-01-01T03:00:00Z"}}') = 'APPLIED', 'changed';
+  ASSERT (SELECT deleted_at IS NOT NULL AND phone = '0911' FROM public.pos_customers
+    WHERE customer_id = t AND id = 'gone'), 'stays deleted';
   INSERT INTO public.bulk_customers(id, customer_id, pos_customer_id, added_by, created_at, updated_at)
     VALUES ('bc', t, 'cu', 'own', now(), now());
   faktur := jsonb_build_object(
@@ -154,6 +175,21 @@ BEGIN
   ASSERT (SELECT quantity_milliunits FROM public.bulk_order_lines WHERE customer_id = t AND id = line) = 6000, 'first stays';
   -- An old web app says nothing of what it started from, and may still save.
   PERFORM public.pos_bulk_order_save_core(t, 'own', faktur #- '{bulk_order,based_on}', false);
+
+  -- Left for later: every item, or none when one is refused.
+  UPDATE public.bulk_orders SET released_at = now(), released_by = 'own' WHERE customer_id = t AND id = 'F';
+  BEGIN
+    PERFORM public.pos_bulk_order_take_all(t, 'own', jsonb_build_array(
+      jsonb_build_object('id', 'T1', 'order_id', 'F', 'line_id', line, 'kind', 'LATER', 'quantity_milliunits', 5000),
+      jsonb_build_object('id', 'T2', 'order_id', 'F', 'line_id', 'none', 'kind', 'LATER', 'quantity_milliunits', 1000)));
+    ASSERT false, 'an unknown line';
+  EXCEPTION WHEN raise_exception THEN
+    ASSERT SQLERRM = 'Faktur line has not landed.', SQLERRM;
+  END;
+  ASSERT NOT EXISTS (SELECT 1 FROM public.bulk_order_takes WHERE customer_id = t), 'none';
+  PERFORM public.pos_bulk_order_take_all(t, 'own', jsonb_build_array(
+    jsonb_build_object('id', 'T1', 'order_id', 'F', 'line_id', line, 'kind', 'LATER', 'quantity_milliunits', 5000)));
+  ASSERT EXISTS (SELECT 1 FROM public.bulk_order_takes WHERE customer_id = t AND id = 'T1'), 'all';
 
   -- A cancelled one stays cancelled and takes no payment.
   UPDATE public.bulk_orders SET status = 'CANCELLED', cancelled_at = now() WHERE customer_id = t AND id = 'F';

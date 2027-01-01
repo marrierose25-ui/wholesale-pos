@@ -236,6 +236,7 @@ sale; the worker can **Take back** one. A sale made offline is never lost
 because of rights.
 
 A new password needs internet, also on a phone or PC, and then works everywhere.
+If the internet is cut meanwhile, do it again with the same new password.
 
 A worker who left: deactivate, then delete. Their old sales keep the
 name. If their phone still has unsent sales, sign in on it as the owner: they

@@ -461,6 +461,36 @@ Deno.test("push: a request taken back after it was sent is applied again", async
   assertEquals(db.rpcCalls.filter((c) => c.fn === "pos_sync_apply").length, 2);
 });
 
+Deno.test("push: a change from a phone whose clock is ahead counts from now", async () => {
+  const db = seededDb();
+  const sent = async (updated_at: string) => {
+    await handleSyncRequest(
+      post({
+        action: "push",
+        license: await makeLicense(),
+        entries: [{
+          entryId: "e1",
+          entityType: "product",
+          entityId: "p-1",
+          operation: "upsert",
+          payload: { product: { name: "Sugar", updated_at } },
+        }],
+      }),
+      db,
+    );
+    return (db.mirrorRows[0].payload as any).product.updated_at;
+  };
+  const at = (minutes: number) =>
+    new Date(Date.now() + minutes * 60_000).toISOString();
+  for (const fine of [at(-60), at(5)]) {
+    if (await sent(fine) !== fine) throw new Error("a good time was changed");
+  }
+  const kept = Date.parse(await sent(at(120)));
+  if (Math.abs(kept - Date.now()) > 60_000) {
+    throw new Error("a time two hours ahead was kept");
+  }
+});
+
 Deno.test("push: inventory conflict remains deferred, never applied", async () => {
   const db = seededDb();
   db.applyVerdicts.set("sale-conflict", {

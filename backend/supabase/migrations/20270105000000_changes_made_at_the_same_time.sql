@@ -1,5 +1,5 @@
 -- Two people working at once, or one press sent twice, no longer lose or stop
--- each other's work. Plus two things the web app lost or allowed.
+-- each other's work. Plus what the web app lost, allowed or did by halves.
 
 CREATE FUNCTION public.pos_patch_function(p_name text, p_old text, p_new text) RETURNS void
     LANGUAGE plpgsql SET search_path TO ''
@@ -168,5 +168,51 @@ $new$);
           pr := pr || jsonb_build_object('code', rec.entity_id);
         END IF;$new$);
 END $do$;
+
+-- Goods of a ቀሪ እቃ sale given on one phone while another, that did not know,
+-- took some of them off the sale. The list keeps what it says was given; what
+-- came off the sale comes off the list at the end of the batch
+-- (pos_take_off_warehouse).
+SELECT public.pos_patch_function(
+  'public.pos_merge_sale_list_item(uuid,text,jsonb)',
+  $old$    IF v_old.id IS NOT NULL THEN
+      RETURN v_new || jsonb_build_object($old$,
+  $new$    IF v_old.pickup_milliunits > 0 AND NOT p_payload ? 'give'
+       AND v_old_total > v_msg_total THEN
+      RETURN v_new || jsonb_build_object(
+        'requested_qty', v_old.requested_qty, 'qty_scale', v_old.qty_scale,
+        'unit', v_old.unit, 'pickup_milliunits', v_old.pickup_milliunits,
+        'line_total_minor_units', v_old.line_total_minor_units,
+        'taken_qty', v_old_total - v_undone, 'undone_qty', v_undone,
+        'deleted_at', v_old.deleted_at,
+        'updated_at', GREATEST(v_at, v_old.updated_at + interval '1 microsecond'));
+    END IF;
+    IF v_old.id IS NOT NULL THEN
+      RETURN v_new || jsonb_build_object($new$);
+
+-- A customer deleted on one phone stays deleted when another phone, that did
+-- not know, changes their number. A sale or faktur of them still brings them
+-- back (pos_bring_customer_back).
+SELECT public.pos_patch_function(
+  'public.pos_sync_apply_inventory_base(uuid,integer,text)',
+  $old$          updated_at = EXCLUDED.updated_at,
+          deleted_at = EXCLUDED.deleted_at
+        WHERE public.pos_customers.updated_at IS NULL$old$,
+  $new$          updated_at = EXCLUDED.updated_at,
+          deleted_at = COALESCE(EXCLUDED.deleted_at, public.pos_customers.deleted_at)
+        WHERE public.pos_customers.updated_at IS NULL$new$);
+
+-- The browser leaves several items of a faktur for later: all of them or none.
+CREATE FUNCTION public.pos_bulk_order_take_all(p_customer uuid, p_actor text, p_takes jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE v_take jsonb;
+BEGIN
+  FOR v_take IN SELECT jsonb_array_elements(p_takes) LOOP
+    PERFORM public.pos_bulk_order_take_core(p_customer, p_actor,
+      jsonb_build_object('bulk_order_take', v_take));
+  END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION public.pos_bulk_order_take_all(uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_bulk_order_take_all(uuid, text, jsonb) TO service_role;
 
 DROP FUNCTION public.pos_patch_function(text, text, text);

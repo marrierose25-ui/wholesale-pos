@@ -677,6 +677,7 @@ async function push(
       staged.some((s) => s.entityType === entityType && s.entityId === entityId)
     ) await applyStaged();
     const now = new Date().toISOString();
+    notFromTheFuture(payload, now);
     const staging: Record<string, unknown> = {
       customer_id: auth.customerId,
       entity_type: entityType,
@@ -1136,6 +1137,20 @@ async function readJsonBody(
     return { ok: true, body: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {
     return { ok: false, status: 400, error: "Invalid JSON" };
+  }
+}
+
+/// The newest `updated_at` wins. A phone whose clock runs ahead would win
+/// against everybody until the real time catches up, so its change counts from
+/// now.
+// shortcut: a clock up to ten minutes ahead still wins for that long, compare
+// with the device's own clock if that is ever noticed.
+function notFromTheFuture(value: unknown, now: string): void {
+  if (!value || typeof value !== "object") return;
+  const row = value as Record<string, unknown>;
+  for (const [key, v] of Object.entries(row)) {
+    if (key !== "updated_at") notFromTheFuture(v, now);
+    else if (Date.parse(String(v)) > Date.parse(now) + 600_000) row[key] = now;
   }
 }
 

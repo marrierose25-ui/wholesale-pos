@@ -50,7 +50,9 @@ the line "No internet. Numbers may be old or missing." stands over it.
 - `sync` and the web backup of `pos-api` read with the same code:
   `functions/_shared/pull_pages.ts`. Change it and deploy both.
 - **Clock.** The device compares its clock with every answer. More than an hour
-  off shows a red line on every page; selling goes on.
+  off shows a red line on every page; selling goes on. A change whose
+  `updated_at` is more than ten minutes ahead counts from the time it arrived,
+  or nobody else could change that row until the real time catches up.
 - Suppliers, purchase orders, the audit log and receipt counters stay on their
   own device.
 
@@ -77,7 +79,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   of it.
 - An owner account can not be made or changed through sync, only online.
 - **A new password goes to the cloud first** (`password_session`) and is kept on
-  the device only when the cloud took it. So it needs internet. A new password
+  the device only when the cloud took it. So it needs internet. When the answer
+  got lost, asking again with the same new password settles it. A new password
   that arrives from the cloud ends the old one on every device.
 
 ## One truth on every device
@@ -105,7 +108,8 @@ the line "No internet. Numbers may be old or missing." stands over it.
   list. One device approves and another turns down: it ends as voided, because
   goods and money went back.
 - **A sale made offline is accepted** although its item was hidden, its store
-  closed or its customer deleted meanwhile; the customer comes back.
+  closed or its customer deleted meanwhile; the customer comes back. Only
+  changing a deleted customer's name or number does not bring them back.
 - **A deleted worker keeps a row on the server**, so a phone that was offline
   hears of it and refuses the sign-in.
 - **Two offline drawers** become the shop's one open drawer; their sales,
@@ -122,7 +126,8 @@ A give and an owner's undo of it travel with the line as
 counted stay in `picklist_items.give_ids`, so one sent twice counts once. Later
 goods get an `UNDO_PICKUP` row too. A row without `give` (an older app) sends
 only the new `taken_qty`: a lower one without a higher `undone_qty` never takes
-a give back.
+a give back. On a ቀሪ እቃ list such a row comes from goods taken off the
+sale: what was given stays, and the server takes the goods off its own list.
 
 - Selling takes stock off in the sale's own transaction, only from a store with
   `pos_direct_deduction`. Each line has one movement `stock:<line id>:deduct`
