@@ -95,9 +95,10 @@ For big orders that are paid over time.
    noted again.
 
 Turning a customer's **discount** on or off also offers new prices for their
-fakturs already filled: the old and new totals are shown first. Fakturs with
-money or goods on them, in history or cancelled keep their prices, and so does a
-price you typed.
+fakturs already filled: the old and new totals are shown first. A faktur whose
+total stays the same takes the new setting without asking, for items added
+later. Fakturs with money or goods on them, in history or cancelled keep their
+prices, and so does a price you typed.
 
 In every faktur **⋮ > History**, the **ቀሪ እቃ** button shows the same cards as
 Warehouse's ቀሪ እቃ history: one for each day goods were given or refunded.

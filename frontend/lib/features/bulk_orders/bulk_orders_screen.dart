@@ -983,7 +983,8 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
           );
           if (total == null) {
             left.add('$label: its items could not be read');
-          } else if (total != order.grandTotal) {
+          } else {
+            // Also when the total stays: items added later follow the switch.
             changes.add((order, total));
           }
         }
@@ -1001,20 +1002,15 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
     }
     if (!mounted || (changes.isEmpty && left.isEmpty)) return;
     final staying = left.isEmpty ? '' : 'Left as they are:\n${left.join('\n')}';
-    if (changes.isEmpty) {
-      await showResult(
-        context,
-        ok: true,
-        title: 'Filled fakturs not changed',
-        detail: staying,
-      );
-      return;
-    }
-    final agreed = await confirmAction(
+    final moved = [
+      for (final c in changes)
+        if (c.$2 != c.$1.grandTotal) c,
+    ];
+    final agreed = moved.isEmpty || await confirmAction(
       context,
       title: 'Change prices on filled fakturs too?',
       message: [
-        for (final (order, total) in changes)
+        for (final (order, total) in moved)
           '${order.numberLabel}: ${formatMoney(order.grandTotal)} → ${formatMoney(total)}',
         if (staying.isNotEmpty) '\n$staying',
       ].join('\n'),
@@ -1023,7 +1019,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
     if (!agreed || !mounted) return;
     var done = 0;
     final failed = <String>[];
-    for (final (seen, _) in changes) {
+    for (final (seen, total) in changes) {
       try {
         // Read again: someone may have changed it while the question was up.
         final order = await widget.repository.get(seen.id);
@@ -1035,19 +1031,23 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
           order: order.withDiscount(on),
           userId: user.id,
         );
-        done++;
+        if (total != seen.grandTotal) done++;
       } catch (e) {
         failed.add('${seen.numberLabel}: ${friendlyError(e)}');
       }
     }
-    if (!mounted) return;
+    final detail = [
+      ...failed,
+      if (moved.isEmpty && staying.isNotEmpty) staying,
+    ].join('\n');
+    if (!mounted || (moved.isEmpty && detail.isEmpty)) return;
     await showResult(
       context,
       ok: failed.isEmpty,
       title: done == 0
           ? 'Filled fakturs not changed'
           : 'Prices changed on ${plural(done, 'faktur')}',
-      detail: failed.join('\n'),
+      detail: detail,
     );
   }
 
