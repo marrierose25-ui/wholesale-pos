@@ -41,6 +41,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
   /// The signed-in person's grant, sent with a pull of
   /// [ownerTables] only: those rows need an owner, not just a licence.
   final Future<String?> Function()? _userGrantProvider;
+  /// Told about a grant the cloud no longer takes (the password was changed or
+  /// the account switched off), so the person is asked to sign in again.
+  final Future<void> Function(String grant)? _onGrantRefused;
   static const ownerTables = {'salesman_item_costs'};
 
   final http.Client _client;
@@ -50,6 +53,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     required this._licenseProvider,
     this._grantProvider,
     this._userGrantProvider,
+    this._onGrantRefused,
     http.Client? client,
   }) : _fnUrl = fnUrl.endsWith('/')
            ? fnUrl.substring(0, fnUrl.length - 1)
@@ -103,6 +107,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     required Future<String?> Function() licenseProvider,
     SyncGrantProvider? grantProvider,
     Future<String?> Function()? userGrantProvider,
+    Future<void> Function(String grant)? onGrantRefused,
     http.Client? client,
   }) {
     if (gatewayUrl.isNotEmpty) {
@@ -112,6 +117,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
         licenseProvider: licenseProvider,
         grantProvider: grantProvider,
         userGrantProvider: userGrantProvider,
+        onGrantRefused: onGrantRefused,
       );
     }
     final hasSecret = secretUrl.isNotEmpty && secretKey.isNotEmpty;
@@ -142,6 +148,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     // lookup, and a grant failure must only drop that one grant (leaving the
     // row deferred server-side), never the whole batch.
     final wireEntries = <Map<String, dynamic>>[];
+    final sentGrants = <String, String>{};
     for (final e in entries) {
       SyncActorGrantSet? grants;
       final provider = _grantProvider;
@@ -153,6 +160,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
         }
       }
       final primary = grants?.primary?.trim() ?? '';
+      if (primary.isNotEmpty) sentGrants[e.id] = primary;
       final byActor = grants?.byActor ?? const <String, String>{};
       wireEntries.add({
         // The outbox row id, echoed back per entry so the ack marks exactly
@@ -183,6 +191,8 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     final body = jsonEncode({
       'action': 'push',
       'license': license.trim(),
+      // Lets the server tell how far this device's clock is ahead.
+      'sentAt': DateTime.now().toUtc().toIso8601String(),
       'entries': wireEntries,
     });
 
@@ -258,6 +268,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     final acked = <String>{};
     final rejected = <SyncPushRejection>[];
     final deferredEntries = <String, String>{};
+    final refusedGrants = <String>{};
     var deferred = 0;
     for (final r in results.whereType<Map>()) {
       final status = '${r['status']}';
@@ -268,7 +279,11 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
       if (status == 'deferred') deferred++;
       if (resolvedId == null) continue;
       if (status == 'deferred') {
-        deferredEntries[resolvedId] = _deferralReason('${r['error'] ?? ''}');
+        final reason = '${r['error'] ?? ''}';
+        deferredEntries[resolvedId] = _deferralReason(reason);
+        if (reason.startsWith('ACTOR_AUTH_REQUIRED: actor grant')) {
+          refusedGrants.addAll([?sentGrants[resolvedId]]);
+        }
       }
       if (status == 'applied') {
         // Only a confirmed application is acked — 'stored'/'retryable'/
@@ -286,6 +301,12 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
         );
       }
     }
+    for (final grant in refusedGrants) {
+      // Forgetting it must not lose the answer for the rows that were sent.
+      try {
+        await _onGrantRefused?.call(grant);
+      } catch (_) {}
+    }
     return SyncPushOutcome(
       acked: acked,
       rejected: rejected,
@@ -300,7 +321,8 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
   static String _deferralReason(String raw) {
     final text = raw.trim();
     if (text.startsWith('ACTOR_AUTH_REQUIRED')) {
-      return 'the person who made it needs to sign in on this till';
+      return 'the person who made it needs to sign in on this till '
+          '(or an owner, if their account is off)';
     }
     if (text.startsWith('INVENTORY_CONFLICT')) {
       return 'stock needs owner review';

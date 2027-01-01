@@ -145,7 +145,14 @@ class SqflitePicklistRepository implements PicklistRepository {
         );
         if (currentRows.isEmpty) continue;
         final current = (currentRows.first['taken_qty'] as num?)?.toInt() ?? 0;
-        if (item.takenQty > (currentRows.first['requested_qty'] as int)) {
+        // Someone else may have given from it since the screen was opened.
+        if (item.takenWas != null &&
+            item.qtyScale != currentRows.first['qty_scale']) {
+          throw Exception('This list changed meanwhile. Open it again.');
+        }
+        final given = item.takenQty - (item.takenWas ?? current);
+        final taken = current + given;
+        if (taken < 0 || taken > (currentRows.first['requested_qty'] as int)) {
           throw Exception('More than the list has can not be given.');
         }
         await _recordTakeDelta(
@@ -153,16 +160,16 @@ class SqflitePicklistRepository implements PicklistRepository {
           picklistId: picklistId,
           itemRow: currentRows.first,
           oldTaken: current,
-          newTaken: item.takenQty,
+          newTaken: taken,
           userId: userId,
         );
         await txn.update(
           'picklist_items',
-          {'taken_qty': item.takenQty, 'updated_at': nowText},
+          {'taken_qty': taken, 'updated_at': nowText},
           where: 'id = ? AND picklist_id = ? AND deleted_at IS NULL',
           whereArgs: [item.id, picklistId],
         );
-        await _enqueueItem(txn, item.id);
+        await _enqueueItem(txn, item.id, given: given);
       }
 
       // Re-read every active item (not just the edited subset) so the status
@@ -358,7 +365,7 @@ class SqflitePicklistRepository implements PicklistRepository {
         where: 'id = ?',
         whereArgs: [itemId],
       );
-      await _enqueueItem(txn, itemId);
+      await _enqueueItem(txn, itemId, given: -quantity, undone: quantity);
       await _rederiveHeader(txn, picklistId, nowText);
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
@@ -669,8 +676,15 @@ class SqflitePicklistRepository implements PicklistRepository {
     );
   }
 
-  /// Queues one line item alongside its header.
-  static Future<void> _enqueueItem(DatabaseExecutor txn, String itemId) async {
+  /// Queues one line item alongside its header. A give or its undo also says
+  /// how much it changed, so the server adds up what two devices gave instead
+  /// of keeping the last one.
+  static Future<void> _enqueueItem(
+    DatabaseExecutor txn,
+    String itemId, {
+    int? given,
+    int undone = 0,
+  }) async {
     final rows = await txn.query(
       'picklist_items',
       where: 'id = ?',
@@ -678,11 +692,16 @@ class SqflitePicklistRepository implements PicklistRepository {
       limit: 1,
     );
     if (rows.isEmpty) return;
-    await SyncOutbox.upsertRow(
+    await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.picklistItem,
       entityId: itemId,
-      row: rows.first,
+      payload: {
+        SyncEntities.payloadKeys[SyncEntities.picklistItem]!:
+            SyncOutbox.timestampsToUtc(rows.first),
+        if (given != null)
+          'give': {'id': const Uuid().v4(), 'qty': given, 'undone': undone},
+      },
     );
   }
 }

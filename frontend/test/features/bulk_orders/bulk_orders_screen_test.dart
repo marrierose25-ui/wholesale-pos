@@ -156,6 +156,29 @@ class _FakeBulk implements BulkOrderRepository {
   );
 }
 
+/// Called Flour when it was put on the faktur.
+class _RenamedFlour implements ProductRepository {
+  @override
+  Future<List<Product>> getAllActive() async => [
+    Product(
+      id: 'prod-1',
+      name: 'White flour',
+      code: '1',
+      unit: 'Kg',
+      sellingPriceMinorUnits: 10000,
+      discountPriceMinorUnits: 9000,
+      createdAt: _now,
+      updatedAt: _now,
+    ),
+  ];
+
+  @override
+  Future<List<Product>> getAllInactive() async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 User _user({String role = 'OWNER', List<String> permissions = const []}) =>
     User(
       id: role == 'OWNER' ? 'owner-1' : 'u-1',
@@ -219,8 +242,9 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
-  testWidgets('the discount switch is saved on a faktur whose total stays', (
-    tester,
+  Future<_FakeBulk> turnDiscountOn(
+    WidgetTester tester,
+    List<BulkOrderLine> lines,
   ) async {
     final repo = _FakeBulk()
       ..customers = [
@@ -228,11 +252,15 @@ void main() {
           customer: PosCustomer(id: 'c-1', name: 'Almaz', createdAt: _now),
         ),
       ]
-      ..orders = [_order(lines: [])]
-      ..detail = _order(lines: []);
+      ..orders = [_order(lines: lines)]
+      ..detail = _order(lines: lines);
     await _pump(
       tester,
-      BulkOrdersScreen(repository: repo, currentUser: _user()),
+      BulkOrdersScreen(
+        repository: repo,
+        currentUser: _user(),
+        productRepository: _RenamedFlour(),
+      ),
     );
     await tester.tap(find.byKey(const ValueKey('faktur_city_none')));
     await tester.pumpAndSettle();
@@ -250,9 +278,29 @@ void main() {
     // The fakturs follow once "Discount is on" has closed by itself.
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
+    return repo;
+  }
 
+  testWidgets('the discount switch is saved on a faktur whose total stays', (
+    tester,
+  ) async {
+    final repo = await turnDiscountOn(tester, []);
     expect(repo.saved?.discountOn, isTrue);
     expect(find.text('Change prices on filled fakturs too?'), findsNothing);
+  });
+
+  testWidgets('the discount switch knows an item that was renamed', (
+    tester,
+  ) async {
+    final repo = await turnDiscountOn(tester, [_line()]);
+    expect(find.text('Change prices on filled fakturs too?'), findsOneWidget);
+    expect(repo.saved, isNull);
+    await tester.tap(find.text('Change prices'));
+    await tester.pumpAndSettle();
+    expect(repo.saved?.discountOn, isTrue);
+    expect(find.text('Prices changed on 1 faktur'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('city cards show owner city action only for the owner', (

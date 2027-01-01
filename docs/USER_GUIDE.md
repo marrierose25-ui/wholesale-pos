@@ -235,8 +235,12 @@ may answer requests presses **Yes**. Requests wait on **Register** and on the
 sale; the worker can **Take back** one. A sale made offline is never lost
 because of rights.
 
+A new password needs internet, also on a phone or PC, and then works everywhere.
+If the internet is cut meanwhile, do it again with the same new password.
+
 A worker who left: deactivate, then delete. Their old sales keep the
-name. **demo** is for practice; its sales do not count.
+name. If their phone still has unsent sales, sign in on it as the owner: they
+are sent under the owner's name. **demo** is for practice; its sales do not count.
 
 ## Settings
 

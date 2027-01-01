@@ -59,7 +59,20 @@ class ActorGrantStore {
         'expires_at': expiresAt?.toUtc().toIso8601String(),
       }),
     );
+    // What waited for this sign-in goes with the next sync, not hours later.
+    await _db.update(
+      'sync_outbox',
+      {'next_attempt_at': null},
+      where: 'synced_at IS NULL AND next_attempt_at IS NOT NULL',
+    );
   }
+
+  /// Drops a grant the cloud refused, so the app asks for the password again.
+  Future<void> forget(String grant) => _db.delete(
+    'settings',
+    where: 'key LIKE ? AND instr(value, ?) > 0',
+    whereArgs: ['$keyPrefix%', jsonEncode(grant)],
+  );
 
   /// The live grant for [userId], or null when absent/expired/malformed.
   /// Expiry is checked locally so an offline till does not queue a push it
@@ -122,11 +135,34 @@ class ActorGrantStore {
     // a missing actor — e.g. B's grant becoming the primary actor for A's
     // sale. A null primary leaves the row deferred server-side until the real
     // actor's grant can be attached; that is the correct outcome.
+    //
+    // One exception: an account that was switched off can never sign in again,
+    // so an owner who signs in here sends its work, under the owner's name.
+    final sender = await _isOff(primaryActor) && await _isOwner(currentUserId)
+        ? currentUserId
+        : primaryActor;
     return SyncActorGrantSet(
-      primary: primaryActor == null ? null : byActor[primaryActor],
+      primary: sender == null ? null : byActor[sender],
       byActor: byActor,
     );
   }
+
+  Future<bool> _isOff(String? userId) =>
+      _userIs(userId, '(is_active = 0 OR deleted_at IS NOT NULL)');
+
+  Future<bool> _isOwner(String? userId) => _userIs(
+    userId,
+    "role = 'OWNER' AND is_active = 1 AND deleted_at IS NULL",
+  );
+
+  Future<bool> _userIs(String? userId, String what) async =>
+      userId != null &&
+      (await _db.query(
+        'users',
+        columns: ['id'],
+        where: 'id = ? AND $what',
+        whereArgs: [userId],
+      )).isNotEmpty;
 
   /// Actor ids a queued row's payload claims, used ONLY to choose which
   /// locally stored grants to attach. The server never trusts these fields;

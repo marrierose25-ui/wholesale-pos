@@ -174,7 +174,7 @@ class _DriveCodeDialogState extends State<_DriveCodeDialog> {
         return;
       }
       if (done) {
-        Navigator.of(context).pop(true);
+        closeOnce(context, true);
       } else {
         _wait();
       }

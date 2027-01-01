@@ -305,6 +305,8 @@ export interface Session {
   /// Set on the session a device gets for its actor grant: it may only release
   /// the owner's voids (see VOID_RELEASE_ACTIONS).
   voidsOnly?: boolean;
+  /// The same kind of session for changing a password, and nothing else.
+  passwordOnly?: boolean;
 }
 
 // --- JWT signing/verification -------------------------------------------------
@@ -315,6 +317,7 @@ async function signJwt(
     role: string;
     tv: number;
     voidsOnly?: boolean;
+    passwordOnly?: boolean;
   },
   ttlSeconds = SESSION_TTL_SECONDS,
 ): Promise<string> {
@@ -350,6 +353,7 @@ async function verifyJwt(
     customerId: String(payload.cid),
     tv: Number(payload.tv ?? 0),
     voidsOnly: payload.voidsOnly === true,
+    passwordOnly: payload.passwordOnly === true,
   };
 }
 
@@ -747,23 +751,22 @@ async function issueActorGrant(db: any, body: any): Promise<Response> {
   });
 }
 
-/// Trades an OWNER's actor grant for a ten-minute session that can do nothing
-/// but release voids. The grant was minted from that owner's password on this
-/// very device, and it is what already proves who sold or changed a price, so
-/// a void does not need the password a second time.
-async function ownerVoidSession(db: any, body: any): Promise<Response> {
+/// The person an actor grant was given to on this very device. The grant was
+/// minted from their password here, so it says who asks without asking twice.
+async function grantUser(db: any, body: any) {
   const license = String(body.license ?? "");
   const grant = String(body.grant ?? "");
-  if (!license || !grant) {
-    return json({ ok: false, error: "Missing fields" }, 400);
-  }
+  const refuse = (error: string, status: number) => ({
+    refused: json({ ok: false, error }, status),
+  });
+  if (!license || !grant) return refuse("Missing fields", 400);
   if (license.length > MAX_LICENSE_LENGTH || grant.length > 256) {
-    return json({ ok: false, error: "Invalid credentials." }, 400);
+    return refuse("Invalid credentials.", 400);
   }
   const proof = await verifyStandaloneDeviceLicense(db, license);
-  if (!proof.ok) return json({ ok: false, error: proof.error }, proof.status);
+  if (!proof.ok) return refuse(proof.error, proof.status);
   const blocked = await probeAllowed(db, "posapi:grant", proof.activationCode);
-  if (blocked) return blocked;
+  if (blocked) return { refused: blocked };
 
   const hash = await db.rpc("pos_actor_grant_hash", { p_token: grant });
   if (hash.error) throw new Error(hash.error.message);
@@ -777,7 +780,24 @@ async function ownerVoidSession(db: any, body: any): Promise<Response> {
   const user = actor?.user_id
     ? await loadActiveUser(db, proof.customerId, actor.user_id)
     : null;
-  if (!user) return json({ ok: false, error: "Invalid credentials." }, 401);
+  if (!user) return refuse("Invalid credentials.", 401);
+  return {
+    user,
+    claims: {
+      sub: String(actor.user_id),
+      cid: proof.customerId,
+      role: user.role,
+      tv: user.tokenVersion,
+    },
+  };
+}
+
+/// Trades an OWNER's actor grant for a ten-minute session that can do nothing
+/// but release voids.
+async function ownerVoidSession(db: any, body: any): Promise<Response> {
+  const asked = await grantUser(db, body);
+  if ("refused" in asked) return asked.refused;
+  const { user, claims } = asked;
   // Also whoever may answer a void or a request. The token keeps their own
   // role, and every release is checked again.
   if (
@@ -787,14 +807,19 @@ async function ownerVoidSession(db: any, body: any): Promise<Response> {
   ) {
     return json({ ok: false, error: "Owner access required." }, 403);
   }
-  const token = await signJwt({
-    sub: actor.user_id,
-    cid: proof.customerId,
-    role: user.role,
-    tv: user.tokenVersion,
-    voidsOnly: true,
-  }, 600);
-  return json({ ok: true, token, user_id: actor.user_id });
+  const token = await signJwt({ ...claims, voidsOnly: true }, 600);
+  return json({ ok: true, token, user_id: claims.sub });
+}
+
+/// Trades an actor grant for a ten-minute session that can only change a
+/// password. `change_password` still asks for the current one, and
+/// `reset_password` still wants an owner.
+async function passwordSession(db: any, body: any): Promise<Response> {
+  const asked = await grantUser(db, body);
+  if ("refused" in asked) return asked.refused;
+  const { claims } = asked;
+  const token = await signJwt({ ...claims, passwordOnly: true }, 600);
+  return json({ ok: true, token, user_id: claims.sub });
 }
 
 /// Best-effort grant revocation. Token-version bumps already invalidate grants
@@ -1127,6 +1152,7 @@ export {
   normalizePhone,
   OWNER,
   ownerVoidSession,
+  passwordSession,
   PBKDF2_ITERATIONS,
   PBKDF2_SUPPORTED_ITERATIONS,
   publicSourceAllowed,

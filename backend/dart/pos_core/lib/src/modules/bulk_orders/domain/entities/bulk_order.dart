@@ -38,6 +38,10 @@ class BulkOrder {
   final DateTime? restMovedAt;
   final String? restMovedBy;
 
+  /// When the faktur this edit started from was last changed — never stored.
+  /// The server refuses the save when someone changed it since.
+  final DateTime? basedOn;
+
   /// Display name of the customer, joined by the repository — never stored.
   final String? customerName;
 
@@ -70,6 +74,7 @@ class BulkOrder {
     this.archivedBy,
     this.restMovedAt,
     this.restMovedBy,
+    this.basedOn,
     this.customerName,
     this.lines = const [],
     this.takes = const [],
@@ -88,7 +93,8 @@ class BulkOrder {
     note: note,
     createdBy: createdBy,
     createdAt: createdAt,
-    updatedAt: updatedAt,
+    updatedAt: DateTime.now(),
+    basedOn: updatedAt,
     checkedAt: checkedAt,
     checkedBy: checkedBy,
     paidStepAt: paidStepAt,

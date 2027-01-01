@@ -119,7 +119,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
           activating
               ? '${user.username} will be able to sign in again.'
               : '${user.username} will no longer be able to sign in. '
-                    'Existing sales remain attributed to them.',
+                    'Existing sales remain attributed to them. If their phone '
+                    'still has unsent sales, sign in on it as the owner to '
+                    'send them.',
         ),
         actions: [
           TextButton(
@@ -526,7 +528,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         permissions: _ownerAccess ? const [] : kDefaultStaffPermissions,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));
@@ -668,7 +670,7 @@ class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
         actingUserId: widget.actingUserId,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));
@@ -784,7 +786,7 @@ class _EditPhoneDialogState extends State<_EditPhoneDialog> {
         actingUserId: widget.actingUserId,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      closeOnce(context, true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = friendlyError(e));

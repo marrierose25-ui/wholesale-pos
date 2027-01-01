@@ -332,6 +332,29 @@ void main() {
     expect(row['qty_scale'], 1000);
   });
 
+  test('gives from two open screens add up, and say how much', () async {
+    await seedOwner(db);
+    await repository.createPicklist(header(), [item()]);
+    final seen = (await repository.getItems('p1')).single;
+    Future<void> give(int n) => repository.updateItemQuantities('p1', [
+      seen.copyWith(takenQty: seen.takenQty + n),
+    ], userId: 'u1');
+    await db.delete('sync_outbox');
+    await give(2);
+    await give(2);
+    await expectLater(give(2), throwsException);
+    await repository.undoGive('p1', 'i1', 1, userId: 'u1');
+
+    expect((await repository.getItems('p1')).single.takenQty, 3);
+    final gives = [
+      for (final row in await outbox(SyncEntities.picklistItem))
+        (jsonDecode(row['payload'] as String) as Map)['give'] as Map,
+    ];
+    expect([for (final g in gives) (g['qty'], g['undone'])],
+        [(2, 0), (2, 0), (-1, 1)]);
+    expect({for (final g in gives) g['id']}, hasLength(3));
+  });
+
   test('a waiting give of 5 and an undo of 2 end at 3 on both', () async {
     await seedOwner(db);
     final dir = await Directory.systemTemp.createTemp('undo');

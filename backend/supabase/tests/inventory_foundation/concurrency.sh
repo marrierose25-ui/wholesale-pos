@@ -182,9 +182,9 @@ stage product p-name-sync '{"product":{"name":" concurrent ITEM ","code":"PSYNC"
 $PSQL -c "SELECT public.pos_sync_apply('$CUST', 500, 'fp-rc')" >/tmp/rc_name_sync.out 2>&1
 N=$($PSQL -c "SELECT count(*) FROM pos_products WHERE customer_id='$CUST' AND lower(btrim(name))='concurrent item'")
 [ "$N" = "1" ] || { echo "FAIL N2: sync created duplicate product" >&2; exit 1; }
-R=$($PSQL -c "SELECT count(*) FROM sync_mirror WHERE customer_id='$CUST' AND entity_type='product' AND entity_id='p-name-sync' AND apply_status='REJECTED' AND apply_error LIKE '%already exists%'")
-[ "$R" = "1" ] || { echo "FAIL N2: sync duplicate was not rejected" >&2; exit 1; }
-echo "PASS N2: sync product duplicate rejected with the same name rule"
+R=$($PSQL -c "SELECT name FROM pos_products WHERE customer_id='$CUST' AND id='p-name-sync'")
+[ "$R" = "concurrent ITEM (2)" ] || { echo "FAIL N2: sync duplicate landed as '$R'" >&2; exit 1; }
+echo "PASS N2: a phone's item with a taken name lands under a name of its own"
 
 si_payload() { # $1=store_id $2=product_id
   printf '{"store_inventory":{"store_id":"%s","product_id":"%s","on_hand_milliunits":5000,"reorder_milliunits":100,"created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-01T00:00:00Z","deleted_at":null}}' "$1" "$2"

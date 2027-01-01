@@ -149,7 +149,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     if (!await widget.onEditSale!(context) || !mounted) return;
     _changed = true;
     await _load();
-    if (mounted && _items.isEmpty) Navigator.of(context).pop(true);
+    if (mounted && _items.isEmpty) closeOnce(context, true);
   }
 
   /// Soft-deletes one line. Deleting the last line also removes the header,
@@ -181,7 +181,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     _changed = true;
     await _load();
     if (!mounted) return;
-    if (_items.isEmpty) Navigator.of(context).pop(true);
+    if (_items.isEmpty) closeOnce(context, true);
   }
 
   Future<void> _undoGive(PicklistItem item) async {
@@ -300,7 +300,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     if (done && mounted) {
       _changed = true;
       await _load();
-      if (mounted && _items.isEmpty) Navigator.of(context).pop(true);
+      if (mounted && _items.isEmpty) closeOnce(context, true);
     }
     return true;
   }

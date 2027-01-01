@@ -945,7 +945,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
     }
     if (!mounted) return;
     if (fresh != null && !fresh.hasPickupLeft) {
-      Navigator.of(context).pop();
+      closeOnce(context);
       return;
     }
     setState(() {
@@ -1335,7 +1335,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
       if (!mounted) return;
       final fresh = all.where((o) => o.saleId == _order.saleId).firstOrNull;
       if (fresh == null) {
-        Navigator.of(context).pop();
+        closeOnce(context);
         return;
       }
       setState(() => _order = fresh);

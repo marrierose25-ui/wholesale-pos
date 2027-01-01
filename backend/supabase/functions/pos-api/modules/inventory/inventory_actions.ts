@@ -782,8 +782,9 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
   }
   const sell = Number(p.selling_price_minor_units);
   const buy = Number(p.bought_price_minor_units ?? 0);
+  const workers = Number(p.workers_price_minor_units ?? 0);
   if (
-    !Number.isInteger(sell) || sell < 0 || !Number.isInteger(buy) || buy < 0
+    [sell, buy, workers].some((n) => !Number.isInteger(n) || n < 0)
   ) {
     return json({
       ok: false,
@@ -818,6 +819,7 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       discount_price_minor_units: p.discount_price_minor_units ?? null,
       // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
+      workers_price_minor_units: workers,
       pack_units_json: typeof p.pack_units_json === "string"
         ? p.pack_units_json
         : null,
@@ -858,8 +860,9 @@ export async function createInventoryProductMulti(
   }
   const sell = Number(p.selling_price_minor_units);
   const buy = Number(p.bought_price_minor_units ?? 0);
+  const workers = Number(p.workers_price_minor_units ?? 0);
   if (
-    !Number.isInteger(sell) || sell < 0 || !Number.isInteger(buy) || buy < 0
+    [sell, buy, workers].some((n) => !Number.isInteger(n) || n < 0)
   ) {
     return json({
       ok: false,
@@ -908,6 +911,7 @@ export async function createInventoryProductMulti(
       discount_price_minor_units: p.discount_price_minor_units ?? null,
       // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
+      workers_price_minor_units: workers,
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,
       image_id: str(p.image_id) || undefined,

@@ -200,7 +200,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                           name: name.text.trim(),
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -256,7 +256,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                           name: name.text.trim(),
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -889,7 +889,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           cityId: cityId,
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(
@@ -961,6 +961,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
     final user = widget.currentUser;
     final changes = <(BulkOrder, int)>[];
     final left = <String>[];
+    Map<String, Product>? products;
     try {
       final mine = (await widget.repository.list()).where(
         (o) => o.customerId == b.customer.id && o.discountOn != on,
@@ -979,7 +980,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
           final total = BulkOrderMath.totalWithDiscount(
             order,
             on,
-            await _productsOf(order),
+            products ??= await _allProducts(),
           );
           if (total == null) {
             left.add('$label: its items could not be read');
@@ -1045,29 +1046,21 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
       context,
       ok: failed.isEmpty,
       title: done == 0
-          ? 'Filled fakturs not changed'
+          ? 'No prices changed on filled fakturs'
           : 'Prices changed on ${plural(done, 'faktur')}',
       detail: detail,
     );
   }
 
-  /// The items of [order], as the editor reads them.
-  Future<Map<String, Product>> _productsOf(BulkOrder order) async {
-    final products = <String, Product>{};
-    for (final line in order.lines) {
-      if (line.isDeleted) continue;
-      final matches = await widget.posInventory?.searchProducts(
-        storeId: order.storeId,
-        query: line.productNameSnapshot,
-        // The name also matches longer names, sorted before or after it.
-        limit: 200,
-      );
-      for (final m in matches ?? const <PosInventoryProductMatch>[]) {
-        if (m.product.id == line.productId) products[line.productId] = m.product;
-      }
-    }
-    return products;
-  }
+  /// By id and read once: an item may have been renamed or taken out of use
+  /// since it was put on a faktur.
+  Future<Map<String, Product>> _allProducts() async => {
+    for (final p in [
+      ...?await widget.productRepository?.getAllInactive(),
+      ...?await widget.productRepository?.getAllActive(),
+    ])
+      p.id: p,
+  };
 
   Future<void> _moveCustomer(BulkCustomer b) async {
     String? target = _cities
@@ -1108,7 +1101,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                           cityId: target!,
                           userId: widget.currentUser.id,
                         );
-                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        if (ctx.mounted) closeOnce(ctx, true);
                       } catch (e) {
                         if (!ctx.mounted) return;
                         await showResult(

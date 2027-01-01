@@ -481,6 +481,11 @@ void main() {
     expect(await onHand('sugar'), stockStart);
     expect((await db.query('bulk_orders', where: "id = 'f1'")).single['status'],
         'CANCELLED');
+    await expectLater(
+      bulk.save(order: order(), userId: 'owner-1'),
+      throwsA(predicate((e) => '$e'.contains('This faktur was cancelled.'))),
+    );
+    expect(await onHand('sugar'), stockStart);
   });
 
   test('9. leaveForPickup marks rest later, Finished, handover takes no stock',

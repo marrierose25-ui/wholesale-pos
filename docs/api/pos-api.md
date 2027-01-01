@@ -1,6 +1,6 @@
 # pos-api actions
 
-All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Five actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`, `owner_void_session`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
+All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Six actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`, `owner_void_session`, `password_session`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
 
 ## Auth Module
 
@@ -11,13 +11,14 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `has_users` | POST | ❌ | Tenant probe |
 | `issue_actor_grant` | POST | ❌ | Password + license verified device grant for sync |
 | `owner_void_session` | POST | ❌ | Owner's grant + license: a session that can only void and decide voids |
+| `password_session` | POST | ❌ | A person's grant + license: a session that can only change passwords |
 | `change_password` | POST | AUTH | Rotate own secret |
 
 ## Catalog Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | POST | POS / PURCHASED | The whole catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
+| `list_products` | POST | POS / PURCHASED / BULK_ORDERS | The whole catalogue; rows for those without `purchased` omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
 | `save_product` | POST | INVENTORY | Upsert product |
 | `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
@@ -170,11 +171,11 @@ check runs inside the RPC as well as at the gateway.
 | Action | Method | Requires Auth | Summary |
 | --- | --- | --- | --- |
 | `list_bulk_orders`, `get_bulk_order` | POST | bulk_orders or bulk_orders_take | Orders, lines, takes, payments and derived totals |
-| `save_bulk_order` | POST | bulk_orders | Create or edit; owner only after release |
+| `save_bulk_order` | POST | bulk_orders | Create or edit; owner only after release. `based_on` is the `updated_at` the edit started from; refused when someone changed the faktur since |
 | `release_bulk_order` | POST | bulk_orders | Release for taking |
 | `unrelease_bulk_order`, `untake_bulk_order_line` | POST | OWNER_ONLY | Undo release or return goods |
 | `take_bulk_order_line` | POST | bulk_orders_take | Record goods handed over |
-| `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ |
+| `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ: all the chosen items, or none when one is refused |
 | `archive_bulk_order` | POST | bulk_orders | Save a finished faktur to history, paid or not |
 | `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
 | `faktur_pay` | POST | OWNER_ONLY | Note a cash or bank payment on one faktur that is not in history, up to its rest; the drawer does not move |
@@ -229,7 +230,7 @@ The scale is 1 for whole units or 1000 for thousandths. Give requests send
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `create_picklist` | POST | WAREHOUSE | New picklist with items |
-| `update_picklist_items` | POST | WAREHOUSE | How much of each line is given; never more than it asks for, never back |
+| `update_picklist_items` | POST | WAREHOUSE | How much of each line is given; never more than it asks for, never back. `was` is what the screen showed: with it the difference is added to what others gave |
 | `delete_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Remove a line |
 | `delete_picklist` | POST | WAREHOUSE / WAREHOUSE_FILL | Cancel entire picklist |
 | `list_picklists` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Paginated, filterable |
@@ -268,7 +269,7 @@ collect-later sale and lists made by hand stay free to change.
 | `create_user` | POST | OWNER_ONLY | Add staff member |
 | `set_user_permissions` | POST | OWNER_ONLY | Toggle feature access |
 | `set_user_phone` | POST | OWNER_ONLY | Update contact number |
-| `reset_password` | POST | OWNER_ONLY | Reset credentials |
+| `reset_password` | POST | OWNER_ONLY | Reset credentials, by `target_user_id` or else `target_username` |
 | `set_user_active` | POST | OWNER_ONLY | Activate/deactivate |
 | `delete_user` | POST | OWNER_ONLY | Mark the account deleted; the row stays so every device learns of it |
 

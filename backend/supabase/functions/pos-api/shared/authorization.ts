@@ -87,7 +87,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   dashboard_summary: ["dashboard"],
   revenue_trend: ["dashboard"],
   // POS / products
-  list_products: ["pos", "purchased"],
+  // Fakturs too: the discount switch prices filled ones by it.
+  list_products: ["pos", "purchased", "bulk_orders"],
   save_product: ["inventory"],
   update_product: ["inventory"],
   next_receipt_number: ["pos"],
@@ -253,6 +254,12 @@ async function checkAuthorization(
 ): Promise<{ ctx?: Ctx; error?: string; status?: number }> {
   if (!session) return { error: "Not signed in.", status: 401 };
   if (session.voidsOnly && !VOID_RELEASE_ACTIONS.has(action)) {
+    return { error: "Sign in to do this.", status: 403 };
+  }
+  if (
+    session.passwordOnly && action !== "change_password" &&
+    action !== "reset_password"
+  ) {
     return { error: "Sign in to do this.", status: 403 };
   }
   const actor = await loadActiveUser(db, session.customerId, session.userId);

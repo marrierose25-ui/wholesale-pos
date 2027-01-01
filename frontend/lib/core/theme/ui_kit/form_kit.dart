@@ -948,6 +948,14 @@ class EditorBottomBar extends StatelessWidget {
   );
 }
 
+/// Closes the window or page of [context] after a save. It may be closing
+/// already (Cancel was pressed meanwhile): another pop would then take away the
+/// page under it, and leave a blank screen.
+void closeOnce(BuildContext context, [Object? result]) {
+  if (ModalRoute.of(context)?.isActive == false) return;
+  Navigator.of(context).pop(result);
+}
+
 /// Shared dialog chrome for every round-3 dialog: title (+ badge), body,
 /// hairline, right-aligned buttons.
 class KitDialog extends StatelessWidget {

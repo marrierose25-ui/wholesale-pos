@@ -143,7 +143,7 @@ void main() {
     expect(rows.first['quantity_milliunits'], 10000);
 
     await picklists.updateItemQuantities(picklistId, [
-      line.copyWith(takenQty: 30),
+      (await picklists.getItems(picklistId)).single.copyWith(takenQty: 30),
     ]);
     rows = await db.query(
       'sale_pickups',
@@ -153,12 +153,15 @@ void main() {
     expect(rows.length, 2);
     expect(rows[1]['quantity_milliunits'], 20000);
 
-    await expectLater(
-      picklists.updateItemQuantities(picklistId, [
-        line.copyWith(takenQty: 10),
-      ]),
-      throwsA(isA<Exception>()),
-    );
+    // A screen still showing 0 given can not give its 10 again.
+    for (final stale in [line, (await picklists.getItems(picklistId)).single]) {
+      await expectLater(
+        picklists.updateItemQuantities(picklistId, [
+          stale.copyWith(takenQty: 10),
+        ]),
+        throwsA(isA<Exception>()),
+      );
+    }
   });
 
   test('undo give puts the ቀሪ እቃ and the list back', () async {
@@ -209,7 +212,7 @@ void main() {
 
     // Given again, it is as if nothing was undone.
     await picklists.updateItemQuantities(listId, [
-      line.copyWith(takenQty: 30),
+      (await picklists.getItems(listId)).single.copyWith(takenQty: 30),
     ]);
     waiting = (await pickups.listWaiting()).single.lines.single;
     expect(waiting.collectedMilliunits, 30000);
