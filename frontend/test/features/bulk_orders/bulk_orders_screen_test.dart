@@ -236,7 +236,14 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('faktur_city_none')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(MoreMenu).last);
+    // The customer's own menu, not the page's.
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is MoreMenu &&
+            w.items.any((i) => i.label == 'Turn discount on'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Turn discount on'));
     await tester.pumpAndSettle();
