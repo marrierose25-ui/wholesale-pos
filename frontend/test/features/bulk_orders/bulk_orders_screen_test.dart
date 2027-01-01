@@ -247,6 +247,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Turn discount on'));
     await tester.pumpAndSettle();
+    // The fakturs follow once "Discount is on" has closed by itself.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
 
     expect(repo.saved?.discountOn, isTrue);
     expect(find.text('Change prices on filled fakturs too?'), findsNothing);
