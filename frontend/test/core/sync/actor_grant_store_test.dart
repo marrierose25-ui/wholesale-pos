@@ -167,7 +167,11 @@ void main() {
     );
     await db.update('sync_outbox', {'next_attempt_at': '2099-01-01T00:00:00Z'});
     await store.save('a', grant: 'grant-new');
-    expect((await db.query('sync_outbox')).single['next_attempt_at'], isNull);
+    // The two customers every shop starts with wait there too.
+    expect(
+      [for (final r in await db.query('sync_outbox')) r['next_attempt_at']],
+      [null, null, null],
+    );
   });
 
   test('a password change asks the cloud with the grant', () async {
