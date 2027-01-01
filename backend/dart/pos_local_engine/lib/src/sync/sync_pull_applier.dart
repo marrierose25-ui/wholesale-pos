@@ -771,8 +771,7 @@ class SyncPullApplier {
 
       if (await _exists(txn, 'users', id)) {
         // A credential created, reset or rotated in the browser has to land or
-        // the account can only sign in on the web. Only the cloud pair is
-        // written: the local pair may hold a newer password set on this PC.
+        // the account can only sign in on the web.
         await _refreshUserState(txn, id, row, credential);
         continue;
       }
@@ -843,6 +842,11 @@ class SyncPullApplier {
         await _twinForUsername(txn, name) == null;
     final values = <String, Object?>{
       ...credential,
+      // A new password in the cloud ends the old one here too.
+      if (!isDemo && await _newCredential(txn, id, credential)) ...{
+        'password_hash': cloudAccountMarker,
+        'salt': '',
+      },
       if (renamed) 'username': name,
       // The training account keeps its role and can never be switched off;
       // everything else follows the cloud.
@@ -855,6 +859,28 @@ class SyncPullApplier {
       await txn.update('users', values, where: 'id = ?', whereArgs: [id]);
     });
   }
+
+  /// Whether [credential] is another password than the cloud one known here. An
+  /// owner whose own change was refused (older versions queued it) keeps the
+  /// local one: nobody could reset theirs if they forgot the one before.
+  Future<bool> _newCredential(
+    Transaction txn,
+    String id,
+    Map<String, Object?> credential,
+  ) async {
+    final hash = credential['cloud_pw_hash'];
+    if (hash is! String || !_cloudHash.hasMatch(hash)) return false;
+    final known = await txn.rawQuery(
+      'SELECT 1 FROM users u WHERE u.id = ? AND (u.cloud_pw_hash = ? OR EXISTS '
+      "(SELECT 1 FROM sync_outbox o WHERE o.entity_type = 'user' "
+      "AND o.entity_id = u.id AND o.status = 'quarantined'))",
+      [id, hash],
+    );
+    return known.isEmpty;
+  }
+
+  /// What `pos-api` stores for a password. Anything else signs nobody in.
+  static final _cloudHash = RegExp(r'^\d{1,9}\$[A-Za-z0-9+/]+={0,2}$');
 
   /// jsonb arrives as a decoded list, a text column as the JSON text itself.
   static String _permissionsJson(Object? value) {

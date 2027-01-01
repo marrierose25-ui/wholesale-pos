@@ -75,6 +75,7 @@ const product = {
   unit: "pcs",
   selling_price_minor_units: 5000,
   bought_price_minor_units: 4000,
+  workers_price_minor_units: 700,
 };
 
 function assertLogged(db: MockDb) {
@@ -86,6 +87,11 @@ function assertLogged(db: MockDb) {
     String(r.action).startsWith("PRODUCT_CREATED")
   );
   assertEquals(old, []);
+  const made = db.rpcCalls.find((c) =>
+    c.name.startsWith("pos_create_inventory_product")
+  )!;
+  const sent = made.params.p_product as Record<string, unknown>;
+  assertEquals(sent.workers_price_minor_units, 700);
 }
 
 Deno.test("create_inventory_product logs the new row once", async () => {

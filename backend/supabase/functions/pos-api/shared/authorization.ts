@@ -255,6 +255,12 @@ async function checkAuthorization(
   if (session.voidsOnly && !VOID_RELEASE_ACTIONS.has(action)) {
     return { error: "Sign in to do this.", status: 403 };
   }
+  if (
+    session.passwordOnly && action !== "change_password" &&
+    action !== "reset_password"
+  ) {
+    return { error: "Sign in to do this.", status: 403 };
+  }
   const actor = await loadActiveUser(db, session.customerId, session.userId);
   if (!actor) return { error: "Session no longer valid.", status: 403 };
   if (session.tv !== actor.tokenVersion) {

@@ -328,6 +328,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       createdBy: base?.createdBy ?? widget.currentUser.id,
       createdAt: base?.createdAt ?? now,
       updatedAt: now,
+      basedOn: base?.updatedAt,
       checkedAt: base?.checkedAt,
       checkedBy: base?.checkedBy,
       paidStepAt: base?.paidStepAt,

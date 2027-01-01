@@ -136,6 +136,53 @@ void main() {
     );
   });
 
+  test('A new password goes to the cloud first, or is not changed', () async {
+    final owner = await repository.createFirstOwner(
+      '0911111111',
+      'long-strong-password',
+    );
+    await db.delete('sync_outbox');
+    var online = false;
+    final sent = <String>[];
+    final withCloud = SqfliteUserRepository(
+      db,
+      cloudPassword: ({
+        required actingUserId,
+        required target,
+        required newPassword,
+        currentPassword,
+      }) async {
+        if (!online) throw Exception('needs internet');
+        sent.add('${target.username} $currentPassword $newPassword');
+        return true;
+      },
+    );
+    Future<void> change() => withCloud.changePassword(
+      userId: owner.id,
+      currentPassword: 'long-strong-password',
+      newPassword: 'new-strong-password',
+    );
+
+    await expectLater(change(), throwsException);
+    expect(
+      await repository.authenticate('0911111111', 'long-strong-password'),
+      isNotNull,
+    );
+
+    online = true;
+    await change();
+    expect(sent, ['0911111111 long-strong-password new-strong-password']);
+    expect(
+      await repository.authenticate('0911111111', 'new-strong-password'),
+      isNotNull,
+    );
+    // The server already has it: nothing waits that it would refuse.
+    expect(
+      await db.query('sync_outbox', where: "entity_type = 'user'"),
+      isEmpty,
+    );
+  });
+
   test('Rejects a wrong current password and invalid roles', () async {
     final owner = await repository.createFirstOwner(
       '0911111111',

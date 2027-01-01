@@ -591,7 +591,11 @@ const grantRpc = {
       ? [{ user_id: grants[p.p_grant_hash] }]
       : [],
 };
-async function voidSession(grant: string, license?: string) {
+async function voidSession(
+  grant: string,
+  license?: string,
+  action = "owner_void_session",
+) {
   resetMockRateLimits();
   const db = seedDb(grantRpc);
   const res = await handleRequest(
@@ -599,7 +603,7 @@ async function voidSession(grant: string, license?: string) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        action: "owner_void_session",
+        action,
         license: license ?? await makeLicense(),
         grant,
       }),
@@ -652,4 +656,43 @@ Deno.test("delete_user keeps the row, also for a worker without history", async 
   const row = db.table("pos_users").find((u) => u.id === CASHIER_ID);
   assertEquals(row?.active, false);
   assert(row?.deleted_at);
+});
+
+Deno.test("password_session: changes a password and nothing else", async () => {
+  const open = (grant: string) =>
+    voidSession(grant, undefined, "password_session");
+  assertEquals((await open("made-up")).status, 401);
+  for (const grant of ["g-owner", "g-cash"]) {
+    const { db, status, json } = await open(grant);
+    assertEquals(status, 200);
+    const call = async (action: string, body = {}) => {
+      const res = await handleRequest(
+        new Request("http://localhost/pos-api", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${json.token}`,
+          },
+          body: JSON.stringify({ action, ...body }),
+        }),
+        db,
+      );
+      await res.body?.cancel();
+      return res.status;
+    };
+    for (const action of ["list_users", "set_user_active", "decide_void"]) {
+      assertEquals(await call(action), 403, `${grant} ${action}`);
+    }
+    // The phone knows the cashier under an id of its own.
+    assertEquals(
+      await call("reset_password", {
+        target_user_id: "phone-id",
+        target_username: "CASH",
+        new_password: "new-password",
+      }),
+      grant === "g-owner" ? 200 : 403,
+    );
+    const cashier = db.table("pos_users").find((r: any) => r.id === CASHIER_ID);
+    assertEquals(!!cashier!.pw_hash, grant === "g-owner");
+  }
 });

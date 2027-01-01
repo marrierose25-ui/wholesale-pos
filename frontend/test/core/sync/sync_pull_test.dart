@@ -408,6 +408,38 @@ void main() {
       expect(await repository.authenticate('0700000001', 'wrong-one'), isNull);
     });
 
+    test('a new password in the cloud ends the old one on this device', () async {
+      final repository = SqfliteUserRepository(db);
+      final saltBytes = List<int>.generate(16, (i) => i + 1);
+      Future<void> pull(String password) async => SyncPullApplier(db).apply(
+        pageOf('users', [
+          cloudUser(
+            pwSalt: base64.encode(saltBytes),
+            pwHash: await cloudCredential(password, saltBytes),
+          ),
+        ]),
+      );
+      Future<bool> opens(String password) async =>
+          await repository.authenticate('0700000001', password) != null;
+
+      await pull('first-password');
+      // What a password change on this device leaves behind.
+      await db.update('users', {
+        'password_hash': await cloudCredential('first-password', saltBytes),
+        'salt': base64.encode(saltBytes),
+      });
+      await pull('first-password');
+      expect(
+        (await db.query('users')).single['password_hash'],
+        isNot(SyncPullApplier.cloudAccountMarker),
+        reason: 'the same password again changes nothing',
+      );
+
+      await pull('second-password');
+      expect(await opens('first-password'), isFalse);
+      expect(await opens('second-password'), isTrue);
+    });
+
     test('merges the web demo credential onto this till\'s demo login', () async {
       // Every install seeds its own `demo` row; the browser seeds one too. Two
       // rows would mean the owner's browser password cannot open the demo here.

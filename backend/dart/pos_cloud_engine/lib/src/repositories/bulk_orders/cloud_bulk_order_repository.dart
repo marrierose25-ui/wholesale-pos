@@ -89,7 +89,10 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     String? bankName,
   }) async {
     await _api.call('save_bulk_order', {
-      'bulk_order': order.toMap(),
+      'bulk_order': {
+        ...order.toMap(),
+        'based_on': ?order.basedOn?.toIso8601String(),
+      },
       'lines': [for (final line in order.lines) line.toMap()],
       if (refundMethod != null) 'refund_method': refundMethod,
       if (refundMethod == 'BOTH') 'refund_cash_minor': refundCashMinor,

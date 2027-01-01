@@ -17,6 +17,10 @@ class PicklistItem {
   final String productName;
   final int requestedQty;
   final int takenQty;
+
+  /// [takenQty] as it was before [copyWith] changed it — never stored. Two
+  /// people may give from one list at once, so a save adds the difference.
+  final int? takenWas;
   final int qtyScale;
 
   /// Free-form unit of measure ("kg", "bag", "bottle"). Nullable so pre-21
@@ -45,6 +49,7 @@ class PicklistItem {
     required this.productName,
     required this.requestedQty,
     required this.takenQty,
+    this.takenWas,
     this.qtyScale = 1,
     required this.updatedAt,
     this.unit,
@@ -92,6 +97,7 @@ class PicklistItem {
       productName: productName ?? this.productName,
       requestedQty: requestedQty ?? this.requestedQty,
       takenQty: takenQty ?? this.takenQty,
+      takenWas: takenWas ?? this.takenQty,
       qtyScale: qtyScale ?? this.qtyScale,
       updatedAt: updatedAt ?? this.updatedAt,
       unit: unit ?? this.unit,

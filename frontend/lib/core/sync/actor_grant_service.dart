@@ -71,6 +71,68 @@ class ActorGrantService {
     }
   }
 
+  /// Changes a password in the cloud (see [CloudPasswordChange]). The grant says
+  /// who asks; the server still wants the current password for one's own and an
+  /// owner for somebody else's.
+  Future<bool> changePassword({
+    required String actingUserId,
+    required User target,
+    required String newPassword,
+    String? currentPassword,
+  }) async {
+    final license = isConfigured ? await _license() : null;
+    if (license == null) return false;
+    final grant = await store.grantFor(actingUserId);
+    if (grant == null) {
+      throw Exception(
+        'Sign out and sign in again with internet, then change the password.',
+      );
+    }
+    try {
+      final api = CloudApiClient(url: apiUrl, client: client);
+      final session = await api.call('password_session', {
+        'license': license,
+        'grant': grant,
+      });
+      api.token = session['token'] as String;
+      if (currentPassword != null) {
+        await api.call('change_password', {
+          'current_password': currentPassword,
+          'new_password': newPassword,
+        });
+      } else {
+        await api.call('reset_password', {
+          'target_user_id': target.id,
+          'target_username': target.username,
+          'new_password': newPassword,
+        });
+      }
+    } on CloudApiException catch (e) {
+      // Without a status no answer came; the change itself may have arrived.
+      if (e.statusCode == null) {
+        throw Exception(
+          'Changing a password needs internet, and the server did not answer. '
+          'Try again. If that fails, sign in with the new password.',
+        );
+      }
+      if (e.statusCode == 404) {
+        throw Exception(
+          'This account is not in the cloud yet. Try again in a minute.',
+        );
+      }
+      rethrow;
+    }
+    // The old grant ended with the old password.
+    if (target.id == actingUserId) {
+      await acquire(
+        user: target,
+        username: target.username,
+        password: newPassword,
+      );
+    }
+    return true;
+  }
+
   Future<String?> _license() async {
     try {
       final raw = await licenseProvider();

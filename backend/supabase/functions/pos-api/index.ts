@@ -16,7 +16,7 @@
 //   Existing customer projects must compare remote migration history before deployment.
 //
 // Transport (POST /functions/v1/pos-api):
-//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant' | 'owner_void_session', ... }
+//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant' | 'owner_void_session' | 'password_session', ... }
 //   * Authenticated:   header `Authorization: Bearer <jwt>` + { action, ... }
 //   * Every response is { ok: true, ... } or { ok: false, error }.
 //
@@ -43,6 +43,7 @@ import {
   issueActorGrant,
   login,
   ownerVoidSession,
+  passwordSession,
   setupOwner,
   verifyJwt,
 } from "./shared/auth.ts";
@@ -94,6 +95,8 @@ const PUBLIC_ACTIONS: Record<string, PublicHandler> = {
   issue_actor_grant: issueActorGrant,
   // Releases the voids an owner recorded on this device.
   owner_void_session: ownerVoidSession,
+  // Changes a password from a phone or PC.
+  password_session: passwordSession,
 };
 
 // pos-api bodies are small JSON action envelopes. 1 MB is far above any real

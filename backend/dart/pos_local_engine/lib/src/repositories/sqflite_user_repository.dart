@@ -13,9 +13,20 @@ import '../util/isolate_runner.dart'
     if (dart.library.io) '../util/isolate_runner_native.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+/// Changes the password of [target] in the cloud, where every other device and
+/// the web sign in. False when this build or device has no cloud; throws the
+/// reason when the cloud did not do it.
+typedef CloudPasswordChange = Future<bool> Function({
+  required String actingUserId,
+  required User target,
+  required String newPassword,
+  String? currentPassword,
+});
+
 class SqfliteUserRepository implements UserRepository {
   final Database _db;
-  SqfliteUserRepository(this._db);
+  final CloudPasswordChange? _cloudPassword;
+  SqfliteUserRepository(this._db, {this._cloudPassword});
 
   final Map<String, _LoginGuard> _loginGuards = {};
 
@@ -202,8 +213,8 @@ class SqfliteUserRepository implements UserRepository {
   }
 
   /// Every credential a row can be signed in with, in preference order: the one
-  /// this device set, then the one the web POS issued. The two are kept apart
-  /// so a password reset on either side never silently invalidates the other.
+  /// this device set, then the one the web POS issued. A new one from the cloud
+  /// retires this device's own (see `SyncPullApplier`).
   Future<bool> _verifyRowPassword(
     Map<String, Object?> row,
     String password,
@@ -228,7 +239,31 @@ class SqfliteUserRepository implements UserRepository {
         !_cloudHash.hasMatch(storedHash);
   }
 
-  Future<void> _upgradePasswordHash(User user, String password) async {
+  /// A new password goes to the cloud first and is kept here only when the
+  /// cloud took it: a password that is new on one device and old on the others
+  /// is worse than none changed.
+  Future<void> _setPassword(
+    User user,
+    String newPassword, {
+    required String actingUserId,
+    String? currentPassword,
+  }) async {
+    final inCloud =
+        await _cloudPassword?.call(
+          actingUserId: actingUserId,
+          target: user,
+          newPassword: newPassword,
+          currentPassword: currentPassword,
+        ) ??
+        false;
+    await _upgradePasswordHash(user, newPassword, queue: !inCloud);
+  }
+
+  Future<void> _upgradePasswordHash(
+    User user,
+    String password, {
+    bool queue = true,
+  }) async {
     final salt = _generateSalt();
     final hash = await _hashPassword(password, salt);
     final cloud = await _cloudCredential(password, salt);
@@ -239,7 +274,7 @@ class SqfliteUserRepository implements UserRepository {
         where: 'id = ?',
         whereArgs: [user.id],
       );
-      await _enqueueUser(txn, user.id);
+      if (queue) await _enqueueUser(txn, user.id);
     });
   }
 
@@ -922,7 +957,12 @@ class SqfliteUserRepository implements UserRepository {
     if (!await _verifyRowPassword(maps.first, currentPassword)) {
       throw Exception('Current password is incorrect.');
     }
-    await _upgradePasswordHash(user, newPassword);
+    await _setPassword(
+      user,
+      newPassword,
+      actingUserId: user.id,
+      currentPassword: currentPassword,
+    );
     await _audit(
       userId: user.id,
       action: 'PASSWORD_CHANGED',
@@ -957,7 +997,7 @@ class SqfliteUserRepository implements UserRepository {
     if (targets.isEmpty) throw Exception('User not found.');
     final target = User.fromMap(targets.first);
     _validatePassword(newPassword, target.role);
-    await _upgradePasswordHash(target, newPassword);
+    await _setPassword(target, newPassword, actingUserId: actingUserId);
     await _audit(
       userId: actingUserId,
       action: 'PASSWORD_RESET',

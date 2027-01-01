@@ -67,7 +67,12 @@ class CloudPicklistRepository implements PicklistRepository {
       'picklist_id': picklistId,
       'items': [
         for (final item in updatedItems)
-          {'id': item.id, 'taken_qty': item.takenQty},
+          {
+            'id': item.id,
+            'taken_qty': item.takenQty,
+            'was': ?item.takenWas,
+            'qty_scale': item.qtyScale,
+          },
       ],
     });
   }

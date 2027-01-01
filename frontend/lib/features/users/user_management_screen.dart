@@ -119,7 +119,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
           activating
               ? '${user.username} will be able to sign in again.'
               : '${user.username} will no longer be able to sign in. '
-                    'Existing sales remain attributed to them.',
+                    'Existing sales remain attributed to them. If their phone '
+                    'still has unsent sales, sign in on it as the owner to '
+                    'send them.',
         ),
         actions: [
           TextButton(

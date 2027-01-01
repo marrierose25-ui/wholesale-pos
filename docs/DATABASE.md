@@ -31,7 +31,8 @@ next to it.
   too, apart from the owner's answer (`status`) and undo (`undone_at`).
 - **An undone give is a new row:** `sale_pickups` of kind `UNDO_PICKUP` takes
   its quantity off what was collected. `picklist_items.taken_qty` goes down and
-  `undone_qty` up by the same amount; a Salesman sale keeps `give_undone_at` and
+  `undone_qty` up by the same amount (the server also keeps `give_ids`, the gives
+  it already added); a Salesman sale keeps `give_undone_at` and
   `give_undone_by` and has no `given_at` again. Only the owner can do it.
 - **Stock can not go below zero.** A trigger refuses it.
 - Warehouse lines store requested and given quantities in the same scale.

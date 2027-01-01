@@ -551,6 +551,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         // EDIT.
         final row = existing.first;
         if (row['archived_at'] != null) throw Exception('This faktur is in history.');
+        if (row['status'] == 'CANCELLED') throw Exception('This faktur was cancelled.');
         if (order.storeId != row['store_id'] as String) {
           throw Exception('The store cannot change after the faktur is created.');
         }

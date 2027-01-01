@@ -76,7 +76,22 @@ Future<void> _startup() async {
   final db = await openApplicationDatabase();
   final productRepository = SqfliteProductRepository(db);
   final saleRepository = SqfliteSaleRepository(db);
-  final userRepository = SqfliteUserRepository(db);
+  // Actor grants: the licence authenticates the DEVICE, never the
+  // person. After a password sign-in the client asks pos-api for an opaque,
+  // device-bound grant and the sync gateway attaches it to each staged row so
+  // pos_sync_apply can resolve the real actor. The store also answers "which
+  // grant does this queued row need" at push time.
+  final actorGrantStore = ActorGrantStore(db);
+  final actorGrantService = ActorGrantService(
+    store: actorGrantStore,
+    apiUrl: const String.fromEnvironment('WHOLESALE_POS_API_URL'),
+    licenseProvider: () =>
+        LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
+  );
+  final userRepository = SqfliteUserRepository(
+    db,
+    cloudPassword: actorGrantService.changePassword,
+  );
   final shiftRepository = SqfliteShiftRepository(db);
 
   final deviceId = await LocalDatabase.registerCurrentDevice(db);
@@ -99,18 +114,6 @@ Future<void> _startup() async {
   // --dart-define=WHOLESALE_POS_SYNC_FN_URL or derived from the licensing
   // function URL, so the release script's defines enable it automatically.
   // Rows queued before activation stay put and flow on the first drain after.
-  // Actor grants: the licence authenticates the DEVICE, never the
-  // person. After a password sign-in the client asks pos-api for an opaque,
-  // device-bound grant and the sync gateway attaches it to each staged row so
-  // pos_sync_apply can resolve the real actor. The store also answers "which
-  // grant does this queued row need" at push time.
-  final actorGrantStore = ActorGrantStore(db);
-  final actorGrantService = ActorGrantService(
-    store: actorGrantStore,
-    apiUrl: const String.fromEnvironment('WHOLESALE_POS_API_URL'),
-    licenseProvider: () =>
-        LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
-  );
   final clock = ClockWatch(db);
   await clock.start();
   final syncBackend = SyncGatewayBackend.selectBackend(
@@ -129,6 +132,7 @@ Future<void> _startup() async {
       final id = actorGrantStore.currentUserId;
       return id == null ? null : actorGrantStore.grantFor(id);
     },
+    onGrantRefused: actorGrantStore.forget,
   );
   final outbox = SqfliteSyncOutboxRepository(db);
   final puller = CloudSyncPuller(
@@ -707,9 +711,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
           children: [
             const SizedBox(width: 360),
             const Text(
-              'You signed in without internet. Enter your password once so '
-              'this device can send its work to the cloud. You can keep '
-              'selling either way.',
+              'You signed in without internet, or your password was changed. '
+              'Enter your password once so this device can send its work to '
+              'the cloud. You can keep selling either way.',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -734,10 +738,19 @@ class _AuthWrapperState extends State<AuthWrapper> {
     if (renewed != true || !mounted) return;
     // No dispose: the window still draws its fields while it closes.
     final password = passwordController.text;
-    await service.acquire(
+    final sent = await service.acquire(
       user: user,
       username: user.username,
       password: password,
+    );
+    if (sent || !mounted) return;
+    await showResult(
+      context,
+      ok: false,
+      title: 'Not connected',
+      detail:
+          'The password is wrong or there is no internet. If it was changed, '
+          'use the new one. You will be asked again in 10 minutes.',
     );
   }
 

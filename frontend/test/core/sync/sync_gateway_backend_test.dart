@@ -463,6 +463,50 @@ void main() {
       expect((await backend.push([e])).acked, isEmpty);
     });
 
+    test('a refused grant is reported, a missing one is not', () async {
+      final refused = <String>[];
+      Future<void> push(String error) async {
+        final e = _entry(
+          entityType: SyncEntities.sale,
+          entityId: 's1',
+          payload: {
+            'sale': {'id': 's1'},
+          },
+        );
+        await SyncGatewayBackend(
+          fnUrl: gateway,
+          licenseProvider: licenseProviding(license),
+          grantProvider: (_) async => const SyncActorGrantSet(
+            primary: 'old-grant',
+            byActor: {'cash1': 'old-grant'},
+          ),
+          onGrantRefused: (grant) async => refused.add(grant),
+          client: MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'ok': true,
+                'results': [
+                  {
+                    'entryId': e.id,
+                    'entityId': 's1',
+                    'status': 'deferred',
+                    'error': 'ACTOR_AUTH_REQUIRED: $error',
+                  },
+                ],
+              }),
+              200,
+            ),
+          ),
+        ).push([e]);
+      }
+
+      await push('no actor grant was presented for this entry.');
+      await push('device identity is not the licensed device.');
+      expect(refused, isEmpty);
+      await push('actor grant is expired, revoked, or invalid.');
+      expect(refused, ['old-grant']);
+    });
+
     test('push attaches the per-entry actor grant when provided', () async {
       final e = _entry(
         entityType: SyncEntities.sale,

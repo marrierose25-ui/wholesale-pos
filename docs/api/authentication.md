@@ -124,6 +124,12 @@ A session for ten minutes that can only void and decide voids (and requests), fo
 
 **Response:** `{ "ok": true, "token": "<jwt>", "user_id": "uuid" }`
 
+### `password_session`
+
+A session for ten minutes that can only call `change_password` and `reset_password`, so that a phone or PC changes a password in the cloud first. It takes the signed device license and that person's actor grant for this device. The two actions keep their own checks: the current password for one's own, an owner for somebody else's. An unknown or expired grant is refused (401).
+
+**Body and response:** as `owner_void_session`.
+
 ---
 
 ## Session Management

@@ -235,14 +235,20 @@ export async function setUserPhone(db: any, ctx: Ctx, body: any) {
 }
 
 export async function resetPassword(db: any, ctx: Ctx, body: any) {
-  const target = String(body.target_user_id ?? "");
   const password = String(body.new_password ?? "");
-  const { data: t } = await db.from("pos_users").select(
-    "role, username, token_version",
-  )
-    .eq("customer_id", ctx.customerId).eq("id", target).is("deleted_at", null)
+  const find = () =>
+    db.from("pos_users").select("id, role, username, token_version")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null);
+  let { data: t } = await find().eq("id", String(body.target_user_id ?? ""))
     .maybeSingle();
+  // A phone or PC can know the same person under an id of its own.
+  const login = String(body.target_username ?? "").toLowerCase()
+    .replace(/[%_]/g, "");
+  if (!t && login) {
+    t = (await find().ilike("username", login).maybeSingle()).data;
+  }
   if (!t) return json({ ok: false, error: "User not found." }, 404);
+  const target = t.id;
   const minLen = t.role === OWNER ? 12 : 8;
   if (password.length < minLen) {
     return json({

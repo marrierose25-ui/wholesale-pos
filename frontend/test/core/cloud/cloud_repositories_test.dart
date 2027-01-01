@@ -596,6 +596,42 @@ void main() {
       expect({keys[0], keys[2], keys[4]}, hasLength(3), reason: 'new ones');
     });
 
+    test('a give and a faktur say what the screen started from', () async {
+      final rec = _Recorder();
+      final api = _clientWith(rec);
+      final item = PicklistItem(
+        id: 'i1',
+        picklistId: 'p1',
+        productName: 'Sugar',
+        requestedQty: 10,
+        takenQty: 3,
+        updatedAt: DateTime(2027),
+      );
+      await CloudPicklistRepository(api).updateItemQuantities('p1', [
+        item.copyWith(takenQty: 7).copyWith(updatedAt: DateTime(2027, 1, 2)),
+      ]);
+      expect(rec.body!['items'], [
+        {'id': 'i1', 'taken_qty': 7, 'was': 3, 'qty_scale': 1},
+      ]);
+      expect(rec.body!['request_key'], isNotNull);
+
+      final seen = DateTime.utc(2027, 1, 1, 9);
+      await CloudBulkOrderRepository(api).save(
+        order: BulkOrder(
+          id: 'f1',
+          customerId: 'c1',
+          storeId: 's1',
+          createdBy: 'u1',
+          createdAt: seen,
+          updatedAt: seen,
+        ).withDiscount(true),
+        userId: 'u1',
+      );
+      final sent = rec.body!['bulk_order'] as Map;
+      expect(DateTime.parse(sent['based_on'] as String), seen);
+      expect(DateTime.parse(sent['updated_at'] as String).isAfter(seen), isTrue);
+    });
+
     group('no answer from the server', () {
       late List<Map<String, dynamic>> sent;
       late Set<int> lost;
