@@ -32,6 +32,9 @@ the line "No internet. Numbers may be old or missing." stands over it.
   to the refused list in Settings > Cloud Sync, with the reason, to try again or
   throw away), anything else (stays and is sent again; a row that must wait is
   tried after 2, 4, 8 … at most 60 minutes).
+- **Workers' pay of a faktur** is worked out by the server. A device's own row
+  that the server did not write is stored as zero, so the next pull sets that
+  device right (two devices finished the same faktur, or the app is older).
 - **Throwing away** (owner only, `sync/discard_refused.dart`). The device ends
   up like one that never made the change, or the entry stays. A new sale is
   removed whole. An edit, hand-over, stock operation and the like were already

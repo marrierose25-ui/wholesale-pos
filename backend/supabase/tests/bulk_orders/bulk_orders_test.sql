@@ -826,7 +826,7 @@ SELECT pg_temp.expect_true('sync: goods are not given twice',
   pg_temp.verdict('bulk_order_take', 'bo-twice') LIKE 'REJECTED:%'
   AND public.pos_bulk_order_line_taken('99999999-9999-9999-9999-999999999999', 'bo-sl1') = 1000
   AND NOT EXISTS (SELECT 1 FROM public.workers_pay_entries
-    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'wp:load:bo-twice'),
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id LIKE 'wp:%:bo-twice'),
   pg_temp.verdict('bulk_order_take', 'bo-twice'));
 
 -- What was given too much and taken back at once is one thing.
@@ -867,6 +867,45 @@ SELECT pg_temp.expect_true('sync: given goods stay on the faktur',
        || jsonb_build_object('change_id', 'late', 'base_order', '{}'::jsonb,
          'base_lines', jsonb_build_array(pg_temp.bo_line('bo-sl1', 1, 3000, 700, 50)
            || jsonb_build_object('cancelled_milliunits', 0)))) AS m) x));
+
+-- The workers' price of a faktur given on two devices while apart. Each one
+-- finished it on its own screen and sends its own ledger rows.
+DO $$
+DECLARE
+  t uuid := '99999999-9999-9999-9999-999999999999';
+  g text := pg_temp.grant('owner');
+  r record;
+BEGIN
+  PERFORM pg_temp.stage(t, 'bulk_order', 'bo-wp',
+    pg_temp.bo_payload('bo-wp', jsonb_build_array(pg_temp.bo_line('bo-wpl', 1, 3000, 700, 50))), g);
+  PERFORM pg_temp.apply();
+  PERFORM public.pos_bulk_order_release(t, 'bo-owner', 'bo-wp');
+  FOR r IN SELECT * FROM (VALUES
+    ('a', 'TAKE', 3000, 'wp:faktur:bo-wpl:0', 'bo-wpl', 150),
+    -- Refused: the first device gave it all.
+    ('b', 'TAKE', 3000, 'wp:faktur:bo-wpl:0', 'bo-wpl', 150),
+    -- An app of before this rule pays for every Give.
+    ('c', 'TAKE', 1000, 'wp:load:bo-wp-c', 'bo-wp-c', 50)
+  ) v(id, kind, qty, pay_id, source, amount) LOOP
+    PERFORM pg_temp.stage(t, 'bulk_order_take', 'bo-wp-' || r.id,
+      jsonb_build_object('bulk_order_take', jsonb_build_object(
+        'id', 'bo-wp-' || r.id, 'order_id', 'bo-wp', 'line_id', 'bo-wpl',
+        'kind', r.kind, 'quantity_milliunits', r.qty, 'created_at', now())), g);
+    PERFORM pg_temp.stage(t, 'workers_pay_entry', r.pay_id,
+      jsonb_build_object('workers_pay_entry', jsonb_build_object(
+        'id', r.pay_id, 'kind', 'BULK_LOAD', 'source_id', r.source,
+        'amount_minor_units', r.amount, 'created_at', now())), g);
+    PERFORM pg_temp.apply();
+    PERFORM pg_temp.expect_true('sync: workers are paid once, device ' || r.id,
+      (SELECT SUM(amount_minor_units) = 150 FROM public.workers_pay_entries
+        WHERE customer_id = t AND source_id IN ('bo-wpl', 'bo-wp-a', 'bo-wp-b', 'bo-wp-c'))
+      AND pg_temp.verdict('workers_pay_entry', r.pay_id) = 'APPLIED:');
+  END LOOP;
+  -- The cloud answers the old app's row with zero, so its next pull is right.
+  PERFORM pg_temp.expect_true('sync: a row the cloud did not count is kept as zero',
+    (SELECT amount_minor_units = 0 FROM public.workers_pay_entries
+      WHERE customer_id = t AND id = 'wp:load:bo-wp-c'));
+END $$;
 
 -- Item 2: cancelled lines and their refunds are recorded for the history.
 SELECT pg_temp.expect_true('cancel: line and REFUND payment share one group',

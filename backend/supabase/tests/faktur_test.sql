@@ -516,18 +516,15 @@ SELECT public.pos_bulk_order_take_core(
     'stock_operation_id', null, 'created_by', 'mallory',
     'created_at', '2027-02-02T10:00:00Z')));
 
-SELECT pg_temp.expect_true('C4 take moves no stock and writes workers pay',
+SELECT pg_temp.expect_true('C4 take moves no stock and pays no worker yet',
   pg_temp.stock5('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store',
                  'r5-prod') = 73500
   AND (SELECT stock_operation_id IS NULL AND created_by = 'r5-owner'
          FROM public.bulk_order_takes
         WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
           AND id = 'r5-tk-1')
-  AND (SELECT amount_minor_units = 20000 AND kind = 'BULK_LOAD'
-         AND note LIKE 'F-00001%R5 Prod%20%'
-         FROM public.workers_pay_entries
-        WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
-          AND id = 'wp:load:r5-tk-1'));
+  AND NOT EXISTS (SELECT 1 FROM public.workers_pay_entries
+        WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'));
 
 -- cancel 10 untaken -> stock +10, sale total down.
 SELECT public.pos_bulk_order_cancel_lines(
@@ -544,7 +541,10 @@ SELECT pg_temp.expect_true('C4 cancel returns stock and lowers total',
           AND id = 'r5-l1')
   AND (SELECT (public.pos_bulk_order_totals(
         '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-bo-1')->>'items_total')::bigint
-        = 200000));
+        = 200000)
+  -- 20 are still to be given, so nothing is recorded for the workers.
+  AND NOT EXISTS (SELECT 1 FROM public.workers_pay_entries
+        WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'));
 
 -- cancel whole order with nothing taken -> stock back, status CANCELLED.
 SELECT public.pos_bulk_order_save_core(
@@ -569,6 +569,102 @@ SELECT pg_temp.expect_true('C4 cancel whole order returns stock',
          FROM public.bulk_orders
         WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
           AND id = 'r5-bo-2'));
+
+-- ------------------------------------------- the workers' price of a faktur --
+-- Recorded once, in full, when the faktur is finished. Amounts that do not
+-- divide evenly, refunds in parts, and a faktur half given under the old rule.
+DO $$
+DECLARE
+  t uuid := '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+BEGIN
+  CREATE FUNCTION pg_temp.wp_give(p_order text, p_line text, p_kind text, p_qty bigint)
+  RETURNS void LANGUAGE sql AS $f$
+    SELECT public.pos_bulk_order_take_core(
+      '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
+      jsonb_build_object('bulk_order_take', jsonb_build_object(
+        'id', gen_random_uuid(), 'order_id', p_order, 'line_id', p_line,
+        'kind', p_kind, 'quantity_milliunits', p_qty, 'created_at', clock_timestamp())));
+  $f$;
+  CREATE FUNCTION pg_temp.wp_refund(p_order text, p_line text, p_qty bigint)
+  RETURNS void LANGUAGE sql AS $f$
+    SELECT public.pos_bulk_order_cancel_lines(
+      '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', p_order,
+      jsonb_build_array(jsonb_build_object(
+        'line_id', p_line, 'quantity_milliunits', p_qty)), 'REST');
+  $f$;
+  -- What the ledger holds for a line, as 'amount+amount-amount'.
+  CREATE FUNCTION pg_temp.wp(p_line text) RETURNS text LANGUAGE sql AS $f$
+    SELECT COALESCE(string_agg(to_char(amount_minor_units, 'SGFM999999'), '' ORDER BY id), '')
+      FROM public.workers_pay_entries
+     WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+       AND (source_id = p_line OR source_id IN (
+         SELECT id FROM public.bulk_order_takes WHERE line_id = p_line));
+  $f$;
+
+  PERFORM public.pos_bulk_order_save_core(t, 'r5-owner',
+    pg_temp.bo_payload5('wp-1', 'r5-cust', 'r5-store', '2027-02-05T08:00:00Z',
+      jsonb_build_array(
+        pg_temp.bo_line5('wp-a', 'wp-1', 1, 'r5-prod', 'R5 Prod', 2500, 1, 1001),
+        pg_temp.bo_line5('wp-b', 'wp-1', 2, 'r5-dp-prod', 'R5 DP Prod', 1333, 1, 777))),
+    false);
+  PERFORM public.pos_bulk_order_release(t, 'r5-owner', 'wp-1');
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'TAKE', 1000);
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'LATER', 1500);
+  PERFORM pg_temp.expect_true('WP nothing while it is being given',
+    pg_temp.wp('wp-a') = '' AND pg_temp.wp('wp-b') = '');
+  PERFORM pg_temp.wp_give('wp-1', 'wp-b', 'LATER', 1333);
+  PERFORM pg_temp.expect_true('WP finished: recorded in full',
+    pg_temp.wp('wp-a') = '+2503' AND pg_temp.wp('wp-b') = '+1036',
+    pg_temp.wp('wp-a') || ' ' || pg_temp.wp('wp-b'));
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'TAKE', 700);
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'TAKE', 800);
+  PERFORM pg_temp.expect_true('WP giving the rest later adds nothing',
+    pg_temp.wp('wp-a') = '+2503');
+  PERFORM pg_temp.wp_refund('wp-1', 'wp-b', 333);
+  PERFORM pg_temp.wp_refund('wp-1', 'wp-b', 500);
+  PERFORM pg_temp.wp_refund('wp-1', 'wp-b', 500);
+  PERFORM pg_temp.expect_true('WP refunds in parts add up to all of it',
+    pg_temp.wp('wp-b') = '+1036-259-388-389' AND pg_temp.wp('wp-a') = '+2503',
+    pg_temp.wp('wp-b'));
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'RETURN', 500);
+  PERFORM pg_temp.expect_true('WP goods brought back deduct nothing',
+    pg_temp.wp('wp-a') = '+2503');
+
+  -- Half given under the old rule, which paid for every Give.
+  PERFORM public.pos_bulk_order_save_core(t, 'r5-owner',
+    pg_temp.bo_payload5('wp-2', 'r5-cust', 'r5-store', '2027-02-06T08:00:00Z',
+      jsonb_build_array(
+        pg_temp.bo_line5('wp-c', 'wp-2', 1, 'r5-prod', 'R5 Prod', 3000, 1, 1001))),
+    false);
+  PERFORM public.pos_bulk_order_release(t, 'r5-owner', 'wp-2');
+  PERFORM pg_temp.wp_give('wp-2', 'wp-c', 'TAKE', 1000);
+  INSERT INTO public.workers_pay_entries
+    (customer_id, id, kind, source_id, amount_minor_units, created_by, created_at)
+    SELECT t, 'wp:load:' || id, 'BULK_LOAD', id, 1001, 'r5-owner', now()
+      FROM public.bulk_order_takes WHERE customer_id = t AND line_id = 'wp-c';
+  PERFORM pg_temp.wp_give('wp-2', 'wp-c', 'LATER', 2000);
+  PERFORM pg_temp.expect_true('WP old rows count, only the rest is added',
+    (SELECT SUM(amount_minor_units) = 3003 AND COUNT(*) = 2
+       FROM public.workers_pay_entries w WHERE customer_id = t AND (source_id = 'wp-c'
+         OR source_id IN (SELECT id FROM public.bulk_order_takes WHERE line_id = 'wp-c'))),
+    pg_temp.wp('wp-c'));
+  -- Cancelling the whole faktur refunds only the 2 that were not taken.
+  PERFORM public.pos_bulk_order_cancel_lines(t, 'r5-owner', 'wp-2', NULL, 'REST');
+  PERFORM pg_temp.expect_true('WP cancelling the rest keeps what was taken',
+    (SELECT SUM(amount_minor_units) = 1001
+       FROM public.workers_pay_entries w WHERE customer_id = t AND (source_id = 'wp-c'
+         OR source_id IN (SELECT id FROM public.bulk_order_takes WHERE line_id = 'wp-c'))),
+    pg_temp.wp('wp-c'));
+
+  -- Goods brought back and then refunded count as never taken. This also
+  -- leaves the stock as it was for the checks below.
+  PERFORM pg_temp.wp_give('wp-1', 'wp-a', 'RETURN', 2000);
+  PERFORM pg_temp.wp_refund('wp-1', 'wp-a', 2500);
+  PERFORM pg_temp.wp_give('wp-2', 'wp-c', 'RETURN', 1000);
+  PERFORM pg_temp.wp_refund('wp-2', 'wp-c', 1000);
+  PERFORM pg_temp.expect_true('WP brought back and refunded: deducted',
+    pg_temp.wp('wp-a') = '+2503-2503', pg_temp.wp('wp-a'));
+END $$;
 
 -- an edit removes a line (soft-deleted) and its sync reserve IN must
 -- still apply for that product.

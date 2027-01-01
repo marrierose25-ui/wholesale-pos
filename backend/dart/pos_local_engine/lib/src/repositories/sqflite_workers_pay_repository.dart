@@ -106,8 +106,16 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
       'LEFT JOIN pos_customers c ON c.id = o.customer_id WHERE t.id IN',
       ids({'BULK_LOAD', 'BULK_RETURN'}),
     );
+    final fakturLines = await selectIds(
+      'SELECT l.id, l.quantity_milliunits, l.cancelled_milliunits, '
+      'l.product_name_snapshot, l.unit_label, l.workers_price_minor_units, '
+      'o.order_no, o.customer_id AS buyer_id, c.name AS buyer_name '
+      'FROM bulk_order_lines l JOIN bulk_orders o ON o.id = l.order_id '
+      'LEFT JOIN pos_customers c ON c.id = o.customer_id WHERE l.id IN',
+      ids({'BULK_LOAD', 'BULK_RETURN'}),
+    );
     return workersPayRows(entries,
-      purchaseLines: lines, revisions: revisions, takes: takes);
+      purchaseLines: lines, revisions: revisions, takes: [...takes, ...fakturLines]);
   }
 
   @override

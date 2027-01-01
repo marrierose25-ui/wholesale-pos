@@ -184,7 +184,7 @@ void main() {
     expect(paid.lines.single.unitCostMm, 4000);
   });
 
-  test('faktur payment clears the order remaining; take writes BULK_LOAD',
+  test('faktur payment clears the order remaining; finishing writes BULK_LOAD',
       () async {
     await bulk.save(order: order(price: 10000), userId: 'cashier-1');
     final paid = await bulk.get('bo-1');
@@ -203,7 +203,7 @@ void main() {
     await bulk.release('bo-1', userId: 'owner-1');
     await bulk.take(
       lineId: 'line-1',
-      quantityMilliunits: 1000,
+      quantityMilliunits: 2000,
       userId: 'owner-1',
     );
     final entries = await db.query(
@@ -211,7 +211,7 @@ void main() {
       where: "kind = 'BULK_LOAD'",
     );
     expect(entries, hasLength(1));
-    expect((entries.single['amount_minor_units'] as num).toInt() > 0, isTrue);
+    expect(entries.single['amount_minor_units'], 1000);
   });
 }
 

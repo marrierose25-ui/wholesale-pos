@@ -184,6 +184,10 @@ then shows which.
 - **Workers' pay:** what the workers earned on purchases and fakturs, and paying
   it (owner). If two devices paid the same balance while apart, the owner sees
   both payments and **Put away**.
+  A faktur's workers' price is counted once, in full, when the faktur is
+  finished: everything given or sent to ቀሪ እቃ. Giving the ቀሪ እቃ later adds
+  nothing. Refunding goods that were not taken takes off only their workers'
+  price. **Undo give** alone takes nothing off.
 - **Register history:** one card per day. Tap a day for its sales and cash, or
   to print it.
 

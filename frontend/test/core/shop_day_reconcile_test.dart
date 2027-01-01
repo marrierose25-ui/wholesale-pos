@@ -473,7 +473,8 @@ void main() {
     expect(await soldFromStock('zeyt'), 107);
     final sugar = (await db.query('products', where: "id = 'sugar'")).single;
     expect(sugar['avg_cost_mm'], br(4250) * 1000);
-    expect(await workers.balance(), br(600));
+    // 50 x 30 + 20 x 30 + (100 - 4 refunded) x 5 = 2580, 1500 paid.
+    expect(await workers.balance(), br(1080));
   }
 
   test('Every screen shows the same day', everyNumber);
@@ -492,7 +493,7 @@ void main() {
         ),
       ],
     );
-    expect(await workers.balance(), br(900));
+    expect(await workers.balance(), br(1380));
     expect(await soldFromStock('sugar'), 76);
     await purchases.voidPurchase(
       bought.id,

@@ -78,6 +78,7 @@ WorkersPayPayment? workersPayPayment(
 }
 
 /// Builds display rows from the sources of the entries in the requested period.
+/// [takes] holds the faktur lines too; those carry `cancelled_milliunits`.
 List<WorkersPayEntry> workersPayRows(
   List<WorkersPayEntry> entries, {
   required List<Map<String, dynamic>> purchaseLines,
@@ -107,8 +108,23 @@ List<WorkersPayEntry> workersPayRows(
   final takeById = {for (final t in takes) t['id'] as String: t};
   int number(Object? v) => (v as num?)?.toInt() ?? 0;
   int amount(int rate, int qty) => (rate * qty + 500) ~/ 1000;
+  // How much of a faktur line an amount is for; null when it is not certain.
+  int? lineQty(Map<String, dynamic> line, int value) {
+    final qty = number(line['quantity_milliunits']);
+    final rate = number(line['workers_price_minor_units']);
+    for (final q in [
+      qty,
+      qty - number(line['cancelled_milliunits']),
+      if (rate > 0 && value * 1000 % rate == 0) value * 1000 ~/ rate,
+    ]) {
+      if (amount(rate, q) == value) return q;
+    }
+    return null;
+  }
   final result = <WorkersPayEntry>[];
   for (final e in entries) {
+    // A device's faktur row that the cloud did not count.
+    if (e.amountMinorUnits == 0 && e.kind.startsWith('BULK_')) continue;
     final purchase = purchaseOf(e);
     if (purchase != null) {
       if (!purchaseEntries.containsKey(purchase)) {
@@ -139,12 +155,14 @@ List<WorkersPayEntry> workersPayRows(
     if ((e.kind == 'BULK_LOAD' || e.kind == 'BULK_RETURN') && take != null) {
       result.add(e.displayRow(suffix: 'take', amount: e.amountMinorUnits,
         item: take['product_name_snapshot'] as String?,
-        quantity: number(take['quantity_milliunits']),
+        quantity: take.containsKey('cancelled_milliunits')
+            ? lineQty(take, e.amountMinorUnits.abs())
+            : number(take['quantity_milliunits']),
         unit: take['unit_label'] as String?,
         rate: number(take['workers_price_minor_units']),
         customerId: take['buyer_id'] as String?,
         customerName: take['buyer_name'] as String?,
-        description: "${take['order_no'] == null ? 'Faktur' : 'F-${take['order_no'].toString().padLeft(5, '0')}'}${e.kind == 'BULK_RETURN' ? ' return' : ''}"));
+        description: "${take['order_no'] == null ? 'Faktur' : 'F-${take['order_no'].toString().padLeft(5, '0')}'}${e.kind != 'BULK_RETURN' ? '' : take.containsKey('cancelled_milliunits') ? ' refund' : ' return'}"));
     } else {
       result.add(e.displayRow(suffix: 'entry', amount: e.amountMinorUnits,
         description: e.kind.startsWith('PAYOUT') ? 'Paid'
