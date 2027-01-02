@@ -463,6 +463,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     for (final e in live) {
       if (e.billedUnitIndex == null) return 'Pick the unit of ${e.name} to go on.';
       if (e.quantityMilli <= 0) return 'Enter a quantity for ${e.name}.';
+      if (moneyUnreadable(e.price)) return 'Enter a valid price for ${e.name}.';
       if (_lineOverStock(e)) {
         final product = e.product!;
         return 'Only ${product.formatStockBreakdown(e.onHandMilli!)} '

@@ -3,6 +3,18 @@
 The latest result of every check. Replace a line when the check runs again;
 git history has the older ones.
 
+## Long-term reliability — 2027-01-02
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --no-pub --fatal-infos` in `frontend/`; `dart analyze` in all four packages | no issues |
+| Flutter suite | `flutter test --no-pub` in `frontend/` | 2,194 passed, 6 skipped, 0 failed |
+| Dart packages | `dart test` | pos_core 97, pos_contracts 1 passed |
+| Edge Functions | `deno fmt --check` (79 files), `deno check`, `deno test` | clean, 337 passed, 0 failed |
+| Server database | `run_sql_suites.sh` | 52 of 52 passed |
+| Random shop, a third of the amounts fractions | `SEED=<n> tests/two_devices/run.sh`, 400 steps | 63, 71, 73, 103, 107, 309, 500 to 508: 0 problems. About 70 shops before them found the mistakes fixed in this change. |
+| Not run here | the browser number tests, the Windows and Android builds (CI runs them), the release web build, `graphify update` (not installed) | |
+
 ## Workers' price recorded when a faktur is finished — 2027-01-01
 
 | Check | Command | Result |
@@ -79,8 +91,9 @@ the Windows build.
 
 ## Not verified
 
-- A live or staging server: `20261226000000_schema.sql` and the functions are
-  not applied anywhere.
+- The live server holds the migrations up to `20270102`; whether `20270103` to
+  `20270105` are on it was not checked from here. `20270106` and `20270107` are
+  not applied.
 - The browser version on a real iPhone (full screen, typing, printing); it was seen
   in Chromium at iPhone sizes only.
 - A real tablet, a receipt printer, a real Google account for the Drive backup.

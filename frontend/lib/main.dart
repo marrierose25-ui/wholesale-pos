@@ -30,6 +30,7 @@ import 'core/sync/sync_status.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger_io.dart';
+import 'core/utils/date_formatter.dart';
 import 'features/auth/login_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
@@ -390,13 +391,23 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
   Future<void> _checkLicense() async {
     if (mounted) setState(() => _isChecking = true);
     final String? storedCode;
-    final Map<String, dynamic>? license;
+    Map<String, dynamic>? license;
     try {
       storedCode = await LocalDatabase.getSetting(widget.db, _licenseCodeKey);
       license = await LicenseValidator.validateLicense(
         licenseText: storedCode,
         deviceFingerprint: _fingerprint,
       );
+      if (license?['error'] == LicenseValidator.expired) {
+        await DeviceActivation.renewIfDue(widget.db);
+        license = await LicenseValidator.validateLicense(
+          licenseText: await LocalDatabase.getSetting(
+            widget.db,
+            _licenseCodeKey,
+          ),
+          deviceFingerprint: _fingerprint,
+        );
+      }
     } catch (error, stack) {
       // UI-03: a failed check used to leave a permanent spinner. Show the
       // reason with a Retry instead.
@@ -429,7 +440,13 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
         final fresh =
             (storedCode == null || storedCode.isEmpty) &&
             license['error'] == 'license.key not found.';
-        _error = fresh ? null : license['error'] as String?;
+        _error = fresh
+            ? null
+            : license['error'] == LicenseValidator.expired
+            ? 'This device was without internet for too long. Check its date, '
+                  'connect it to the internet and open the app again. Nothing '
+                  'is lost.'
+            : license['error'] as String?;
       } else {
         _isLicensed = license != null;
         _error = null;
@@ -581,6 +598,66 @@ class _AuthWrapperState extends State<AuthWrapper> {
       ? DriveBackup(SqliteLocalDataOps(widget.db))
       : null;
   bool _driveWarningShown = false;
+  DateTime? _licenseTry;
+  bool _licenseWarningShown = false;
+  String? _numbersDay;
+
+  /// Once an hour; see [DeviceActivation.renewIfDue].
+  Future<void> _renewLicense() async {
+    final now = DateTime.now();
+    if (_licenseTry != null &&
+        now.difference(_licenseTry!) < const Duration(hours: 1)) {
+      return;
+    }
+    _licenseTry = now;
+    try {
+      final end = await DeviceActivation.renewIfDue(widget.db);
+      if (end == null ||
+          end.difference(now) > const Duration(days: 30) ||
+          _licenseWarningShown ||
+          !mounted) {
+        return;
+      }
+      _licenseWarningShown = true;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Connect this device to the internet',
+        detail:
+            'It was not online for a long time. From '
+            '${formatDayShortCore(end.toLocal())} the app will not open until '
+            'it is online once.',
+      );
+    } catch (error, stack) {
+      AppLogger.failure(error, stack);
+    }
+  }
+
+  /// Once a day, while the owner is signed in. The same mistake is told once.
+  Future<void> _checkNumbers() async {
+    final user = _currentUser;
+    final today = formatDayShortCore(DateTime.now());
+    if (user == null || user.role != 'OWNER' || _numbersDay == today) return;
+    _numbersDay = today;
+    try {
+      final wrong = await findWrongNumbers(widget.db);
+      const key = 'wrong_numbers_told';
+      final told = (await LocalDatabase.getSetting(widget.db, key) ?? '')
+          .split('\n');
+      if (!mounted) return;
+      await LocalDatabase.setSetting(widget.db, key, wrong.join('\n'));
+      if (wrong.every(told.contains) || !mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Some numbers are wrong',
+        detail: 'Open Settings and press "Check the numbers".',
+      );
+    } catch (error, stack) {
+      _numbersDay = null;
+      AppLogger.failure(error, stack);
+    }
+  }
 
   Future<void> _backUpToDrive() async {
     final drive = _driveBackup;
@@ -604,11 +681,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
   void initState() {
     super.initState();
     _restoreSession();
+    unawaited(_renewLicense());
     // A grant may only become renewable once the network is back.
     _ownerActionTimer = Timer.periodic(const Duration(minutes: 2), (_) {
       _maybePromptGrantRenewal();
       unawaited(_ownerBootstrap.reconcile());
       unawaited(_backUpToDrive());
+      unawaited(_renewLicense());
+      unawaited(_checkNumbers());
     });
   }
 

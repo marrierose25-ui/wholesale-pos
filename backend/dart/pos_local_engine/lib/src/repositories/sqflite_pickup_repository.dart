@@ -926,28 +926,18 @@ class SqflitePickupRepository implements PickupRepository {
         'item': item,
         'itemId': itemId,
         'qty': qty,
-        'revenue': revenue,
-        'ordered': ordered,
+        'refund': CollectLaterMath.cancelRefund(
+          revenueMinor: revenue,
+          orderedMilliunits: ordered,
+          cancelledMilliunits: totals['$itemId:CANCEL'] ?? 0,
+          qtyMilliunits: qty,
+        ),
         'fromWarehouse': fromWarehouse,
       });
     }
     if (selected.isEmpty) return 0;
 
-    // refund_minor_units always equals the cancelled quantity's
-    // revenue share — no clamping. The shares are exact rationals split by
-    // largest remainder across the lines of this one call.
-    final shares = CollectLaterMath.cancelRefundShares([
-      for (final row in selected)
-        (
-          revenueMinor: row['revenue'] as int,
-          qtyMilliunits: row['qty'] as int,
-          orderedMilliunits: row['ordered'] as int,
-        ),
-    ]);
-    for (var i = 0; i < selected.length; i++) {
-      selected[i]['refund'] = shares[i];
-    }
-    final totalRefund = shares.fold<int>(0, (a, b) => a + b);
+    final totalRefund = selected.fold<int>(0, (a, r) => a + (r['refund'] as int));
 
     // The drawer/bank/debt leg is validated BEFORE any row is written, so a
     // refused method leaves nothing behind (the transaction would roll back

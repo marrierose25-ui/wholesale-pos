@@ -48,7 +48,7 @@ CI (`.github/workflows/ci.yml`) runs all of this and also:
 - They use a real SQLite database and the real repositories, not mocks. Widget
   tests get a `NativeBackend(db: ..., deviceId: ..., users: ...)`.
 - `test/architecture_test.dart` holds the layer rules.
-- `test/core/database/schema_v3.json` is the picture of the device schema.
+- `test/core/database/schema_v4.json` is the picture of the device schema.
   `UPDATE_SCHEMA=1 flutter test test/core/database/schema_test.dart` writes it.
 - After a change of the schema or the demo data:
   `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart`
@@ -56,7 +56,13 @@ CI (`.github/workflows/ci.yml`) runs all of this and also:
   `Remove-Item Env:UPDATE_DEMO_SEED`).
 - `test/integration/two_devices_local_test.dart` and
   `busy_shop_local_test.dart` are skipped unless `run.sh` starts them. Options:
-  `SEED=<number>`, `WEBS=`, `PHONES=`, `PCS=`, `STEPS=`.
+  `SEED=<number>`, `WEBS=`, `PHONES=`, `PCS=`, `STEPS=`. A third of its amounts
+  are fractions down to 0.001. `.github/workflows/whole-shop.yml` runs three new
+  seeds every night; the seed of a failed one is in its log, and **Run
+  workflow** repeats it.
+- `every_amount_test` (app, browser, `pos-api` and database) tries every
+  thousandth of a unit; `refund_chain_test.dart` random chains of gives,
+  refunds, returns and voids.
 - `test/integration/sync_matrix_live_test.dart` writes to a **live** server. It
   needs all six `MATRIX_*` variables and refuses the production project. Use it
   only with a staging project made for it.
@@ -86,7 +92,8 @@ a newer server.
 ## Release builds
 
 Always through the script. It bakes in the public key and the addresses; without
-them activation and sync do not work.
+them activation and sync do not work. Settings shows the commit it was built
+from at the bottom (**Build**).
 
 ```powershell
 powershell -File tools\build_release.ps1 windows

@@ -479,3 +479,68 @@ Deno.test("fitting an open whole list to 3.5 kg promotes it to thousandths", asy
     [2000, 3500, 1000],
   );
 });
+
+Deno.test("cartons given, then a part of one is sold too: the rest is asked", async () => {
+  const { fitPicklistsToSale } = await import(
+    "../modules/sales/auto_picklist.ts"
+  );
+  for (const given of [4, 3]) {
+    const db = picklistDb(
+      seedPicklist({ sale_id: "s-1", status: "PARTIAL" }),
+      [seedItem({
+        id: "auto:l-1",
+        requested_qty: 4,
+        qty_scale: 1,
+        taken_qty: given,
+        unit: "Carton",
+        product_name: "Soap",
+      })],
+    );
+    const tables = (db as unknown as { tables: Map<string, Row[]> }).tables;
+    tables.set("sales", [{
+      id: "s-1",
+      customer_id: CID,
+      status: "COMPLETED",
+      collect_later: false,
+      cashier_id: OWNER_ID,
+      customer_name: "Kebede Trading",
+    }]);
+    tables.set("stores", [{
+      id: "st-1",
+      customer_id: CID,
+      pos_direct_deduction: true,
+      auto_picklist: true,
+    }]);
+    tables.set("pos_products", [{
+      id: "soap",
+      customer_id: CID,
+      unit: "Carton",
+      pack_units_json: JSON.stringify([
+        { unit: "Piece", factor_milliunits: 12000 },
+      ]),
+    }]);
+    tables.set("sale_items", [{
+      id: "l-1",
+      customer_id: CID,
+      sale_id: "s-1",
+      product_id: "soap",
+      product_name_snapshot: "Soap",
+      stock_store_id: "st-1",
+      billing_quantity_milliunits: 5500,
+      unit_factor_milliunits: 12000,
+      unit_price_snapshot_minor_units: 100,
+      line_total_minor_units: 550,
+    }]);
+    await fitPicklistsToSale(
+      db as any,
+      { customerId: CID, userId: OWNER_ID } as any,
+      "s-1",
+    );
+    assertEquals(
+      tables.get("picklist_items")!.map((i) =>
+        `${i.taken_qty}/${i.requested_qty}@${i.qty_scale} ${i.unit}`
+      ),
+      [`${given}/${given}@1 Carton`, `0/${66 - given * 12}@1 Piece`],
+    );
+  }
+});

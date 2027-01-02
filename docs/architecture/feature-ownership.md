@@ -52,6 +52,8 @@ and `backend/supabase/migrations/`.
 | `sync_outbox` | The repositories fill it, `SyncOutboxRepository` empties it | Never in a backup |
 
 Reports and Dashboard own no table: they read through `ReportingRepository`.
+So does Settings > **Check the numbers** (`wrong_numbers.dart` on a device,
+`pos_wrong_numbers` on the server; the two ask the same).
 
 The server also has `api_requests`: the answer of a press, kept a day, so the
 same press counts once.

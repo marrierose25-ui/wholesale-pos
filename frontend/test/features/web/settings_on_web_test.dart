@@ -61,6 +61,7 @@ void main() {
                     },
                   ],
                 },
+                'check_numbers' => {'wrong': ['Sale 7: 1.00 was paid.']},
                 'list_audit' => {'audit_logs': <Object?>[]},
                 _ => const <String, Object?>{},
               },
@@ -114,6 +115,16 @@ void main() {
     );
     expect(find.text('Pending Owner Approvals'), findsNothing);
     expect(find.text('Wholesale POS • Cloud (browser)'), findsOneWidget);
+  });
+
+  testWidgets('Check the numbers shows what the server found', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Check the numbers'));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Some numbers are wrong'), findsOneWidget);
+    expect(find.textContaining('Sale 7: 1.00 was paid.'), findsOneWidget);
   });
 
   testWidgets('a backup is read first, then saved with a press', (tester) async {
@@ -274,6 +285,8 @@ void main() {
 class _WebBackend extends AppBackend {
   _WebBackend(this.cloudApi);
 
+  @override
+  late final reporting = CloudReportingRepository(cloudApi);
   @override
   final CloudApiClient cloudApi;
   @override

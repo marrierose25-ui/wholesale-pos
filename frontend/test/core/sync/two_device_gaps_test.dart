@@ -179,6 +179,28 @@ void main() {
     expect((await db.query('cash_movements')).single['purpose'], 'WORKERS_PAY');
   });
 
+  test('one void on two devices keeps the time of the server', () async {
+    Future<Object?> pulled(String time) async {
+      await pull({
+        'credit_repayments': [
+          {
+            'id': 'refund:s1',
+            'customer_id': shop,
+            'pos_customer_id': 'aymen',
+            'cash_minor_units': -5000,
+            'bank_minor_units': 0,
+            'created_by': 'owner-1',
+            'created_at': time,
+          },
+        ],
+      });
+      return (await db.query('credit_repayments')).single['created_at'];
+    }
+
+    final first = await pulled('2027-01-01T08:00:00Z');
+    expect(await pulled('2027-01-01T08:00:05Z'), isNot(first));
+  });
+
   test('the shop has one drawer: its cash moves to it', () async {
     await db.insert('shifts', {
       'id': 'mine',

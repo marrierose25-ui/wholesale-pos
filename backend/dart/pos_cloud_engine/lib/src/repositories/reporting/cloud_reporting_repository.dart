@@ -208,6 +208,12 @@ class CloudReportingRepository implements ReportingRepository {
   }
 
   @override
+  Future<List<String>> wrongNumbers({required String userId}) async {
+    final json = await _api.call('check_numbers', {});
+    return (json['wrong'] as List).cast<String>();
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> getCashierPerformance({
     String? userId,
     DateRange? period,

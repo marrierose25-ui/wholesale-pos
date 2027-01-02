@@ -718,6 +718,7 @@ class _PayDialogState extends State<_PayDialog> {
 
   int get _paying => _money(_cash) + _money(_bank);
   int get _after => widget.sale.payable - _paying;
+  bool get _unreadable => moneyUnreadable(_cash) || moneyUnreadable(_bank);
 
   Future<void> _save() async {
     final navigator = Navigator.of(context);
@@ -784,10 +785,12 @@ class _PayDialogState extends State<_PayDialog> {
           BankPicker(choice: _bankChoice, onChanged: () => setState(() {})),
         ],
         _hint(
-          _after < 0
+          _unreadable
+              ? moneyHelp
+              : _after < 0
               ? '${formatMoney(-_after)} too much'
               : '${formatMoney(_after)} remaining after this',
-          color: _after < 0 ? AppDesign.amountRed : null,
+          color: _unreadable || _after < 0 ? AppDesign.amountRed : null,
         ),
         if (!widget.owner) _hint('The owner approves it before it counts.'),
       ],
@@ -795,7 +798,8 @@ class _PayDialogState extends State<_PayDialog> {
         context,
         label: widget.owner ? 'Save payment' : 'Send to the owner',
         onSave:
-            _paying > 0 &&
+            !_unreadable &&
+                _paying > 0 &&
                 _after >= 0 &&
                 !(_money(_bank) > 0 && _bankChoice.missing)
             ? _save

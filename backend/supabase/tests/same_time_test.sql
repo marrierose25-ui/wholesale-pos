@@ -224,6 +224,37 @@ BEGIN
       ASSERT SQLERRM = 'This faktur was cancelled.', SQLERRM;
     END;
   END LOOP;
+
+  -- A refund on a faktur is refused, sent again and accepted: the goods that
+  -- went with it come back into the stock too.
+  line := '22222222222222222222222222222222';
+  faktur := jsonb_build_object(
+    'bulk_order', '{"id":"G","customer_id":"cu","store_id":"st","status":"OPEN","created_at":"2027-01-01T08:00:00Z","checked_at":"2027-01-01T08:00:00Z","checked_by":"own","updated_at":"2027-01-01T08:00:00Z"}'::jsonb,
+    'lines', jsonb_build_array(jsonb_build_object('id', line, 'order_id', 'G', 'line_no', 1,
+      'product_id', 'rice', 'product_name_snapshot', 'Rice', 'unit_label', 'Kg', 'unit_factor_milliunits', 1000,
+      'quantity_milliunits', 5000, 'list_price_minor_units', 100, 'unit_price_minor_units', 100,
+      'created_at', '2027-01-01T08:00:00Z', 'updated_at', '2027-01-01T08:00:00Z')));
+  PERFORM public.pos_bulk_order_save_core(t, 'own', faktur, false);
+  SELECT on_hand_milliunits INTO n FROM public.store_inventory WHERE customer_id = t AND product_id = 'rice';
+  faktur := jsonb_set(faktur, '{bulk_order,updated_at}', '"2027-01-01T09:00:00Z"');
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'bulk_order', 'G',
+    jsonb_set(faktur, '{lines,0,quantity_milliunits}', '-1')) LIKE 'REJECTED%', 'refused';
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'bulk_order_cancel', 'G-c', jsonb_build_object('bulk_order_cancel',
+    jsonb_build_object('order_id', 'G', 'line_id', line, 'group_id', 'g', 'quantity_milliunits', 2000,
+      'refund_method', 'REST', 'created_at', '2027-01-01T09:00:00Z'))) LIKE 'REJECTED%', 'its goods';
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'bulk_order_reserve', 'G-r', jsonb_build_object('order_id', 'G',
+    'stock_operation', '{"id":"G-r","kind":"ADJUSTMENT","status":"POSTED","store_id":"st","source_kind":"BULK_ORDER_RESERVE","source_id":"G","notes":"FAKTUR_RESERVE","created_at":"2027-01-01T09:00:00.01Z","posted_at":"2027-01-01T09:00:00.01Z"}'::jsonb,
+    'stock_movements', '[{"id":"G-r:mv:0","operation_id":"G-r","kind":"ADJUSTMENT_IN","store_id":"st","product_id":"rice","quantity_milliunits":2000,"occurred_at":"2027-01-01T09:00:00.01Z"}]'::jsonb))
+    LIKE 'REJECTED%', 'its stock';
+  ASSERT pg_temp.push(t, hash[1], 'd1', 'bulk_order', 'G',
+    jsonb_set(faktur, '{lines,0,cancelled_milliunits}', '2000')) = 'APPLIED', 'accepted';
+  PERFORM public.pos_sync_apply(t, 500, 'd1');
+  ASSERT (SELECT count(*) FROM public.sync_mirror WHERE customer_id = t
+    AND entity_id IN ('G-c', 'G-r') AND apply_status = 'APPLIED') = 2, (SELECT string_agg(
+      concat_ws(' ', entity_id, apply_status, apply_error), '; ') FROM public.sync_mirror
+      WHERE customer_id = t AND entity_id IN ('G-c', 'G-r'));
+  ASSERT (SELECT on_hand_milliunits - n FROM public.store_inventory
+    WHERE customer_id = t AND product_id = 'rice') = 2000, 'the goods are back in stock';
   RAISE NOTICE 'PASS two people at once';
 END $$;
 ROLLBACK;

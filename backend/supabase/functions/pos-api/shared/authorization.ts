@@ -59,6 +59,7 @@ const OWNER_ONLY = new Set([
   "delete_user",
   // Device / license administration: an owner session is required — a bare
   // activation code or device fingerprint is NOT proof of ownership.
+  "check_numbers",
   "list_devices",
   "deactivate_device",
   "reactivate_device",

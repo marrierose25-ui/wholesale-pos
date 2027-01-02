@@ -394,7 +394,9 @@ Future<bool> showReturnItemsDialog(
           refund += oldTotal - newTotal;
         }
         String? problem;
-        if (returnedLines == 0) {
+        if (controllers.any(quantityUnreadable)) {
+          problem = quantityHelp;
+        } else if (returnedLines == 0) {
           problem = null;
         } else if (allReturned) {
           problem = 'Everything is returned: void the sale instead.';

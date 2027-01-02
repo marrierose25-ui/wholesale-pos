@@ -1,0 +1,79 @@
+name: Whole shop
+
+# A random shop of computers, phones and browsers on one server, and then every
+# number must be the same everywhere. CI plays the same shops every time; every
+# night plays three that nobody has played before. GitHub mails the owner when
+# one fails; its seed is in the log.
+on:
+  workflow_call:
+    inputs:
+      seeds:
+        description: A JSON list; '' is the two devices test.
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: A JSON list, such as ["12345671"]
+        type: string
+        default: '["night-1", "night-2", "night-3"]'
+  schedule:
+    - cron: '20 23 * * *' # 02:20 in Addis Ababa
+
+jobs:
+  play:
+    name: Whole shop syncs (seed ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.seeds || '["night-1", "night-2", "night-3"]') }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      TZ: Africa/Nairobi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: ./frontend
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: PostgREST
+        run: |
+          curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz
+          tar -xJf /tmp/postgrest.tar.xz -C /tmp
+      - env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: bash backend/supabase/scripts/replay_migrations.sh
+      - name: Play
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          SEED='${{ matrix.seed }}'
+          case "$SEED" in
+            night-*) SEED=$((GITHUB_RUN_ID % 100000000 * 10 + ${SEED#night-})) ;;
+          esac
+          [ ${#SEED} -lt 5 ] || export STEPS=1000 # a night's shop, or one again
+          echo "To play this shop again: run this workflow by hand with seed $SEED"
+          export SEED POSTGREST=/tmp/postgrest
+          bash backend/supabase/tests/two_devices/run.sh

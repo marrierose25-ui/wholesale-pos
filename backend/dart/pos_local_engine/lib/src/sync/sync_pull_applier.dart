@@ -2154,7 +2154,12 @@ class SyncPullApplier {
           if (cash + bank < 0) {
             await txn.update(
               'credit_repayments',
-              {'cash_minor_units': cash, 'bank_minor_units': bank},
+              {
+                'cash_minor_units': cash,
+                'bank_minor_units': bank,
+                // Two devices may have voided it, each at its own time.
+                'created_at': ?_localIso(row['created_at']),
+              },
               where: 'id = ?',
               whereArgs: [id],
             );
@@ -4001,9 +4006,8 @@ class SyncPullApplier {
         'created_by': createdBy,
         'created_at': createdAt,
       };
-      await _save(txn, 'workers_pay_entries', incoming, (old) => {
-        'amount_minor_units': incoming['amount_minor_units'],
-      });
+      // Two devices can write the same entry; the server kept one of them.
+      await _save(txn, 'workers_pay_entries', incoming, (old) => incoming);
       if (id.startsWith('wp:pedit:')) {
         await _fitPurchaseVoidPay(txn, incoming['source_id'] as String?);
       }

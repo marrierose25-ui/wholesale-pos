@@ -1072,6 +1072,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "report_item_profit",
   "report_inventory_value",
   "report_stock_losses",
+  "check_numbers",
   "list_audit",
   "list_devices",
   "deactivate_device",

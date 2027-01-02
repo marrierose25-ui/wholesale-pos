@@ -120,6 +120,9 @@ class _StubShifts implements ShiftRepository {
 
 class _StubReporting implements ReportingRepository {
   @override
+  Future<List<String>> wrongNumbers({required String userId}) async => [];
+
+  @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
     DateRange period, {
     String? userId,

@@ -151,8 +151,10 @@ class _BusyShop {
   int money(int maxBirr) =>
       ((1 + n(maxBirr)) * 100 + (chance(20) ? n(100) : 0)) * scale;
 
-  /// 1..max of a unit, sometimes half of one.
-  int amount(int max) => (1 + n(max)) * 1000 + (chance(15) ? 500 : 0);
+  /// Up to max of a unit, now and then with any part of one.
+  int amount(int max) =>
+      n(max) * 1000 +
+      (chance(70) ? 1000 : any(const [1, 125, 250, 333, 500, 750, 999])!);
 
   // ---------------------------------------------------------------- opening
 
@@ -1928,6 +1930,12 @@ class _BusyShop {
       t.offline = false;
       t.signIn('owner-1');
     }
+    // "Check the numbers" is right also before a device has synced.
+    for (final t in native) {
+      for (final w in await t.app.reporting!.wrongNumbers(userId: 'owner-1')) {
+        problems.add('$when, ${t.name} not synced: $w');
+      }
+    }
     // Two rounds on a bad line and two on a good one: the last brings
     // everybody what the later ones sent. Then the owner counts the goods that
     // were sold twice, as the app asks, and everybody hears of it.
@@ -2008,6 +2016,9 @@ class _BusyShop {
     for (final t in [...tills.skip(1), fresh]) {
       t.line.bad = false;
       final own = await _numbers(t);
+      for (final w in await t.app.reporting!.wrongNumbers(userId: 'owner-1')) {
+        problems.add('$when, ${t.name}: $w');
+      }
       for (final k in truth.keys) {
         if ('${truth[k]}' != '${own[k]}') {
           problems.add(
@@ -2269,27 +2280,31 @@ class _BusyShop {
                   AND i.deleted_at IS NULL) > 0''');
     // What a page lets people change must change everything that follows it.
     await none('a warehouse list asks for other goods than its sale', '''
-      SELECT s.receipt_number, i.product_name_snapshot,
-             i.billing_quantity_milliunits / 1000 AS sold,
-             SUM(p.requested_qty * 1.0 / p.qty_scale) AS asked,
-             SUM(p.taken_qty * 1.0 / p.qty_scale) AS given
-        FROM picklist_items p
-        JOIN picklists l ON l.id = p.picklist_id
-        JOIN sales s ON s.id = l.sale_id
-        JOIN sale_items i ON i.sale_id = s.id
-             AND i.id IN (p.sale_item_id, REPLACE(p.id, 'auto:', ''))
-       WHERE p.deleted_at IS NULL AND l.deleted_at IS NULL
-         AND s.status <> 'VOIDED' AND s.collect_later = 0
-         AND i.billing_quantity_milliunits % 1000 = 0
-       GROUP BY i.id
+      SELECT receipt_number, product_name_snapshot, quantity_text, sold,
+             SUM(requested_qty * in_small / qty_scale) AS asked,
+             SUM(taken_qty * in_small / qty_scale) AS given
+        FROM (SELECT s.receipt_number, i.*, p.requested_qty, p.taken_qty,
+                     p.qty_scale,
+                     (i.billing_quantity_milliunits
+                       * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+                     AS sold,
+                     CASE WHEN p.unit = SUBSTR(i.quantity_text,
+                               INSTR(i.quantity_text, ' ') + 1)
+                          THEN COALESCE(i.unit_factor_milliunits, 1000)
+                          ELSE 1000 END AS in_small
+                FROM picklist_items p
+                JOIN picklists l ON l.id = p.picklist_id
+                JOIN sales s ON s.id = l.sale_id
+                JOIN sale_items i ON i.sale_id = s.id
+                     AND i.id IN (p.sale_item_id, REPLACE(p.id, 'auto:', ''))
+               WHERE p.deleted_at IS NULL AND l.deleted_at IS NULL
+                 AND s.status <> 'VOIDED' AND s.collect_later = 0) x
+       GROUP BY id
        HAVING asked <> sold
-          -- Given in the smallest unit, it goes on in that one.
-          AND NOT (given > 0 AND asked * 1000
-                   = sold * COALESCE(i.unit_factor_milliunits, 1000))
           AND NOT (given = asked AND (asked > sold
               -- The store stopped selling or using lists before the sale grew.
               OR (SELECT auto_picklist AND pos_direct_deduction FROM stores
-                   WHERE id = i.stock_store_id) = 0))''');
+                   WHERE id = stock_store_id) = 0))''');
     await none('goods given from a list still wait in ቀሪ እቃ', '''
       SELECT s.receipt_number, p.sale_item_id,
              SUM(p.pickup_milliunits * p.taken_qty / p.requested_qty) AS given,
@@ -2377,6 +2392,13 @@ class _BusyShop {
                 JOIN stock_movements m ON m.operation_id = o.id
                WHERE m.sale_id IS NULL AND m.status <> 'REJECTED') x
        WHERE x.sale_id NOT IN (SELECT sale_id FROM inventory_sync_conflicts)
+         -- Goods of an old carton size come back in the size of today.
+         AND NOT (x.sale_id IN (SELECT sale_id FROM sale_pickups
+                                 WHERE kind = 'CANCEL'
+                                UNION SELECT sale_id FROM sale_revisions)
+              AND x.product_id IN (SELECT m.product_id FROM stock_movements m
+                  JOIN stock_operations o ON o.id = m.operation_id
+                 WHERE o.notes LIKE 'Unit size change%'))
        GROUP BY x.sale_id, x.product_id
        HAVING too_many > 1 OR too_many < -1''');
     await none('a purchase brought other goods than its lines say', '''

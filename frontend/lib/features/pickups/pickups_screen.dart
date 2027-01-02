@@ -1025,6 +1025,8 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                     child: const Text('All items'),
                   ),
                 ),
+              if (boxes.values.any(quantityUnreadable))
+                _quantityWarning(quantityHelp),
               const KitDivider(),
               SummaryRow('Value of the items', formatMoney(worth)),
               SummaryRow(
@@ -1053,6 +1055,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 label: 'Refund',
                 onPressed:
                     quantities.isEmpty ||
+                        boxes.values.any(quantityUnreadable) ||
                         (worth > 0 && !choice.ready(worth))
                     ? null
                     : () async => Navigator.of(ctx).pop(true),
@@ -1254,6 +1257,8 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 );
               },
             ),
+            if (_canGive && _controllers.values.any(quantityUnreadable))
+              _quantityWarning(quantityHelp),
             if (_canGive || _canRefund) ...[
               const SizedBox(height: 14),
               Row(
@@ -1268,7 +1273,10 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                     Flexible(
                       child: BusyButton(
                         label: 'Hand over',
-                        onPressed: !_busy && _lines.any((l) => _value(l) > 0)
+                        onPressed:
+                            !_busy &&
+                                !_controllers.values.any(quantityUnreadable) &&
+                                _lines.any((l) => _value(l) > 0)
                             ? _handOver
                             : null,
                       ),
@@ -1515,22 +1523,17 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       ? '${l.qtyText(l.atWarehouseMilliunits)} at the warehouse'
       : null;
 
-  int _previewRefund(Map<String, int> cancel) {
-    final selected =
-        _order.lines
-            .where((line) => (cancel[line.saleItemId] ?? 0) > 0)
-            .toList()
-          ..sort((a, b) => a.saleItemId.compareTo(b.saleItemId));
-    final shares = CollectLaterMath.cancelRefundShares([
-      for (final line in selected)
-        (
+  int _previewRefund(Map<String, int> cancel) => _order.lines.fold(
+    0,
+    (sum, line) =>
+        sum +
+        CollectLaterMath.cancelRefund(
           revenueMinor: line.revenueMinorUnits,
-          qtyMilliunits: cancel[line.saleItemId]!,
           orderedMilliunits: line.orderedMilliunits,
+          cancelledMilliunits: line.cancelledMilliunits,
+          qtyMilliunits: cancel[line.saleItemId] ?? 0,
         ),
-    ]);
-    return shares.fold<int>(0, (sum, share) => sum + share);
-  }
+  );
 
   /// Per-line quantity dialog shared by Send / Cancel / Swap. Steppers
   /// start at [start] and stop at [maxOf]; returns the non-zero map.
@@ -1667,14 +1670,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
               if (invalid)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Check the quantities.',
-                    style: TextStyle(
-                      color: AppDesign.amountAmber,
-                      fontSize: 12,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
+                  child: _quantityWarning('Check the quantities.'),
                 ),
             ],
             actions: [
@@ -2358,3 +2354,12 @@ class PickupHistoryCard extends StatelessWidget {
     );
   }
 }
+
+Widget _quantityWarning(String text) => Text(
+  text,
+  style: TextStyle(
+    color: AppDesign.amountAmber,
+    fontSize: 12,
+    fontFamily: AppDesign.fontBody,
+  ),
+);

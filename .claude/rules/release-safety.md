@@ -30,5 +30,5 @@ explicitly asked, in logical units.
 
 - Live sync/licensing E2E (`sync_matrix_live_test`) requires dedicated
   `MATRIX_*` credentials — unverified against a live tenant.
-- `backend/supabase/migrations/20261226000000_schema.sql` is not applied anywhere
-  live. It is for a new, empty database; try it on staging before production.
+- `backend/supabase/migrations/` up to `20270102` is applied to the live server:
+  never edit those files. Check which later ones are applied before a go-live.

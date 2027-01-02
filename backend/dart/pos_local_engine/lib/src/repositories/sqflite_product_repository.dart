@@ -248,18 +248,9 @@ class SqfliteProductRepository implements ProductRepository {
           where: 'id = ?',
           whereArgs: [stock['id']],
         );
-        final row = Map<String, Object?>.from((await txn.query(
-          'store_inventory',
-          where: 'id = ?',
-          whereArgs: [stock['id']],
-          limit: 1,
-        )).single)
-          ..remove('cloud_on_hand_milliunits');
-        await SyncOutbox.upsertRow(
+        await SqfliteInventoryRepository.enqueueInventory(
           txn,
-          entityType: SyncEntities.storeInventory,
-          entityId: stock['id'] as String,
-          row: row,
+          stock['id'] as String,
         );
       }
     }

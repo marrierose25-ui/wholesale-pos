@@ -131,6 +131,19 @@ BEGIN
     RAISE EXCEPTION 'Cancellation lost its original quantity';
   END IF;
   RAISE NOTICE 'PASS changed carton size: 20 pieces, original cancellation preserved';
+  -- A device that did not hear of the new size sends 24 old pieces.
+  IF (SELECT string_agg(concat_ws('@', m->>'quantity_milliunits', m->>'unit_cost_mm'), ' ')
+      FROM jsonb_array_elements(public.pos_returned_in_size_now(t, jsonb_build_object(
+        'stock_operation', jsonb_build_object('source_id', (SELECT id FROM public.sale_pickups
+          WHERE customer_id = t AND kind = 'CANCEL')),
+        'stock_movements', '[{"id":"o:mv:1","product_id":"size-product",
+            "quantity_milliunits":8000,"unit_cost_mm":10000000},
+          {"id":"o:mv:2","product_id":"size-product","quantity_milliunits":16000},
+          {"id":"o:mv:3","product_id":"other","quantity_milliunits":5}]'::jsonb))
+        ->'stock_movements') m) IS DISTINCT FROM '6667@12000000 13333 5' THEN
+    RAISE EXCEPTION 'A synced cancellation did not return 20 pieces';
+  END IF;
+  RAISE NOTICE 'PASS synced cancellation of the old size: 20 pieces in two parts';
   PERFORM public.pos_void_sale(t, 'size-owner', 'size-sale', 'Test size void');
   IF (SELECT on_hand_milliunits FROM public.store_inventory WHERE customer_id = t
       AND store_id = 'size-store' AND product_id = 'size-product' AND deleted_at IS NULL) <> 100000

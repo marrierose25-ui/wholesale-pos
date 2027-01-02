@@ -173,14 +173,14 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
   const byLine = new Map(items.map((i) => [i.id, i]));
   const now = new Date().toISOString();
   const touched = new Set<string>();
-  const missing = new Map<string, number>();
+  const missing = new Map<string, Missing>();
   for (const lineId of new Set([...rows.map(lineOf), ...byLine.keys()])) {
     const item = byLine.get(lineId);
     const onLists = rows.filter((r) => lineOf(r) === lineId);
     const billed = Number(item?.billing_quantity_milliunits ?? 0);
-    const ask = (small: boolean) =>
+    const ask = (small: boolean, quantity = billed) =>
       pickQuantityFor(
-        billed,
+        quantity,
         item.unit_factor_milliunits == null
           ? null
           : Number(item.unit_factor_milliunits),
@@ -193,28 +193,40 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
     // Part of it was given in the smallest unit: go on in that one.
     if (item && givenIn.some((u) => u !== pick.unit)) pick = ask(true);
     if (onLists.length === 0) {
-      missing.set(lineId, billed);
+      missing.set(lineId, { billing_quantity_milliunits: billed });
       continue;
     }
-    // Goods given in another unit can not be compared: the picker decides.
-    if (item && givenIn.some((u) => u !== pick.unit)) continue;
-    const given = onLists.reduce(
-      (sum, r) => sum + Number(r.taken_qty) * (1000 / Number(r.qty_scale ?? 1)),
-      0,
-    );
-    const left = Math.max(pick.qty * (1000 / pick.scale) - given, 0);
-    const open = onLists.find((r) =>
+    // Whole cartons were given and now a part of one is asked too.
+    let factor = 1000;
+    if (item && givenIn.some((u) => u !== pick.unit)) {
+      const whole = ask(false, 1000).unit;
+      // Given in a unit the sale does not know: the picker decides.
+      if (givenIn.some((u) => u !== whole && u !== pick.unit)) continue;
+      factor = Number(item.unit_factor_milliunits ?? 1000);
+    }
+    const otherGiven = (r: any) =>
+      item && r.taken_qty > 0 && (r.unit || null) !== pick.unit;
+    const given = onLists.reduce((sum, r) => {
+      const milli = Number(r.taken_qty) * (1000 / Number(r.qty_scale ?? 1));
+      return sum +
+        (otherGiven(r) ? Math.floor(milli * factor / 1000) : milli);
+    }, 0);
+    const asked = pick.qty * (1000 / pick.scale);
+    let left = Math.max(asked - given, 0);
+    const opens = onLists.filter((r) =>
       statusOf.get(r.picklist_id) !== "COMPLETED"
     );
-    if (!open) {
-      if (left > 0) {
-        missing.set(
-          lineId,
-          Math.floor(billed * left / (pick.qty * (1000 / pick.scale))),
-        );
-      }
-      continue;
+    const open = opens.find((r) => !otherGiven(r)) ?? opens[0];
+    const keepsUnit = open && otherGiven(open);
+    if (left > 0 && (!open || keepsUnit)) {
+      // The part the lists before have not covered, in the unit of `pick`.
+      missing.set(lineId, {
+        billing_quantity_milliunits: left,
+        ...(asked === billed ? {} : { unit_factor_milliunits: 1000 }),
+      });
+      left = 0;
     }
+    if (!open) continue;
     const oldScale = Number(open.qty_scale ?? 1);
     const takenMilli = Number(open.taken_qty) * (1000 / oldScale);
     const requestedMilli = takenMilli + left;
@@ -222,7 +234,7 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
     const requested = requestedMilli / (1000 / scale);
     if (
       requested === Number(open.requested_qty) && scale === oldScale &&
-      (!item || (open.unit || null) === pick.unit)
+      (!item || keepsUnit || (open.unit || null) === pick.unit)
     ) continue;
     touched.add(open.picklist_id);
     const { error } = await db.from("picklist_items").update(
@@ -232,7 +244,7 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
         qty_scale: scale,
         ...(item
           ? {
-            unit: pick.unit,
+            unit: keepsUnit ? open.unit : pick.unit,
             unit_price_minor_units: cap(item.unit_price_snapshot_minor_units),
             line_total_minor_units: cap(item.line_total_minor_units),
           }
@@ -262,7 +274,7 @@ async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
   if (missing.size > 0) {
     await createAutoPicklist(db, ctx, saleId, {
       key: `edit:${crypto.randomUUID()}`,
-      billed: missing,
+      lines: missing,
     });
   }
 }
@@ -273,12 +285,17 @@ const cap = (v: unknown) =>
     PICKLIST_MAX_MINOR_UNITS,
   );
 
+type Missing = {
+  billing_quantity_milliunits: number;
+  unit_factor_milliunits?: number;
+};
+
 /** `extra` = only these sale lines with these quantities, on a second list. */
 async function createAutoPicklist(
   db: any,
   ctx: Ctx,
   saleId: string,
-  extra?: { key: string; billed: Map<string, number> },
+  extra?: { key: string; lines: Map<string, Missing> },
 ) {
   if (!saleId) return;
   const key = extra?.key ?? "auto";
@@ -308,7 +325,11 @@ async function createAutoPicklist(
     .eq("sale_id", saleId);
   if (itemsErr) throw new Error(itemsErr.message);
   const lines = (Array.isArray(items) ? items : []).map((i: any) =>
-    extra ? { ...i, billing_quantity_milliunits: extra.billed.get(i.id) } : i
+    !extra
+      ? i
+      : extra.lines.has(i.id)
+      ? { ...i, ...extra.lines.get(i.id) }
+      : { ...i, billing_quantity_milliunits: 0 }
   ).filter((i: any) =>
     typeof i.stock_store_id === "string" && i.stock_store_id !== "" &&
     Number(i.billing_quantity_milliunits ?? 0) > 0

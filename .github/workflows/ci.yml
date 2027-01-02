@@ -163,6 +163,7 @@ jobs:
       - run: >-
           flutter test --platform chrome
           test/core/theme/qty_stepper_test.dart
+          test/core/every_amount_test.dart
           test/core/money_edges_test.dart
           test/core/utils/money_utils_test.dart
           test/core/utils/date_range_test.dart
@@ -271,50 +272,6 @@ jobs:
   # them must show the same numbers. A failure names its seed: run it again
   # with backend/supabase/tests/two_devices/run.sh.
   whole-shop:
-    name: Whole shop syncs (seed ${{ matrix.seed }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: ['', 63, 71, 73]
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      PGHOST: 127.0.0.1
-      PGUSER: postgres
-      PGPASSWORD: postgres
-      SEED: ${{ matrix.seed }}
-      TZ: Africa/Nairobi
-    steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-        working-directory: ./frontend
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
-      - name: PostgREST
-        run: |
-          curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz
-          tar -xJf /tmp/postgrest.tar.xz -C /tmp
-      - env:
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
-        run: bash backend/supabase/scripts/replay_migrations.sh
-      - name: Play
-        env:
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
-        run: POSTGREST=/tmp/postgrest bash backend/supabase/tests/two_devices/run.sh
+    uses: ./.github/workflows/whole-shop.yml
+    with:
+      seeds: '["", "63", "71", "73", "103", "107"]'

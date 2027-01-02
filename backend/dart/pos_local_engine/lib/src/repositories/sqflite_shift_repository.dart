@@ -714,7 +714,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     for (final row in await _db.rawQuery(
       'SELECT ${_dayExpr('at')} AS day, kind, COUNT(*) AS n, '
       'SUM(cash) AS cash, SUM(bank) AS bank FROM ($_movesSql) '
-      'WHERE shift_id = ? AND at >= ? AND at < ? GROUP BY day, kind',
+      // A faktur refunded by bank needs no open Register; it still has its day.
+      "WHERE (shift_id = ? OR shift_id IS NULL AND kind = 'FAKTUR') "
+      'AND at >= ? AND at < ? GROUP BY day, kind',
       [shift.id, start, end],
     )) {
       byDay.putIfAbsent(row['day'] as String, () => []).add(row);
