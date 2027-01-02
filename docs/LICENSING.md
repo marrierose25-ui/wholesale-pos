@@ -19,6 +19,12 @@ A license names the shop (`customer_id`), the code, the device
 motherboard id on Windows and of an id made at the first start on Android.
 Licenses last a year at most and never longer than the code itself.
 
+**It renews itself.** Once an hour the app looks at its license; when that is
+30 days old or more it asks for a new one with the stored code
+(`DeviceActivation.renewIfDue`). Only a device that was offline for a year
+stops, with a warning in the last 30 days; it opens again once it is online.
+A device that the owner deactivated gets no new license.
+
 A Windows PC may also use a `license.key` file next to the program (version 1,
 made with `generate_license.dart`).
 

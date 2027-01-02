@@ -150,7 +150,8 @@ sale: what was given stays, and the server takes the goods off its own list.
 - A void or a return brings goods back at the cost they left with.
 
 A sale a till made before it heard of a carton size change is kept at the size
-it was sold with; the web, which is always online, refuses a size the item no
+it was sold with, and a purchase or its edit at the size it was bought with.
+Goods refunded from ቀሪ እቃ come back in the size of today. The web, which is always online, refuses a size the item no
 longer has.
 
 ## Faktur

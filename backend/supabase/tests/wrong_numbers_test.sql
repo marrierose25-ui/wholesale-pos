@@ -21,8 +21,8 @@ BEGIN
     VALUES ('wn-line', t, 'wn-sale', 'wn-soap', 'Soap', 10000, '1.5 Carton', 1500, 12000, 15000);
   INSERT INTO public.sale_payments (id, customer_id, sale_id, method, amount_minor_units, created_at)
     VALUES ('wn-pay', t, 'wn-sale', 'CASH', 15000, now());
-  INSERT INTO public.picklists (id, customer_id, status, created_by, created_at, updated_at, sale_id)
-    VALUES ('wn-list', t, 'PENDING', 'wn-owner', now(), now(), 'wn-sale');
+  INSERT INTO public.picklists (id, customer_id, customer_name, status, created_by, created_at, updated_at, sale_id)
+    VALUES ('wn-list', t, '', 'PENDING', 'wn-owner', now(), now(), 'wn-sale');
   INSERT INTO public.picklist_items (id, customer_id, picklist_id, product_name,
       requested_qty, taken_qty, updated_at, unit, qty_scale)
     VALUES ('auto:wn-line', t, 'wn-list', 'Soap', 18, 0, now(), 'Piece', 1);

@@ -51,6 +51,8 @@ CREATE FUNCTION public.pos_wrong_numbers(p_customer uuid) RETURNS jsonb
             WHEN p.unit = substr(i.quantity_text, strpos(i.quantity_text, ' ') + 1)
             THEN COALESCE(i.unit_factor_milliunits, 1000) ELSE 1000 END AS in_small) u
         WHERE s.status <> 'VOIDED' AND NOT s.collect_later
+          -- pos_tidy deletes lists that were finished longer ago.
+          AND s.created_at > now() - interval '90 days'
         GROUP BY s.receipt_number, i.id, i.product_name_snapshot, i.sold,
           i.stock_store_id) x
       -- More was given before the sale shrank, or its store uses no lists now.

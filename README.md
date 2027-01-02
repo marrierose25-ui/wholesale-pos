@@ -47,4 +47,5 @@ for development only (`docs/LICENSING.md`).
 | [Server API](docs/api/README.md) | Every action and its answer |
 | [Licensing](docs/LICENSING.md) and [a new shop](docs/NEW_SHOP.md) | Codes, keys, devices |
 | [User guide](docs/USER_GUIDE.md) | For the people in the shop |
+| [Keeping it running](docs/RUNBOOK.md) | For the owner of the code and the server: what to look at, and known limits |
 | [Demo](docs/demo/CLIENT_DEMO.md) | The app a client tries first |

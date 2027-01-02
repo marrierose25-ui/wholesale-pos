@@ -61,6 +61,9 @@ and a faktur:
   you give cash or bank money for goods on loan, the customer still owes the
   whole loan.
 
+Goods that come back in parts give back, all together, exactly what was paid
+for them.
+
 The Register shows the refunds on their own lines. The sale shows them under
 Payments.
 
@@ -111,7 +114,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 ## ቀሪ እቃ and Warehouse
 
 Warehouse lists show the exact amount sold. For example, 1.5 kg asks for
-1.5 kg, and 1.25 cartons of 10 pieces asks for 12.5 pieces. Fractional
+1.5 kg, and 1.25 cartons of 10 pieces asks for 12.5 pieces. Every unit can be
+split, a piece too. Fractional
 amounts can be given in parts until the list is complete.
 
 - **Warehouse** has a list each for **Orders**, **Faktur**, **Salesman** and
@@ -262,6 +266,10 @@ are sent under the owner's name. **demo** is for practice; its sales do not coun
   On the web you can save a backup, not bring one back: a phone or PC does that,
   with the same file. A backup saved on the web has no suppliers, no Warehouse
   customer list and no settings of a device.
+- **Check the numbers** (owner): looks at every sale, payment, warehouse list,
+  ቀሪ እቃ and, on a phone or PC, the stock, and lists what does not add up. It
+  changes nothing. A phone or PC also does it by itself once a day while the
+  owner is signed in, and tells each mistake once.
 - **Add items and customers** (owner): puts the items, stores, stock, customers
   and faktur cities of a backup file **into** the shop and sends them to all
   devices. Nothing is replaced, and what the shop has already (same item name,
@@ -289,3 +297,6 @@ writes one row for the whole file.
 | Activation is refused on a device that worked before | The owner deactivated it, and can bring it back in **My devices** on another device. |
 | "This database belongs to a newer version" | Install the newest app. Nothing is lost. |
 | A number looks different on another device | Press **↻** on both. |
+| "Some numbers are wrong" | Go on selling. Open **Settings > Check the numbers** and send a picture of the list to the person who made the app. |
+| "Connect this device to the internet", or it "was without internet for too long" | Connect it and open the app again. Nothing is lost. |
+| An amount turns yellow while you type | The app can not read it. Write it like 1.5; at most three digits after the point. |
