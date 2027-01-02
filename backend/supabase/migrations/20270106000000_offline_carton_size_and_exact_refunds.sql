@@ -119,4 +119,23 @@ BEGIN
   EXECUTE left(v, a - 1) || substr(v, b);
 END $do$;
 
+-- A faktur that was refused and then accepted when it was sent again brings the
+-- rest of the same press back too: its goods stayed out of the stock.
+SELECT public.pos_patch_function(
+  'public.pos_send_again()',
+  $old$    WHERE customer_id = NEW.customer_id AND order_id = NEW.entity_id;
+  ELSIF NEW.entity_type = 'bulk_order_reserve'$old$,
+  $new$    WHERE customer_id = NEW.customer_id AND order_id = NEW.entity_id;
+    IF NEW.apply_status = 'APPLIED' THEN
+      UPDATE public.sync_mirror m
+      SET apply_status = 'PENDING', apply_error = NULL, applied_at = NULL, received_at = now()
+      WHERE m.customer_id = NEW.customer_id AND m.device_id = NEW.device_id
+        AND m.apply_status = 'REJECTED'
+        AND m.entity_type IN ('bulk_order_reserve', 'bulk_order_cancel', 'bulk_order_payment')
+        AND COALESCE(m.payload->>'order_id', m.payload->m.entity_type->>'order_id') = NEW.entity_id
+        AND (COALESCE(m.payload->'stock_operation', m.payload->m.entity_type)->>'created_at')::timestamptz
+          >= (NEW.payload->'bulk_order'->>'updated_at')::timestamptz;
+    END IF;
+  ELSIF NEW.entity_type = 'bulk_order_reserve'$new$);
+
 DROP FUNCTION public.pos_patch_function(text, text, text);

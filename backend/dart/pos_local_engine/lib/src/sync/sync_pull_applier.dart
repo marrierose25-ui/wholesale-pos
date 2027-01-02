@@ -2154,7 +2154,12 @@ class SyncPullApplier {
           if (cash + bank < 0) {
             await txn.update(
               'credit_repayments',
-              {'cash_minor_units': cash, 'bank_minor_units': bank},
+              {
+                'cash_minor_units': cash,
+                'bank_minor_units': bank,
+                // Two devices may have voided it, each at its own time.
+                'created_at': ?_localIso(row['created_at']),
+              },
               where: 'id = ?',
               whereArgs: [id],
             );
