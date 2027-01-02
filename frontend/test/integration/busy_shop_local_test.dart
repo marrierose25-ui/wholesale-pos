@@ -2394,7 +2394,8 @@ class _BusyShop {
        WHERE x.sale_id NOT IN (SELECT sale_id FROM inventory_sync_conflicts)
          -- Goods of an old carton size come back in the size of today.
          AND NOT (x.sale_id IN (SELECT sale_id FROM sale_pickups
-                                 WHERE kind = 'CANCEL')
+                                 WHERE kind = 'CANCEL'
+                                UNION SELECT sale_id FROM sale_revisions)
               AND x.product_id IN (SELECT m.product_id FROM stock_movements m
                   JOIN stock_operations o ON o.id = m.operation_id
                  WHERE o.notes LIKE 'Unit size change%'))

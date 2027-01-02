@@ -128,6 +128,22 @@ void main() {
     expect(outbox.map((e) => e['entity_type']).contains('bulk_order_cancel'), isTrue);
   });
 
+  test('a bank refund before the Register opened is in its day', () async {
+    await later();
+    final shift = (await db.query('shifts')).single;
+    await db.delete('shifts');
+    await bulk.cancelLines(
+      orderId: 'bo-1',
+      quantitiesMilliunits: {'line-1': 2000},
+      refundMethod: 'BANK',
+      userId: 'owner-1',
+    );
+    await db.insert('shifts', shift);
+    final day = await shifts.getRegisterDay(now, userId: 'owner-1');
+    expect(day.bankRefunds, 20000);
+    expect(day.drawerEnd, 100000);
+  });
+
   test('cash and bank splits into two parts, REST and no money back show their note', () async {
     await later();
     await bulk.cancelLines(
