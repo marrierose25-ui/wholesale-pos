@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:sqflite/sqflite.dart';
@@ -36,6 +37,7 @@ class DeviceActivation {
     String input, {
     ActivationClient? client,
     String? deviceName,
+    String? verificationKeyHex,
   }) async {
     final trimmed = input.trim();
     if (trimmed.isEmpty) {
@@ -56,6 +58,7 @@ class DeviceActivation {
       final result = await LicenseValidator.validateLicense(
         licenseText: trimmed,
         deviceFingerprint: fingerprint,
+        verificationKeyHex: verificationKeyHex,
       );
       if (result == null || result['error'] != null) {
         return DeviceActivationResult.failed(
@@ -89,6 +92,7 @@ class DeviceActivation {
       final verify = await LicenseValidator.validateLicense(
         licenseText: returned,
         deviceFingerprint: fingerprint,
+        verificationKeyHex: verificationKeyHex,
       );
       if (verify == null || verify['error'] != null) {
         // Surface the validator's own wording. The most common cause is a
@@ -108,5 +112,49 @@ class DeviceActivation {
 
     await LocalDatabase.setSetting(db, licenseCodeKey, licenseToStore);
     return const DeviceActivationResult.success();
+  }
+
+  /// A license lasts a year. This asks for a new one a month after the last, so
+  /// a device that sees the internet now and then never runs out. A refusal or
+  /// no internet changes nothing. Returns the day the license ends, or null
+  /// when this device has none from the server.
+  static Future<DateTime?> renewIfDue(
+    Database db, {
+    ActivationClient? client,
+    String? verificationKeyHex,
+    DateTime? now,
+  }) async {
+    final dates = _dates(await LocalDatabase.getSetting(db, licenseCodeKey));
+    final code = await LocalDatabase.getSetting(db, activationCodeKey);
+    if (dates == null || code == null || code.isEmpty) return dates?.end;
+    final age = (now ?? DateTime.now()).difference(dates.issued);
+    if (age < const Duration(days: 30)) return dates.end;
+    await redeem(
+      db,
+      code,
+      client: client,
+      verificationKeyHex: verificationKeyHex,
+    );
+    return _dates(await LocalDatabase.getSetting(db, licenseCodeKey))?.end;
+  }
+
+  static ({DateTime issued, DateTime end})? _dates(String? license) {
+    try {
+      final payload =
+          jsonDecode(
+                utf8.decode(
+                  base64Url.decode(
+                    base64Url.normalize(license!.trim().split('.').first),
+                  ),
+                ),
+              )
+              as Map;
+      return (
+        issued: DateTime.parse(payload['issued_at'] as String),
+        end: DateTime.parse(payload['expires_at'] as String),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }

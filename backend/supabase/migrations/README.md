@@ -11,6 +11,8 @@ in filename order and remembers which ones ran.
   `pos_sync_apply_inventory_base` and the returned payments in
   `pos_sale_edit_apply_base` in place, so take the whole body of these two from
   the database, not from a file.
+- Later files change single lines of a few functions in place too
+  (`pos_patch_function`). Take the body of any function from the database.
 - A change is a new file with a later number, for example
   `20270115000000_add_x.sql`. Never edit a file that has run on the real server.
 

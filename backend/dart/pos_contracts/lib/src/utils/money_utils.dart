@@ -1,6 +1,6 @@
 class MoneyUtils {
   static final RegExp _amountPattern = RegExp(r'^(\d+)(?:\.(\d{0,2}))?$');
-  static final RegExp _quantityPattern = RegExp(r'^(\d{1,9})(?:\.(\d{1,3}))?$');
+  static final RegExp _quantityPattern = RegExp(r'^(\d{1,9})(?:\.(\d{0,3}))?$');
   static final RegExp _groupedPattern = RegExp(r'^\d{1,3}(?:,\d{3})+(?:\.\d*)?$');
   static final RegExp _decimalCommaPattern = RegExp(r'^\d+,\d{1,2}$');
 

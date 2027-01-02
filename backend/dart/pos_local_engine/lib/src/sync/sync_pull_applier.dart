@@ -4001,9 +4001,8 @@ class SyncPullApplier {
         'created_by': createdBy,
         'created_at': createdAt,
       };
-      await _save(txn, 'workers_pay_entries', incoming, (old) => {
-        'amount_minor_units': incoming['amount_minor_units'],
-      });
+      // Two devices can write the same entry; the server kept one of them.
+      await _save(txn, 'workers_pay_entries', incoming, (old) => incoming);
       if (id.startsWith('wp:pedit:')) {
         await _fitPurchaseVoidPay(txn, incoming['source_id'] as String?);
       }

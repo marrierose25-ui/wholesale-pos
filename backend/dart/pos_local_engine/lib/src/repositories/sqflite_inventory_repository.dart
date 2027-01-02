@@ -821,7 +821,7 @@ class SqfliteInventoryRepository
       // master data before dependents anyway, but keeping the order honest
       // costs nothing. The image entry above lands between them.
       await _enqueueProduct(txn, resolved.id);
-      await _enqueueInventory(txn, stock.id);
+      await enqueueInventory(txn, stock.id);
     });
   }
 
@@ -968,7 +968,7 @@ class SqfliteInventoryRepository
       // costs nothing.
       await _enqueueProduct(txn, resolved.id);
       for (final storeStock in storeStocks) {
-        await _enqueueInventory(txn, 'si_${storeStock.storeId}_${resolved.id}');
+        await enqueueInventory(txn, 'si_${storeStock.storeId}_${resolved.id}');
       }
     });
   }
@@ -1144,7 +1144,9 @@ class SqfliteInventoryRepository
     );
   }
 
-  static Future<void> _enqueueInventory(
+  /// Sends the stock as the server knows it. What this device moved since goes
+  /// up as its own movements; the newer amount here would count them twice.
+  static Future<void> enqueueInventory(
     DatabaseExecutor txn,
     String inventoryId,
   ) async {
@@ -1155,8 +1157,8 @@ class SqfliteInventoryRepository
       limit: 1,
     );
     if (rows.isEmpty) return;
-    final row = Map<String, Object?>.from(rows.first)
-      ..remove('cloud_on_hand_milliunits');
+    final row = Map<String, Object?>.from(rows.first);
+    row['on_hand_milliunits'] = row.remove('cloud_on_hand_milliunits');
     await SyncOutbox.upsertRow(
       txn,
       entityType: SyncEntities.storeInventory,

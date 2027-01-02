@@ -720,6 +720,7 @@ class SqfliteSaleRepository implements SaleRepository {
       final item = byLine[lineId];
       final mine = rows.where((r) => lineOf(r) == lineId).toList();
       ({int qty, int scale, String? unit})? pick;
+      var factor = 1000;
       if (item != null) {
         final saleItem = SaleItem.fromMap(item);
         pick = await _pickQuantityFor(
@@ -743,38 +744,61 @@ class SqfliteSaleRepository implements SaleRepository {
             small: true,
           );
         }
-        // Goods given in another unit can not be compared: the picker decides.
-        if (otherUnit()) continue;
+        // Whole cartons were given and now a part of one is asked too.
+        if (otherUnit()) {
+          final whole = (await _pickQuantityFor(txn, saleItem, 1000)).unit;
+          // Given in a unit the sale does not know: the picker decides.
+          if (mine.any(
+            (r) =>
+                (r['taken_qty'] as int) > 0 &&
+                r['unit'] != whole &&
+                r['unit'] != pick!.unit,
+          )) {
+            continue;
+          }
+          factor = saleItem.unitFactorMilliunits ?? 1000;
+        }
       }
       // Compare amounts in thousandths before choosing a storage scale.
       var left = (pick?.qty ?? 0) * (1000 ~/ (pick?.scale ?? 1));
       Map<String, Object?>? open;
+      bool otherGiven(Map<String, Object?> r) =>
+          pick != null && (r['taken_qty'] as int) > 0 && r['unit'] != pick.unit;
       for (final r in mine) {
-        left -= (r['taken_qty'] as int) * (1000 ~/ (r['qty_scale'] as int? ?? 1));
-        if (r['list_status'] != Picklist.statusCompleted) open = r;
+        final given =
+            (r['taken_qty'] as int) * (1000 ~/ (r['qty_scale'] as int? ?? 1));
+        left -= otherGiven(r) ? given * factor ~/ 1000 : given;
+        if (r['list_status'] != Picklist.statusCompleted &&
+            (open == null || !otherGiven(r))) {
+          open = r;
+        }
       }
       if (left < 0) left = 0;
-      if (open == null) {
-        if (left > 0) {
-          final billed = item!['billing_quantity_milliunits'] as int;
-          missing.add(
-            SaleItem.fromMap({
-              ...item,
-              // The part the finished list has not covered.
-              'billing_quantity_milliunits': billed * left ~/
-                  (pick!.qty * (1000 ~/ pick.scale)),
-            }),
-          );
-        }
-        continue;
+      final keepsUnit = open != null && otherGiven(open);
+      if (left > 0 && (open == null || keepsUnit)) {
+        // The part the lists before have not covered, in the unit of `pick`.
+        final inBilledUnit =
+            pick!.qty * (1000 ~/ pick.scale) ==
+            item!['billing_quantity_milliunits'];
+        missing.add(
+          SaleItem.fromMap({
+            ...item,
+            'billing_quantity_milliunits': left,
+            if (!inBilledUnit) 'unit_factor_milliunits': 1000,
+          }),
+        );
+        left = 0;
       }
+      if (open == null) continue;
       final oldScale = open['qty_scale'] as int? ?? 1;
       final takenMilli = (open['taken_qty'] as int) * (1000 ~/ oldScale);
       final requestedMilli = takenMilli + left;
       final scale = oldScale == 1000 || requestedMilli % 1000 != 0 ? 1000 : 1;
       final requested = requestedMilli ~/ (1000 ~/ scale);
       final taken = takenMilli ~/ (1000 ~/ scale);
-      if (requested == open['requested_qty'] && scale == oldScale && pick?.unit == open['unit']) {
+      if (requested == open['requested_qty'] &&
+          scale == oldScale &&
+          (keepsUnit || pick?.unit == open['unit'])) {
         continue;
       }
       touched.add(open['picklist_id'] as String);
@@ -787,7 +811,7 @@ class SqfliteSaleRepository implements SaleRepository {
                 'requested_qty': requested,
                 'taken_qty': taken,
                 'qty_scale': scale,
-                if (pick != null) 'unit': pick.unit,
+                if (pick != null && !keepsUnit) 'unit': pick.unit,
                 if (item != null) ...{
                   'unit_price_minor_units': price,
                   'line_total_minor_units': item['line_total_minor_units'],

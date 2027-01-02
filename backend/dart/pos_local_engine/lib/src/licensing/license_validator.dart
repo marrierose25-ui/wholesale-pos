@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 
 class LicenseValidator {
+  static const expired = 'License has expired.';
+
   /// Injected at build time, e.g.
   /// `flutter build windows --dart-define=WHOLESALE_POS_LICENSE_PUBLIC_KEY=<hex>`.
   static const String _publicKeyHex = String.fromEnvironment(
@@ -196,7 +198,7 @@ class LicenseValidator {
         return {'error': 'System clock is set before the license issue date.'};
       }
       if (!nowValue.isBefore(expiresAt)) {
-        return {'error': 'License has expired.'};
+        return {'error': expired};
       }
       return payload;
     } catch (_) {

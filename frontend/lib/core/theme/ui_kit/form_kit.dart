@@ -261,6 +261,21 @@ class KitTextField extends StatelessWidget {
   }
 }
 
+/// Something is typed but it is not a quantity, like "1.2345". A page must say
+/// so and wait: counting it as 0 would leave that line out without a word.
+bool quantityUnreadable(TextEditingController box) =>
+    box.text.trim().isNotEmpty &&
+    MoneyUtils.stringToMilliunits(box.text.trim()) == null;
+
+/// The same for a box with money.
+bool moneyUnreadable(TextEditingController box) =>
+    box.text.trim().isNotEmpty &&
+    MoneyUtils.stringToMinorUnits(box.text.trim()) == null;
+
+const quantityHelp = 'Type the quantities like 2 or 2.5, with at most 3 '
+    'numbers after the point.';
+const moneyHelp = 'Enter amounts like 1500 or 1500.50.';
+
 /// −/+ quantity stepper around a numeric field. Values are milliunits;
 /// [step] is one whole unit (1000) by default. Typing is allowed and
 /// clamped on every change to [min]..[max].
@@ -385,6 +400,7 @@ class _QtyStepperState extends State<QtyStepper> {
             focusNode: _focusNode,
             hint: widget.hint,
             numeric: true,
+            highlight: quantityUnreadable(controller),
             bold: true,
             alignRight: false,
             onChanged: (text) {

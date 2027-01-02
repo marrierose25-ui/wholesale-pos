@@ -229,6 +229,49 @@ void main() {
     expect((await db.query('store_inventory', where: "product_id = 'kg-prod'")).single['on_hand_milliunits'], 97500);
   });
 
+  for (final given in [4, 3]) {
+    test('$given of 4 Carton given, then 5.5 sold: the rest is asked', () async {
+      final row = await saveOne(line(id: 'i1', productId: 'carton-prod',
+          billed: 4000, factor: 12000, label: 'Carton'));
+      final lists = SqflitePicklistRepository(db);
+      Future<void> give(String id, int quantity) async {
+        final item = PicklistItem.fromMap((await db.query('picklist_items',
+            where: 'id = ?', whereArgs: [id])).single);
+        await lists.updateItemQuantities(item.picklistId,
+            [item.copyWith(takenQty: quantity)], userId: 'user-1');
+      }
+      var revision = 0;
+      Future<List<String>> sell(int quantity) async {
+        await repository.editSale(
+          SaleEdit(
+            saleId: 'sale-1', expectedRevision: revision++, kind: 'ITEMS',
+            newLines: [SaleEditLine(productId: 'carton-prod', unitIndex: 0,
+                quantityMilliunits: quantity, unitPriceMinorUnits: 1200)],
+            newPayments: SalePaymentSplit(
+                cash: quantity * 1200 ~/ 1000, bank: 0, loan: 0),
+          ),
+          userId: 'user-1',
+        );
+        return [
+          for (final r in await db.query('picklist_items',
+              where: 'deleted_at IS NULL', orderBy: 'rowid'))
+            '${r['taken_qty']}/${r['requested_qty']}@${r['qty_scale']} ${r['unit']}',
+        ];
+      }
+
+      await give(row['id'] as String, given);
+      // 5.5 Carton are 66 Piece.
+      final rest = 66 - given * 12;
+      expect(await sell(5500),
+          ['$given/$given@1 Carton', '0/$rest@1 Piece']);
+      final second = (await db.query('picklist_items', orderBy: 'rowid')).last;
+      await give(second['id'] as String, 1);
+      // 5.25 Carton are 63.
+      expect(await sell(5250),
+          ['$given/$given@1 Carton', '1/${rest - 3}@1 Piece']);
+    });
+  }
+
   test('void after a partial give restores the sold stock once', () async {
     final row = await saveOne(line(id: 'i1', productId: 'kg-prod', billed: 1500, factor: null));
     final lists = SqflitePicklistRepository(db);
@@ -575,7 +618,7 @@ void main() {
         () async {
       await db.update(
         'store_inventory',
-        {'reorder_milliunits': 24000},
+        {'reorder_milliunits': 24000, 'cloud_on_hand_milliunits': 1200000},
         where: 'product_id = ?',
         whereArgs: ['carton-prod'],
       );
@@ -627,7 +670,11 @@ void main() {
         where: 'entity_type = ?',
         whereArgs: [SyncEntities.storeInventory],
       );
-      expect(inventoryQueued, isNotEmpty);
+      // The adjustment above brings the other 1,200; here they would count twice.
+      final row = (jsonDecode(inventoryQueued.single['payload'] as String)
+          as Map)['store_inventory'] as Map;
+      expect(row['on_hand_milliunits'], 1200000);
+      expect(row['reorder_milliunits'], 48000);
     });
 
     test('a smaller carton scales pieces down, rounding half up', () async {
