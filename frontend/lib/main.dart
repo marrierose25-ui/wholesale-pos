@@ -644,6 +644,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       const key = 'wrong_numbers_told';
       final told = (await LocalDatabase.getSetting(widget.db, key) ?? '')
           .split('\n');
+      if (!mounted) return;
       await LocalDatabase.setSetting(widget.db, key, wrong.join('\n'));
       if (wrong.every(told.contains) || !mounted) return;
       await showResult(

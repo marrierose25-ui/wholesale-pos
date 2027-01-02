@@ -1,7 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
-/// Every record on this device that does not add up, one sentence each. The
-/// server asks the same of its own records (`pos_wrong_numbers`).
+/// The records on this device that do not add up, one sentence each, at most
+/// 100 of a kind. The server asks the same of its own records (`pos_wrong_numbers`).
 Future<List<String>> findWrongNumbers(DatabaseExecutor db) async {
   String money(Object? cents) => ((cents as num) / 100).toStringAsFixed(2);
   String amount(Object? milli) =>
