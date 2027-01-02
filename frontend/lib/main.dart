@@ -654,6 +654,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
         detail: 'Open Settings and press "Check the numbers".',
       );
     } catch (error, stack) {
+      _numbersDay = null;
       AppLogger.failure(error, stack);
     }
   }
