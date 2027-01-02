@@ -54,31 +54,28 @@ void main() {
     );
   });
 
-  test('money back for cancelled goods is shared to the last cent', () {
+  test('money back for cancelled goods makes the whole, in any steps', () {
     final random = Random(2);
     for (var i = 0; i < 2000; i++) {
-      final lines = List.generate(1 + random.nextInt(4), (_) {
-        final ordered = 1 + random.nextInt(12);
-        return (
-          revenueMinor: random.nextInt(i.isEven ? 20 : 100000),
-          qtyMilliunits: random.nextInt(ordered + 1),
+      final ordered = 1 + random.nextInt(i.isEven ? 12 : 200000);
+      final revenue = random.nextInt(i.isEven ? 20 : 100000);
+      var cancelled = 0;
+      var back = 0;
+      while (cancelled < ordered) {
+        final quantity = 1 + random.nextInt(ordered - cancelled);
+        final part = CollectLaterMath.cancelRefund(
+          revenueMinor: revenue,
           orderedMilliunits: ordered,
+          cancelledMilliunits: cancelled,
+          qtyMilliunits: quantity,
         );
-      });
-      final bottom = lines.fold(1, (a, l) => a * l.orderedMilliunits);
-      final top = lines.fold(
-        0,
-        (a, l) =>
-            a + l.revenueMinor * l.qtyMilliunits * bottom ~/ l.orderedMilliunits,
-      );
-      expect(
-        CollectLaterMath.cancelRefundShares(lines),
-        split([
-          for (final l in lines)
-            (l.revenueMinor * l.qtyMilliunits, l.orderedMilliunits),
-        ], (2 * top + bottom) ~/ (2 * bottom)),
-        reason: '$lines',
-      );
+        expect((part - revenue * quantity / ordered).abs(), lessThan(1.001));
+        cancelled += quantity;
+        back += part;
+        // What came back is never more than a cent from its exact worth.
+        expect((back - revenue * cancelled / ordered).abs(), lessThan(0.501));
+      }
+      expect(back, revenue, reason: '$revenue for $ordered');
     }
   });
 

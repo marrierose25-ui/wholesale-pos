@@ -1523,22 +1523,17 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       ? '${l.qtyText(l.atWarehouseMilliunits)} at the warehouse'
       : null;
 
-  int _previewRefund(Map<String, int> cancel) {
-    final selected =
-        _order.lines
-            .where((line) => (cancel[line.saleItemId] ?? 0) > 0)
-            .toList()
-          ..sort((a, b) => a.saleItemId.compareTo(b.saleItemId));
-    final shares = CollectLaterMath.cancelRefundShares([
-      for (final line in selected)
-        (
+  int _previewRefund(Map<String, int> cancel) => _order.lines.fold(
+    0,
+    (sum, line) =>
+        sum +
+        CollectLaterMath.cancelRefund(
           revenueMinor: line.revenueMinorUnits,
-          qtyMilliunits: cancel[line.saleItemId]!,
           orderedMilliunits: line.orderedMilliunits,
+          cancelledMilliunits: line.cancelledMilliunits,
+          qtyMilliunits: cancel[line.saleItemId] ?? 0,
         ),
-    ]);
-    return shares.fold<int>(0, (sum, share) => sum + share);
-  }
+  );
 
   /// Per-line quantity dialog shared by Send / Cancel / Swap. Steppers
   /// start at [start] and stop at [maxOf]; returns the non-zero map.

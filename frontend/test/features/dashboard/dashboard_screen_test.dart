@@ -13,6 +13,9 @@ import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 import '../../helpers/sale_fixtures.dart';
 
 class _SpyReporting implements ReportingRepository {
+  @override
+  Future<List<String>> wrongNumbers({required String userId}) async => [];
+
   final ReportingRepository inner;
   int profitSummaryCalls = 0;
   int profitByDayCalls = 0;

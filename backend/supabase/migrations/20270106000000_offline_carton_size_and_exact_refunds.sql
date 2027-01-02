@@ -91,4 +91,32 @@ SELECT public.pos_patch_function(
   $new$          rec.payload := public.pos_returned_in_size_now(p_customer, rec.payload);
           PERFORM public.pos_pickup_return_check($new$);
 
+-- Money back for a cancelled part is what was left less what is left now, as a
+-- faktur does it. Three times a third of 100.00 was 99.99 before.
+SELECT public.pos_patch_function(
+  'public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)',
+  $old$    v_count := v_count + 1;
+  END LOOP;
+  IF v_count = 0 THEN$old$,
+  $new$    v_shares := COALESCE(v_shares, '{}'::jsonb) || jsonb_build_object(v_item_id, (
+      SELECT public.pos_rescale_milliunits(x.revenue, v_ordered, x.before)
+        - public.pos_rescale_milliunits(x.revenue, v_ordered, x.before - v_qty)
+      FROM (SELECT (v_selected->-1->>'revenue')::bigint AS revenue,
+        v_ordered - COALESCE((SELECT SUM(k.quantity_milliunits)
+          FROM public.sale_pickups k WHERE k.customer_id = p_customer
+            AND k.sale_item_id = v_item_id AND k.kind = 'CANCEL'), 0)::bigint AS before) x));
+    v_count := v_count + 1;
+  END LOOP;
+  IF v_count = 0 THEN$new$);
+DO $do$
+DECLARE
+  f CONSTANT text := 'public.pos_pickup_cancel_core(uuid,text,text,jsonb,text,text,text,bigint)';
+  v text := pg_get_functiondef(f::regprocedure);
+  a int := strpos(v, '  -- Pass 2: the cancelled quantity');
+  b int := strpos(v, '  SELECT COALESCE(SUM((v_shares->>');
+BEGIN
+  IF a = 0 OR b < a THEN RAISE EXCEPTION '% is not the expected version', f; END IF;
+  EXECUTE left(v, a - 1) || substr(v, b);
+END $do$;
+
 DROP FUNCTION public.pos_patch_function(text, text, text);

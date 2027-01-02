@@ -600,6 +600,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   bool _driveWarningShown = false;
   DateTime? _licenseTry;
   bool _licenseWarningShown = false;
+  String? _numbersDay;
 
   /// Once an hour; see [DeviceActivation.renewIfDue].
   Future<void> _renewLicense() async {
@@ -626,6 +627,30 @@ class _AuthWrapperState extends State<AuthWrapper> {
             'It was not online for a long time. From '
             '${formatDayShortCore(end.toLocal())} the app will not open until '
             'it is online once.',
+      );
+    } catch (error, stack) {
+      AppLogger.failure(error, stack);
+    }
+  }
+
+  /// Once a day, while the owner is signed in. The same mistake is told once.
+  Future<void> _checkNumbers() async {
+    final user = _currentUser;
+    final today = formatDayShortCore(DateTime.now());
+    if (user == null || user.role != 'OWNER' || _numbersDay == today) return;
+    _numbersDay = today;
+    try {
+      final wrong = await findWrongNumbers(widget.db);
+      const key = 'wrong_numbers_told';
+      final told = (await LocalDatabase.getSetting(widget.db, key) ?? '')
+          .split('\n');
+      await LocalDatabase.setSetting(widget.db, key, wrong.join('\n'));
+      if (wrong.every(told.contains) || !mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Some numbers are wrong',
+        detail: 'Open Settings and press "Check the numbers".',
       );
     } catch (error, stack) {
       AppLogger.failure(error, stack);
@@ -661,6 +686,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       unawaited(_ownerBootstrap.reconcile());
       unawaited(_backUpToDrive());
       unawaited(_renewLicense());
+      unawaited(_checkNumbers());
     });
   }
 

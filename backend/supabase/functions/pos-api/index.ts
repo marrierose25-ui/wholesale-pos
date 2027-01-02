@@ -317,6 +317,7 @@ export const ACTIONS: Record<string, Handler> = {
   report_item_profit: reporting.itemProfit,
   report_inventory_value: reporting.inventoryValue,
   report_stock_losses: reporting.stockLosses,
+  check_numbers: reporting.checkNumbers,
   list_audit: reporting.listAudit,
 };
 

@@ -1930,6 +1930,12 @@ class _BusyShop {
       t.offline = false;
       t.signIn('owner-1');
     }
+    // "Check the numbers" is right also before a device has synced.
+    for (final t in native) {
+      for (final w in await t.app.reporting!.wrongNumbers(userId: 'owner-1')) {
+        problems.add('$when, ${t.name} not synced: $w');
+      }
+    }
     // Two rounds on a bad line and two on a good one: the last brings
     // everybody what the later ones sent. Then the owner counts the goods that
     // were sold twice, as the app asks, and everybody hears of it.
@@ -2010,6 +2016,9 @@ class _BusyShop {
     for (final t in [...tills.skip(1), fresh]) {
       t.line.bad = false;
       final own = await _numbers(t);
+      for (final w in await t.app.reporting!.wrongNumbers(userId: 'owner-1')) {
+        problems.add('$when, ${t.name}: $w');
+      }
       for (final k in truth.keys) {
         if ('${truth[k]}' != '${own[k]}') {
           problems.add(

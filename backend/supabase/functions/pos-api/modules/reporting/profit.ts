@@ -82,6 +82,15 @@ export async function inventoryValue(
   });
 }
 
+/// The owner's "Check the numbers".
+export async function checkNumbers(db: any, ctx: Ctx): Promise<Response> {
+  const { data, error } = await db.rpc("pos_wrong_numbers", {
+    p_customer: ctx.customerId,
+  });
+  if (error) throw new Error(error.message);
+  return json({ ok: true, wrong: parse(data) ?? [] });
+}
+
 export async function stockLosses(
   db: any,
   ctx: Ctx,

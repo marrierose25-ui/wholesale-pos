@@ -8,6 +8,7 @@ import 'package:pos_core/reporting.dart';
 import 'feature_gate.dart';
 import 'rows_by_parent.dart';
 import 'sqflite_shift_repository.dart';
+import 'wrong_numbers.dart';
 
 class SqfliteReportingRepository implements ReportingRepository {
   final Database _db;
@@ -524,6 +525,12 @@ class SqfliteReportingRepository implements ReportingRepository {
   /// gate, and it is refused as if it did not hold `cost_profit`. This is
   /// deliberately stricter than the older reporting methods, which still
   /// skip the check for an anonymous caller.
+  @override
+  Future<List<String>> wrongNumbers({required String userId}) async {
+    await requireOwner(_db, userId);
+    return findWrongNumbers(_db);
+  }
+
   Future<void> _requireProfitReports(String? userId) async {
     if (userId == null || userId.isEmpty) {
       throw Exception('This account does not have access to cost_profit.');

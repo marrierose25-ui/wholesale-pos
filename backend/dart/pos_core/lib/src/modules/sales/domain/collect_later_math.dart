@@ -44,63 +44,22 @@ abstract final class CollectLaterMath {
     return left > 0 ? left : 0;
   }
 
-  static BigInt _gcd(BigInt a, BigInt b) {
-    while (b != BigInt.zero) {
-      final r = a % b;
-      a = b;
-      b = r;
-    }
-    return a;
-  }
-
-  /// `floor((2n + d) / 2d)` for non-negative n — round half up, the same rule
-  /// [CostMath] and the SQL `round()` use for the refund shares.
-  static int _roundHalfUp(BigInt n, BigInt d) =>
-      ((n * BigInt.two + d) ~/ (d * BigInt.two)).toInt();
-
-  /// The cancelled quantity's share of each selected line's
-  /// revenue (line revenue after its header-discount share). The exact
-  /// share of line i is `revenue_i * qty_i / ordered_i`; every fraction is
-  /// put over the least common denominator and the total is split by
-  /// largest remainder, ties going to the earlier line — identical to the
-  /// SQL `pos_pickup_cancel_core` pass 2 and to
-  /// [SqflitePickupRepository]'s cancel path, so a confirm dialog can show
-  /// the refund the repository will actually return.
-  ///
-  /// [lines] must be ordered by `sale_item_id` ascending — the same order
-  /// the repositories select — so a tie resolves identically everywhere.
-  static List<int> cancelRefundShares(
-    List<({int revenueMinor, int qtyMilliunits, int orderedMilliunits})> lines,
-  ) {
-    if (lines.isEmpty) return const [];
-    var den = BigInt.one;
-    for (final line in lines) {
-      final b = BigInt.from(line.orderedMilliunits);
-      den = den * b ~/ _gcd(den, b);
-    }
-    final scaled = <BigInt>[
-      for (final line in lines)
-        BigInt.from(line.revenueMinor) *
-            BigInt.from(line.qtyMilliunits) *
-            (den ~/ BigInt.from(line.orderedMilliunits)),
-    ];
-    final total = _roundHalfUp(
-      scaled.fold(BigInt.zero, (a, b) => a + b),
-      den,
-    );
-    final shares = <int>[for (final s in scaled) (s ~/ den).toInt()];
-    final remainders = <BigInt>[for (final s in scaled) s % den];
-    var leftover = total - shares.fold<int>(0, (a, b) => a + b);
-    final order = List<int>.generate(lines.length, (i) => i)
-      ..sort((a, b) {
-        final byRemainder = remainders[b].compareTo(remainders[a]);
-        return byRemainder != 0 ? byRemainder : a.compareTo(b);
-      });
-    for (final i in order) {
-      if (leftover <= 0) break;
-      shares[i]++;
-      leftover--;
-    }
-    return shares;
+  /// What the customer gets back for [qtyMilliunits] of a line worth
+  /// [revenueMinor] (after its part of the sale's discount), when
+  /// [cancelledMilliunits] of it were cancelled before: the worth of what was
+  /// left less the worth of what is left now. So the parts always make the
+  /// whole, in whatever steps the goods are cancelled. SQL
+  /// `pos_pickup_cancel_core` does the same, and a faktur does too.
+  static int cancelRefund({
+    required int revenueMinor,
+    required int orderedMilliunits,
+    required int cancelledMilliunits,
+    required int qtyMilliunits,
+  }) {
+    if (qtyMilliunits <= 0) return 0;
+    int worth(int left) =>
+        CostMath.scaleByRatio(left, revenueMinor, orderedMilliunits);
+    final left = orderedMilliunits - cancelledMilliunits;
+    return worth(left) - worth(left - qtyMilliunits);
   }
 }

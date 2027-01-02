@@ -56,6 +56,7 @@ $defines = @(
     "--dart-define=WHOLESALE_POS_LICENSE_FN_URL=$LicenseFnUrl",
     "--dart-define=WHOLESALE_POS_API_URL=$PosApiUrl"
     "--dart-define=WHOLESALE_POS_SYNC_FN_URL=$SyncFnUrl"
+    "--dart-define=APP_BUILD=$(git rev-parse --short HEAD)"
 )
 # A browser build is public and makes no backups.
 if ($Platform -ne 'web') {

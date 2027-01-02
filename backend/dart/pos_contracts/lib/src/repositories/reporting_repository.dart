@@ -58,6 +58,10 @@ abstract class ReportingRepository {
     String? userId,
   });
 
+  /// The owner's "Check the numbers": one sentence for each record that does
+  /// not add up, at most 100. Empty is good.
+  Future<List<String>> wrongNumbers({required String userId});
+
   /// Completed revenue and sale count per calendar day across [period],
   /// ordered oldest to newest, for the dashboard trend chart. Loan sales are
   /// money owed rather than collected, so they are left out of the trend.

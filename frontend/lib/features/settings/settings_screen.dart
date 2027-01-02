@@ -23,6 +23,11 @@ import 'local_data_ops_provider.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
+/// Which code this app was made from; build_release.ps1 writes it.
+const _build = String.fromEnvironment('APP_BUILD') == ''
+    ? ''
+    : ' • Build ${String.fromEnvironment('APP_BUILD')}';
+
 class SettingsScreen extends StatefulWidget {
   final User currentUser;
   final AppBackend backend;
@@ -47,6 +52,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isExporting = false;
   int _rowsRead = 0;
   bool _isAdding = false;
+  bool _isChecking = false;
   String? _addProgress;
   bool _rememberLogin = true;
   SettingsExtras? _extras;
@@ -251,6 +257,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
         detail: 'Password changed successfully.',
       );
     }
+  }
+
+  /// A loss of money or goods that no page shows by itself.
+  Future<void> _checkNumbers() async {
+    setState(() => _isChecking = true);
+    try {
+      final wrong = await widget.backend.reporting!.wrongNumbers(
+        userId: widget.currentUser.id,
+      );
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: wrong.isEmpty,
+        title: wrong.isEmpty ? 'All numbers add up' : 'Some numbers are wrong',
+        detail: wrong.isEmpty
+            ? 'Sales, payments, warehouse lists and stock were checked.'
+            : 'Send a picture of this to the person who made the app. '
+                  'Nothing was changed.\n\n'
+                  '${wrong.take(10).join('\n')}'
+                  '${wrong.length > 10 ? '\nand ${wrong.length - 10} more' : ''}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not checked',
+        detail: friendlyError(e),
+      );
+    } finally {
+      if (mounted) setState(() => _isChecking = false);
+    }
+  }
+
+  Widget _checkTile() {
+    return ListTile(
+      key: const Key('settings_check_numbers'),
+      leading: Icon(CupertinoIcons.checkmark_shield, color: AppDesign.accent),
+      title: const Text('Check the numbers'),
+      subtitle: const Text('Looks for anything that does not add up.'),
+      trailing: _isChecking
+          ? const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(CupertinoIcons.chevron_right),
+      onTap: _isChecking ? null : _checkNumbers,
+    );
   }
 
   Widget _addTile() {
@@ -461,6 +516,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Waiting for you and data',
           Column(
             children: [
+              if (widget.backend.reporting != null) ...[
+                _checkTile(),
+                const Divider(height: 1, indent: 56),
+              ],
               if (_extras != null) ...[
                 if (_extras!.dataTop != null) ...[
                   _extras!.dataTop!,
@@ -535,7 +594,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.only(top: 18),
                   child: Center(
                     child: Text(
-                      'Wholesale POS • Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}',
+                      'Wholesale POS • Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}$_build',
                       style: TextStyle(color: AppTheme.muted, fontSize: 12),
                     ),
                   ),
@@ -544,7 +603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.only(top: 18),
                   child: Center(
                     child: Text(
-                      'Wholesale POS • Cloud (browser)',
+                      'Wholesale POS • Cloud (browser)$_build',
                       style: TextStyle(color: AppTheme.muted, fontSize: 12),
                     ),
                   ),
